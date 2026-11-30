@@ -9,7 +9,8 @@ from __future__ import annotations
 from types import SimpleNamespace as P
 
 from eda_agent.design.landpattern.drawing_dims import (
-    check_dims, drawing_refusal, read_dims, read_numbers, unplaced_numbers)
+    check_dims, drawing_refusal, outlines_of, read_dims, read_numbers,
+    unplaced_numbers)
 from eda_agent.design.landpattern.spec import CustomPad
 
 
@@ -18,7 +19,7 @@ def _pad(outline):
     cp = CustomPad.from_any({"number": "17", "x": 0, "y": 0, "width": 1.6,
                              "height": 1.6, "outline": outline})
     built = [P(number="17", x=0.0, y=0.0, width=1.6, height=1.6, rotation=0)]
-    return built, [cp]
+    return built, outlines_of(P(custom_pads=[cp]))
 
 
 CUT = [(-0.8, 0.66), (-0.66, 0.8), (0.8, 0.8), (0.8, -0.8), (-0.8, -0.8)]
@@ -27,15 +28,15 @@ CUT = [(-0.8, 0.66), (-0.66, 0.8), (0.8, 0.8), (0.8, -0.8), (-0.8, -0.8)]
 def test_a_cut_corner_is_measured_along_its_leg():
     built, custom = _pad(CUT)
     dims = read_dims([{"pad": "17#1", "chamfer": 0.14}])
-    row = check_dims(dims, built, custom)[0]
+    row = check_dims(dims, built, outlines=custom)[0]
     assert row["ok"] and row["built_mm"] == 0.14 and row["between"] == "chamfer"
-    wrong = check_dims(read_dims([{"pad": "17", "chamfer": 0.2}]), built, custom)[0]
+    wrong = check_dims(read_dims([{"pad": "17", "chamfer": 0.2}]), built, outlines=custom)[0]
     assert not wrong["ok"] and "0.140" in wrong["why"]
 
 
 def test_a_land_without_a_cut_corner_is_refused():
     built, custom = _pad([(-0.8, 0.8), (0.8, 0.8), (0.8, -0.8), (-0.8, -0.8)])
-    row = check_dims(read_dims([{"pad": "17", "chamfer": 0.14}]), built, custom)[0]
+    row = check_dims(read_dims([{"pad": "17", "chamfer": 0.14}]), built, outlines=custom)[0]
     assert not row["ok"] and "no cut corner" in row["why"]
 
 

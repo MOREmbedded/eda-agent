@@ -113,9 +113,11 @@ Const
     APP_ICON_FILE        = 'eda-agent.ico';
     { Written by the MCP server after each tool call (diag/usage.py). }
     USAGE_STATUS_FILE    = 'tool_usage.txt';
+    WAKE_READY_FILE      = 'wake.ready';
 
     MAX_LOG_LINES       = 2000;
     SPINNER_FRAMES      = 4;
+    STATS_REFRESH_MS    = 2000;
 
 
 { The notice line under the figures takes no room until there is something }
@@ -2008,6 +2010,19 @@ Var
     { Set by the first tick, which logs _tick_first. A session that logs  }
     { _session_start and never _tick_first armed a timer that never ran.  }
     PumpTicked           : Boolean;
+    { Set once a Win32 WM_COMMAND wake hits btn_WakeClick. While True,    }
+    { tmr_Poll stays at PollIntervalWatchdogMs instead of high-frequency  }
+    { 10/30 ms polling, avoiding Altium DelphiScript timer re-entry heap  }
+    { growth (~2 KB/tick measured on AD 26.1.1.7).                        }
+    PumpWakeSeen         : Boolean;
+    { Set if btn_WakeClick fires while PumpInTick is True, so the active  }
+    { tick re-checks the queue before leaving the guard.                  }
+    PumpWakeMissed       : Boolean;
+    { True while btn_WakeClick runs the tick. A request found by the timer }
+    { alone came from a client that does not wake the loop (an older one), }
+    { so the loop goes back to polling at the active rate until a wake.   }
+    PumpWokenTick        : Boolean;
+    PumpLastStatsTick    : Cardinal;
 
 
 { UnitStamp_StatusForm - which build of StatusForm.pas Altium compiled; 'dev' here. }
@@ -2032,6 +2047,14 @@ Begin
         + ',"PCBGeneric":"' + UnitStamp_PCBGeneric(0) + '"'
         + ',"PCB":"' + UnitStamp_PCB(0) + '"'
         + ',"Generic":"' + UnitStamp_Generic(0) + '"'
+        + ',"RowsCore":"' + UnitStamp_RowsCore(0) + '"'
+        + ',"RowsPcbLib":"' + UnitStamp_RowsPcbLib(0) + '"'
+        + ',"RowsPcbLibMore":"' + UnitStamp_RowsPcbLibMore(0) + '"'
+        + ',"RowsPcb":"' + UnitStamp_RowsPcb(0) + '"'
+        + ',"RowsPadVia":"' + UnitStamp_RowsPadVia(0) + '"'
+        + ',"RowsSchLib":"' + UnitStamp_RowsSchLib(0) + '"'
+        + ',"RowsSchGraph":"' + UnitStamp_RowsSchGraph(0) + '"'
+        + ',"Rows":"' + UnitStamp_Rows(0) + '"'
         + ',"Audit":"' + UnitStamp_Audit(0) + '"'
         + ',"StatusForm":"' + UnitStamp_StatusForm(0) + '"}');
 End;
@@ -2196,6 +2219,11 @@ Begin
     PcbEditDepth := 0;
     SchEditOpen := '|';
     SchBulkHold := False;
+    { the rows stage profile (RowsProfStart turns it on per request) }
+    RowsProfOn := False;
+    RowsProfText := '';
+    RowsProfTick := 0;
+    RowsProfStartTick := 0;
     ResetPropertyDiag(0);
     ResetItemState(0);
 End;
@@ -2235,6 +2263,7 @@ Begin
         'generic':     Result := HandleGenericCommand(Action, Params, RequestId);
         'pcb':         Result := HandlePCBCommand(Action, Params, RequestId);
         'audit':       Result := HandleAuditCommand(Action, Params, RequestId);
+        'rows':        Result := HandleRowsCommand(Action, Params, RequestId);
     Else
         Result := BuildErrorResponse(RequestId, 'UNKNOWN_COMMAND',
             'Unknown command category: ' + Category +
@@ -2477,7 +2506,103 @@ Begin
         Or (Verb = 'document_owners')
         Or (Verb = 'claim_document')
         Or (Verb = 'release_document')
-        Or (Verb = 'open');
+        Or (Verb = 'open')
+        Or (Verb = 'acknowledge_lost')
+        Or (Verb = 'set_active_project');
+End;
+
+{ A command that leaves the content of every open document as it was: }
+{ the bridge's edited record is not marked for it (EdAfterCommand).   }
+Function CommandLeavesDocuments(Command : String; Params : String) : Boolean;
+Var
+    Verb, Op, Proc : String;
+Begin
+    Verb := CommandVerb(Command);
+    Op := LowerCase(Trim(ExtractJsonValue(Params, 'action')));
+    Proc := '';
+    If Verb = 'run_process' Then
+    Begin
+        Proc := LowerCase(Trim(ExtractJsonValue(Params, 'process')));
+        If Proc = '' Then Proc := LowerCase(Trim(ExtractJsonValue(Params, 'process_name')));
+        If Pos(':', Proc) > 0 Then Proc := Copy(Proc, Pos(':', Proc) + 1, Length(Proc));
+        If Proc = '' Then Proc := '?';
+    End;
+    Result := CommandOnlyLooks(Command)
+        Or ActionHasPrefix(Verb, 'save')
+        Or ActionHasPrefix(Verb, 'close')
+        Or ActionHasPrefix(Verb, 'select')
+        Or ActionHasPrefix(Verb, 'deselect')
+        Or ActionHasPrefix(Verb, 'install_')
+        Or ActionHasPrefix(Verb, 'uninstall_')
+        Or ActionHasPrefix(Verb, 'reload_')
+        Or ActionHasPrefix(Verb, 'measure_')
+        Or ActionHasPrefix(Verb, 'zoom')
+        Or ActionHasPrefix(Verb, 'run_outjob')
+        Or (Verb = 'autosave')
+        Or (Verb = 'stop_server')
+        Or (Verb = 'exit_active_command')
+        Or (Verb = 'compile')
+        Or (Verb = 'force_recompile')
+        Or (Verb = 'cross_probe')
+        Or (Verb = 'run_erc')
+        Or (Verb = 'run_drc')
+        Or (Verb = 'generate_output')
+        Or (Verb = 'footprint_export')
+        Or (Verb = 'extract_intlib')
+        Or (Verb = 'search')
+        Or (Verb = 'library_lookup')
+        Or (Verb = 'dashboard_snapshot')
+        Or (Verb = 'output_panel')
+        Or (Verb = 'explain_pin')
+        Or (Verb = 'crossref_net')
+        Or (Verb = 'run_simulation')
+        Or (Verb = 'run_spice_deck')
+        Or (Verb = 'diag_workspace')
+        Or (Verb = 'set_current_component')
+        Or (Verb = 'set_current_footprint')
+        Or (Verb = 'rewrite_file')
+        Or (Verb = 'load_project_sheets')
+        Or (Verb = 'add_document')
+        Or (Verb = 'remove_document')
+        Or (Verb = 'create_document')
+        Or (Verb = 'rename_document')
+        Or (Verb = 'file_info')
+        Or (Verb = 'pour_outline')
+        Or (Verb = 'pours_at')
+        Or (Verb = 'pour_copper')
+        Or (Verb = 'object_outline')
+        Or (Verb = 'part_outlines')
+        Or (Verb = 'net_figures')
+        Or (Verb = 'connected_copper')
+        Or (Verb = 'special_strings')
+        Or (Verb = 'rule_scope_check')
+        Or (Verb = 'copper_layers')
+        Or (Verb = 'dump_free_primitives')
+        Or (Verb = 'editor_options')
+        Or (Verb = 'sch_editor_options')
+        Or (Verb = 'polygon_repour_mode')
+        Or (Verb = 'view')
+        Or (Op = 'get')
+        Or (Op = 'list')
+        Or (Op = 'read')
+        Or (Op = 'status')
+        Or ActionHasPrefix(Proc, 'openobject')
+        Or ActionHasPrefix(Proc, 'saveobject')
+        Or ActionHasPrefix(Proc, 'closeobject')
+        Or ActionHasPrefix(Proc, 'saveall')
+        Or ActionHasPrefix(Proc, 'zoom')
+        Or ActionHasPrefix(Proc, 'jump')
+        Or ActionHasPrefix(Proc, 'select')
+        Or ActionHasPrefix(Proc, 'deselect')
+        Or ActionHasPrefix(Proc, 'gotolibrarycomponent')
+        Or ActionHasPrefix(Proc, 'firstcomponent')
+        Or ActionHasPrefix(Proc, 'nextcomponent')
+        Or ActionHasPrefix(Proc, 'lastcomponent')
+        Or ActionHasPrefix(Proc, 'previouscomponent')
+        Or ActionHasPrefix(Proc, 'setcurrentlayer')
+        Or ActionHasPrefix(Proc, 'managelayersets')
+        Or ActionHasPrefix(Proc, 'changeviewconfiguration')
+        Or ActionHasPrefix(Proc, 'togglecomponentdisplaymode');
 End;
 
 { END COMMAND RULES }
@@ -2493,7 +2618,9 @@ Function CommandTarget(Params : String; Focus : String) : String;
 Var
     Scope : String;
 Begin
-    Result := ExtractJsonValue(Params, 'board_path');
+    { The document Ensure put in front (#428) is the narrowest name of all. }
+    Result := ExtractJsonValue(Params, 'target_document');
+    If Result = '' Then Result := ExtractJsonValue(Params, 'board_path');
     If Result = '' Then Result := ExtractJsonValue(Params, 'expect_file');
     If Result = '' Then Result := ExtractJsonValue(Params, 'file_path');
     If Result = '' Then Result := ExtractJsonValue(Params, 'library_path');
@@ -2508,6 +2635,312 @@ Begin
     End;
     If Result = '' Then Result := ExtractJsonValue(Params, 'project_path');
     If Result = '' Then Result := Focus;
+End;
+
+{..............................................................................}
+{ THE BRIDGE'S UNSAVED RECORD, the dispatcher's side (EdRecord in Main.pas).  }
+{ Handlers note what they edited however they name it (NoteDocEdited); here   }
+{ each note becomes the full path of the file, never a bare name's first     }
+{ match: two projects may each hold a PCB.PcbDoc. And a command that edits   }
+{ but whose handler noted nothing still marks the document it acted on, so   }
+{ no handler has to remember to.                                             }
+{..............................................................................}
+
+{ The full path of the document in front: the client's own document, whose }
+{ FileName is a full path even outside every project (DM_FullPath is then  }
+{ a bare name).                                                            }
+Function EdFrontPath(Dummy : Integer) : String;
+Var
+    View : IServerDocumentView;
+    Doc : IServerDocument;
+Begin
+    Result := '';
+    Try
+        View := Client.CurrentView;
+        If View <> Nil Then
+        Begin
+            Doc := View.OwnerDocument;
+            If Doc <> Nil Then Result := Doc.FileName;
+        End;
+    Except
+        Result := '';
+    End;
+    If Not EdLooksFull(Result) Then Result := EdOpenFullPath(CurrentFocusedDocPath(0));
+End;
+
+{ The projects holding PATH, '|'-joined .PrjPcb paths. A project file is  }
+{ held by itself; a document outside every project by none.               }
+Function EdProjectsOf(Path : String) : String;
+Var
+    Workspace : IWorkspace;
+    Proj : IProject;
+    Doc : IDocument;
+    I, J : Integer;
+    Want, Have, ProjPath : String;
+    Held : Boolean;
+Begin
+    Result := '';
+    Want := EdKey(Path);
+    If Want = '' Then Exit;
+    Workspace := Nil;
+    Try Workspace := GetWorkspace; Except Workspace := Nil; End;
+    If Workspace = Nil Then Exit;
+    For I := 0 To Workspace.DM_ProjectCount - 1 Do
+    Begin
+        Proj := Nil;
+        Try Proj := Workspace.DM_Projects(I); Except Proj := Nil; End;
+        If Proj <> Nil Then
+        Begin
+            ProjPath := '';
+            Try ProjPath := Proj.DM_ProjectFullPath; Except ProjPath := ''; End;
+            Held := EdKey(ProjPath) = Want;
+            J := 0;
+            While (Not Held) And (J < Proj.DM_LogicalDocumentCount) Do
+            Begin
+                Doc := Nil;
+                Try Doc := Proj.DM_LogicalDocuments(J); Except Doc := Nil; End;
+                If Doc <> Nil Then
+                Begin
+                    Have := '';
+                    Try Have := Doc.DM_FullPath; Except Have := ''; End;
+                    If EdKey(Have) = Want Then Held := True;
+                End;
+                Inc(J);
+            End;
+            If Held And (ProjPath <> '') Then
+            Begin
+                If Result <> '' Then Result := Result + '|';
+                Result := Result + ProjPath;
+            End;
+        End;
+    End;
+End;
+
+{ LIST ('|'-joined paths) with PATH added, unless it is there already. }
+Function EdAddPath(List : String; Path : String) : String;
+Begin
+    Result := List;
+    If Path = '' Then Exit;
+    If Pos('|' + EdKey(Path) + '|', '|' + EdKey(List) + '|') > 0 Then Exit;
+    If Result <> '' Then Result := Result + '|';
+    Result := Result + Path;
+End;
+
+{ The full path(s) behind a path as a handler noted it. A full path is    }
+{ itself. A bare name is looked up inside the project the command names,  }
+{ then inside the projects holding the document in front, then among      }
+{ every open document; a name alone never picks one file by order.       }
+{ '|'-joined, '' when no open file has it.                                }
+Function EdResolve(Raw : String; Params : String; Front : String) : String;
+Var
+    Workspace : IWorkspace;
+    Proj : IProject;
+    Doc : IDocument;
+    Name, ProjPath, Holders, Hit, Full : String;
+    I, J, N : Integer;
+Begin
+    Result := '';
+    If Raw = '' Then Exit;
+    If EdLooksFull(Raw) Then
+    Begin
+        Result := StringReplace(Raw, '/', '\', -1);
+        Exit;
+    End;
+    Name := UpperCase(ExtractFileName(Raw));
+    Workspace := Nil;
+    Try Workspace := GetWorkspace; Except Workspace := Nil; End;
+    If Workspace = Nil Then Exit;
+    ProjPath := ExtractJsonValue(Params, 'project_path');
+    If ProjPath <> '' Then
+    Begin
+        Proj := OpenProjectAt(Workspace, ProjPath);
+        Hit := OnlyDistinctPath(DocPathsNamedIn(Proj, Name, ''));
+        If Hit <> '' Then
+        Begin
+            Result := Hit;
+            Exit;
+        End;
+    End;
+    Holders := EdProjectsOf(Front);
+    If Holders <> '' Then
+    Begin
+        N := EdFieldCount(Holders, '|');
+        For I := 0 To N - 1 Do
+        Begin
+            Proj := OpenProjectAt(Workspace, EdPart(Holders, '|', I));
+            Result := EdAddPath(Result, OnlyDistinctPath(DocPathsNamedIn(Proj, Name, '')));
+        End;
+    End;
+    If Result <> '' Then Exit;
+    For I := -1 To Workspace.DM_ProjectCount - 1 Do
+    Begin
+        Proj := Nil;
+        Try
+            If I < 0 Then Proj := Workspace.DM_FreeDocumentsProject
+            Else Proj := Workspace.DM_Projects(I);
+        Except
+            Proj := Nil;
+        End;
+        If Proj <> Nil Then
+        Begin
+            For J := 0 To Proj.DM_LogicalDocumentCount - 1 Do
+            Begin
+                Doc := Nil;
+                Try Doc := Proj.DM_LogicalDocuments(J); Except Doc := Nil; End;
+                Full := '';
+                If Doc <> Nil Then
+                Begin
+                    Try Full := Doc.DM_FullPath; Except Full := ''; End;
+                End;
+                If (Full <> '') And (UpperCase(ExtractFileName(Full)) = Name) Then
+                Begin
+                    Full := EdOpenFullPath(Full);
+                    If EdLooksFull(Full) And EdIsOpen(Full) Then
+                        Result := EdAddPath(Result, Full);
+                End;
+            End;
+        End;
+    End;
+End;
+
+{ Mark every open file RAW resolves to; the number marked. AGE is the     }
+{ file's age taken before the edit when RAW named that file; else the age }
+{ now, after the edit and still before any save of it.                    }
+Function EdMarkResolved(Raw : String; Age : Integer; Command : String; Params : String;
+    Front : String; Session : String) : Integer;
+Var
+    Paths, One, Note, Projects, Body : String;
+    I, N, UseAge : Integer;
+Begin
+    Result := 0;
+    Paths := EdResolve(Raw, Params, Front);
+    If Paths = '' Then Exit;
+    N := EdFieldCount(Paths, '|');
+    Note := '';
+    If N > 1 Then
+        Note := 'ambiguous name ' + ExtractFileName(Raw)
+            + ': every open file of that name was marked';
+    For I := 0 To N - 1 Do
+    Begin
+        One := EdPart(Paths, '|', I);
+        If (One <> '') And EdIsOpen(One) Then
+        Begin
+            UseAge := Age;
+            If (UseAge < 0) Or (EdKey(One) <> EdKey(Raw)) Then UseAge := EdAgeNow(One);
+            Body := EdBodyOf(EdRecord, EdKey(One));
+            Projects := '';
+            If (Body = '') Or (EdPart(Body, Chr(2), 6) <> 'E') Then Projects := EdProjectsOf(One);
+            EdMark(One, Projects, UseAge, Command, Session, Note);
+            Inc(Result);
+        End;
+    End;
+End;
+
+{ Once a command is done: mark what its handlers noted; and when a command }
+{ that edits noted nothing, the document it acted on -- the path it names, }
+{ else (that path not being an open document) the one that was in front.  }
+{ Not after a refusal (an error reply: handlers refuse before writing),    }
+{ but after an exception, which may come after a write. Errs towards       }
+{ "unsaved": a mark too many costs a question or a save, a mark missed a   }
+{ read of a file that is not what Altium holds.                            }
+Procedure EdAfterCommand(Command : String; Params : String; Reply : String; Tag : String;
+    RequestId : String; SerialBefore : Integer; Front : String; Target : String;
+    TargetAge : Integer; FrontAge : Integer);
+Var
+    Rest, Item, Session : String;
+    P, Q, Marked : Integer;
+    Done : Boolean;
+Begin
+    Session := RequestTag(RequestId);
+    Rest := EdPending;
+    EdPending := '';
+    P := Pos(Chr(3), Rest);
+    While P > 0 Do
+    Begin
+        Item := Copy(Rest, 2, P - 2);
+        Rest := Copy(Rest, P + 1, Length(Rest));
+        Q := Pos(Chr(2), Item);
+        If Q > 0 Then
+            Marked := EdMarkResolved(Copy(Item, 1, Q - 1),
+                EdAgeOf(Copy(Item, Q + 1, Length(Item))), Command, Params, Front, Session);
+        P := Pos(Chr(3), Rest);
+    End;
+    If EdNoteSerial <> SerialBefore Then Exit;
+    If Target = '' Then Exit;
+    If CommandOnlyLooks(Command) Or CommandLeavesDocuments(Command, Params) Then Exit;
+    Done := (Tag = 'EXCEPTION') Or (Pos('"success":true', Copy(Reply, 1, 300)) > 0);
+    If Not Done Then Exit;
+    Marked := EdMarkResolved(Target, TargetAge, Command, Params, Front, Session);
+    If (Marked = 0) And (Front <> '') And (EdKey(Front) <> EdKey(Target)) Then
+        Marked := EdMarkResolved(Front, FrontAge, Command, Params, Front, Session);
+End;
+
+{ The record after a start or a script restart is what the journal says:  }
+{ replayed (EdReplay), checked against the disk and what is open as       }
+{ EdRefresh does, then written back short: to a temporary file first and  }
+{ swapped in by delete + rename, so a crash during the rewrite leaves the  }
+{ old journal, or the new one under the temporary name, read next time.   }
+{ An Altium restart that reopened an edited document from disk leaves its }
+{ entry unsaved: nothing tells that reload apart, and a save then writes  }
+{ the same content back.                                                  }
+Procedure EdUnwind(Dummy : Integer);
+Var
+    SL : TStringList;
+    Journal, Tmp, Text, Snapshot, Key, Body : String;
+    N : Integer;
+    F : TextFile;
+Begin
+    EdRecord := '';
+    EdPending := '';
+    EdSeq := 0;
+    Journal := EdJournalPath(0);
+    Tmp := Journal + '.tmp';
+    Text := '';
+    SL := TStringList.Create;
+    Try
+        If FileExists(Journal) Then
+        Begin
+            If LoadTextFile(SL, Journal) Then Text := SL.Text;
+        End
+        Else
+        Begin
+            If FileExists(Tmp) Then
+                If LoadTextFile(SL, Tmp) Then Text := SL.Text;
+        End;
+    Finally
+        SL.Free;
+    End;
+    EdRecord := EdReplay(Text);
+    EdQuiet := True;
+    Try
+        EdRefresh(1);
+    Finally
+        EdQuiet := False;
+    End;
+    Try
+        AssignFile(F, Tmp);
+        Rewrite(F);
+        Try
+            N := 0;
+            Snapshot := EdRecord;
+            Key := EdKeyAt(Snapshot, 0);
+            While Key <> '' Do
+            Begin
+                Body := EdBodyOf(Snapshot, Key);
+                EdSeq := EdSeq + 1;
+                WriteLn(F, EdJournalLine(EdSeq, EdPart(Body, Chr(2), 2),
+                    EdPart(Body, Chr(2), 6), Body));
+                Inc(N);
+                Key := EdKeyAt(Snapshot, N);
+            End;
+        Finally
+            CloseFile(F);
+        End;
+        If FileExists(Journal) Then DeleteFile(Journal);
+        RenameFile(Tmp, Journal);
+    Except
+        EdJournalFailed := EdJournalFailed + 1;
+    End;
 End;
 
 {..............................................................................}
@@ -2540,6 +2973,7 @@ End;
 
 Procedure CollectDocPaths(Params : String; Paths : TStringList);
 Begin
+    AddDocPath(Paths, ExtractJsonValue(Params, 'target_document'));
     AddDocPath(Paths, ExtractJsonValue(Params, 'board_path'));
     AddDocPath(Paths, ExtractJsonValue(Params, 'expect_file'));
     AddDocPath(Paths, ExtractJsonValue(Params, 'file_path'));
@@ -2661,6 +3095,242 @@ Begin
         JsonStr('restored', Pin) + ',' + JsonStr('from', Current));
 End;
 
+{..............................................................................}
+{ ENSURE (#428): a command names its document by FULL PATH, and the bridge   }
+{ puts that document in front, inside its project, or refuses the command.  }
+{                                                                              }
+{ A write used to land on whatever was in front: most handlers take the      }
+{ board or sheet in front, and when the session's own document could not be }
+{ put back the command ran anyway. A request may now carry target_document  }
+{ and target_project, both ABSOLUTE. Before the handler runs, EnsureTarget:  }
+{   1. refuses any other spelling: relative, forward slashes, a . or ..      }
+{      part, a short 8.3 name (it opens a second copy) -- BAD_TARGET;        }
+{   2. refuses a pcb. command at a sheet, a library. command at a board     }
+{      -- KIND_MISMATCH;                                                      }
+{   3. opens target_project if it is not open (a member opened while its     }
+{      project is closed loads as an orphan: no project lists it);          }
+{   4. refuses a document its project does not list -- NOT_IN_PROJECT;      }
+{   5. opens the document if it is not loaded, inside its project; without  }
+{      a project it must be loaded already -- NOT_OPEN;                     }
+{   6. brings it to the front and checks the front is that file -- else     }
+{      WRONG_DOCUMENT; for a project. command, or a project with no         }
+{      document, also that the focused project is target_project -- else    }
+{      WRONG_PROJECT (a file shared by two open projects focuses the first).}
+{ Nothing runs after a refusal. A request with no target is untouched.       }
+{ Returns '' (no target), the reply's "target" field, or an error reply.    }
+{..............................................................................}
+
+{ The path helpers (EnsurePathProblem, EnsureKindProblem, EnsureSame,       }
+{ EnsureMember, EnsureOpen) are in Application.pas, shared with             }
+{ set_active_document / set_active_project.                                  }
+
+{ Bring a document of PROJECT that no other open project lists to the front, }
+{ so the focused project is PROJECT. True when it is.                        }
+Function EnsureFocusProject(Workspace : IWorkspace; Project : IProject; Prj : String) : Boolean;
+Var
+    I, Pass : Integer;
+    D : IDocument;
+    P, Holders : String;
+    ServerDoc : IServerDocument;
+Begin
+    Result := FocusedProjectPathIs(Prj);
+    If Result Then Exit;
+    { A document of this project alone is shown: one already loaded first     }
+    { (pass 0), and only when none will do is one opened (pass 1), so moving   }
+    { the focus does not load a board for nothing.                             }
+    For Pass := 0 To 1 Do
+    For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+    Begin
+        D := Nil;
+        Try D := Project.DM_LogicalDocuments(I); Except D := Nil; End;
+        If D = Nil Then Continue;
+        P := '';
+        Try P := D.DM_FullPath; Except P := ''; End;
+        If EnsureDocKind(P) = '' Then Continue;
+        Holders := ProjectsHoldingJson(P);
+        If Pos('","', Holders) > 0 Then Continue;
+        ServerDoc := Nil;
+        Try ServerDoc := Client.GetDocumentByPath(P); Except ServerDoc := Nil; End;
+        If (ServerDoc = Nil) And (Pass = 1) Then
+            If FileExists(P) Then ServerDoc := EnsureOpen(P);
+        If ServerDoc = Nil Then Continue;
+        Try Client.ShowDocument(ServerDoc); Except End;
+        Result := FocusedProjectPathIs(Prj);
+        If Result Then Exit;
+    End;
+End;
+
+Function EnsureTarget(Command : String; Params : String; RequestId : String) : String;
+Var
+    Doc, Prj, Why, Front : String;
+    Workspace : IWorkspace;
+    Project : IProject;
+    ServerDoc : IServerDocument;
+    Opened, Fronted, ProjectOpened, NeedProject : Boolean;
+Begin
+    Result := '';
+    Doc := Trim(ExtractJsonValue(Params, 'target_document'));
+    Prj := Trim(ExtractJsonValue(Params, 'target_project'));
+    If (Doc = '') And (Prj = '') Then Exit;
+
+    If Doc <> '' Then
+    Begin
+        Why := EnsurePathProblem(Doc, False);
+        If Why <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_TARGET', 'target_document ' + Doc
+                + ': ' + Why + '. Name the document by its full absolute path. Nothing was run.');
+            Exit;
+        End;
+        Why := EnsureKindProblem(Command, Doc);
+        If Why <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'KIND_MISMATCH', Command + ' at '
+                + Doc + ': ' + Why + '. Nothing was run.');
+            Exit;
+        End;
+    End;
+    If Prj <> '' Then
+    Begin
+        Why := EnsurePathProblem(Prj, True);
+        If Why <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_TARGET', 'target_project ' + Prj
+                + ': ' + Why + '. Name the project by its full absolute path. Nothing was run.');
+            Exit;
+        End;
+    End;
+
+    Workspace := Nil;
+    Try Workspace := GetWorkspace; Except Workspace := Nil; End;
+    If Workspace = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'TARGET_FAILED',
+            'No workspace: the target cannot be checked. Nothing was run.');
+        Exit;
+    End;
+
+    Opened := False;
+    Fronted := False;
+    ProjectOpened := False;
+    Project := Nil;
+    If Prj <> '' Then
+    Begin
+        Project := OpenProjectAt(Workspace, Prj);
+        If Project = Nil Then
+        Begin
+            If Not FileExists(Prj) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'TARGET_NOT_FOUND', 'target_project '
+                    + Prj + ' does not exist. Nothing was run.');
+                Exit;
+            End;
+            ResetParameters;
+            AddStringParameter('ObjectKind', 'Project');
+            AddStringParameter('FileName', Prj);
+            RunProcess('WorkspaceManager:OpenObject');
+            Try Workspace := GetWorkspace; Except End;
+            Project := OpenProjectAt(Workspace, Prj);
+            If Project = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'TARGET_FAILED', 'target_project '
+                    + Prj + ' did not open. Nothing was run.');
+                Exit;
+            End;
+            ProjectOpened := True;
+        End;
+    End;
+
+    If Doc <> '' Then
+    Begin
+        If (Project <> Nil) And Not EnsureMember(Project, Doc) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NOT_IN_PROJECT', 'target_document '
+                + Doc + ' is not a document of ' + Prj + ' (open projects listing it: '
+                + ProjectsHoldingJson(Doc) + '). Nothing was run.');
+            Exit;
+        End;
+        ServerDoc := Nil;
+        Try ServerDoc := Client.GetDocumentByPath(Doc); Except ServerDoc := Nil; End;
+        If ServerDoc = Nil Then
+        Begin
+            If Project = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'NOT_OPEN', 'target_document ' + Doc
+                    + ' is not open. Name its project (target_project) to have it opened'
+                    + ' inside it. Nothing was run.');
+                Exit;
+            End;
+            If Not FileExists(Doc) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'TARGET_NOT_FOUND', 'target_document '
+                    + Doc + ' is listed by ' + Prj + ' but is not on disk. Nothing was run.');
+                Exit;
+            End;
+            ServerDoc := EnsureOpen(Doc);
+            If ServerDoc = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'TARGET_FAILED', 'target_document '
+                    + Doc + ' did not open. Nothing was run.');
+                Exit;
+            End;
+            Opened := True;
+        End;
+        Front := EdFrontPath(0);
+        If Not EnsureSame(Front, Doc) Then
+        Begin
+            Try Client.ShowDocument(ServerDoc); Except End;
+            Fronted := True;
+            Front := EdFrontPath(0);
+        End;
+        If Not EnsureSame(Front, Doc) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'WRONG_DOCUMENT', 'target_document ' + Doc
+                + ' could not be brought to the front (' + Front + ' is). Nothing was run.');
+            Exit;
+        End;
+    End;
+
+    NeedProject := (Project <> Nil) And ((Doc = '')
+        Or (LowerCase(Copy(Trim(Command), 1, 8)) = 'project.'));
+    If NeedProject Then
+    Begin
+        If (Doc = '') Then
+        Begin
+            If Not FocusedProjectPathIs(Prj) Then Fronted := True;
+            If Not EnsureFocusProject(Workspace, Project, Prj) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'WRONG_PROJECT', 'target_project '
+                    + Prj + ' could not be made the focused project (no document of it'
+                    + ' alone could be brought to the front). Nothing was run.');
+                Exit;
+            End;
+        End;
+        If (Doc <> '') And Not FocusedProjectPathIs(Prj) Then
+        Begin
+            { A file several open projects list leaves Altium on the project      }
+            { that was focused before. Focus the named one through a document of }
+            { it alone, then show the file again: Altium then stays on it.        }
+            EnsureFocusProject(Workspace, Project, Prj);
+            Try Client.ShowDocument(ServerDoc); Except End;
+            Fronted := True;
+            Front := EdFrontPath(0);
+            If (Not EnsureSame(Front, Doc)) Or (Not FocusedProjectPathIs(Prj)) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'WRONG_PROJECT', 'target_document '
+                    + Doc + ' is listed by several open projects ('
+                    + ProjectsHoldingJson(Doc) + ') and Altium could not be brought onto '
+                    + Prj + ' with it in front (' + Front + ' is in front). Nothing was run.');
+                Exit;
+            End;
+        End;
+    End;
+
+    Result := '"target":' + JsonObj(JsonStr('document', Doc) + ','
+        + JsonStr('project', Prj) + ',' + JsonBool('project_opened', ProjectOpened) + ','
+        + JsonBool('opened', Opened) + ',' + JsonBool('fronted', Fronted));
+End;
+
 Function ProcessSingleRequest(Dummy : Integer): Boolean;
 Var
     RequestPath, RequestId : String;
@@ -2668,6 +3338,7 @@ Var
     Command, Params, ProtoVer, EnvelopeError : String;
     ExceptionMsg : String;
     FocusBefore, FocusAfter, SessionNote : String;
+    EnsureOut, EnsureRefusal, EnsureNote : String;
     StartMs, DurationMs : Cardinal;
     ResultTag : String;
     DashIsError : Boolean;
@@ -2676,9 +3347,11 @@ Var
     DashDetail, DashErrPayload, DashCode : String;
     NamedDocs : TStringList;
     LoadedBefore, OpenedField : String;
+    EdFront, EdTarget : String;
+    EdSerialBefore, EdTargetAge, EdFrontAge : Integer;
 Begin
     Result := False;
-    EnsureWorkspaceDir(0);
+    If WorkspaceDir = '' Then EnsureWorkspaceDir(0);
 
     If Not ScanForRequestFile(RequestPath, RequestId) Then Exit;
 
@@ -2779,6 +3452,43 @@ Begin
     NamedDocs := TStringList.Create;
     CollectDocPaths(Params, NamedDocs);
     LoadedBefore := LoadedNow(NamedDocs);
+    { ENSURE (#428): the document the request names, by full path, put in   }
+    { front inside its project, or the command refused before it runs.      }
+    EnsureOut := '';
+    Try
+        EnsureOut := EnsureTarget(Command, Params, RequestId);
+    Except
+        EnsureOut := BuildErrorResponse(RequestId, 'TARGET_FAILED',
+            'Checking the target raised an error. Nothing was run.');
+    End;
+    EnsureRefusal := '';
+    EnsureNote := '';
+    If Copy(EnsureOut, 1, 1) = '{' Then EnsureRefusal := EnsureOut;
+    If Copy(EnsureOut, 1, 1) = '"' Then EnsureNote := EnsureOut;
+    If EnsureNote <> '' Then
+    Begin
+        FocusBefore := CurrentFocusedDocPath(0);
+        OwnTarget := CommandTarget(Params, FocusBefore);
+    End;
+    { The bridge's unsaved record (EdAfterCommand): what a command that
+      edits acts on, and the files' ages, taken before the handler runs. }
+    EdPending := '';
+    EdSerialBefore := EdNoteSerial;
+    EdFront := '';
+    EdTarget := '';
+    EdTargetAge := -1;
+    EdFrontAge := -1;
+    If Not CommandOnlyLooks(Command) Then
+    Begin
+        Try
+            EdFront := EdFrontPath(0);
+            EdTarget := CommandTarget(Params, EdFront);
+            EdTargetAge := EdAgeNow(EdTarget);
+            EdFrontAge := EdAgeNow(EdFront);
+        Except
+            EdTarget := '';
+        End;
+    End;
 
     ExceptionMsg := '';
     { Heartbeat: write progress_<id>.json so Python can distinguish "still      }
@@ -2794,6 +3504,8 @@ Begin
             { The Config tab's permissions: refused here, where every request
               passes, so a client running older Python is held to them too. }
             ResponseContent := SettingRefusal(Command, Params, RequestId);
+            If (ResponseContent = '') And (EnsureRefusal <> '') Then
+                ResponseContent := EnsureRefusal;
             { A write from a session's tool call, never the person at the
               dashboard, may not land on a document another session is
               editing (OwnerRefusal). }
@@ -2806,13 +3518,24 @@ Begin
             End;
             If ResponseContent = '' Then
                 ResponseContent := ProcessCommand(Command, Params, RequestId);
-            If Writes And (Actor <> 'user') And (Not OwnRefused)
+            If Writes And (Actor <> 'user') And (Not OwnRefused) And (EnsureRefusal = '')
                 And (OwnTarget <> '') And Not CommandOnlyLooks(Command) Then
                 OwnerSet(OwnerKey(OwnTarget), RequestTag(RequestId), Command);
         Except
             ExceptionMsg := 'Unhandled exception processing: ' + Command;
             ResponseContent := BuildErrorResponse(RequestId, 'INTERNAL_ERROR', ExceptionMsg);
             ResultTag := 'EXCEPTION';
+        End;
+
+        { The bridge's own record of unsaved documents, marked here where
+          every command passes, so no handler has to remember to; on the
+          exception path too, as for the compiled netlist below. Journaled
+          before the reply is written. }
+        Try
+            EdAfterCommand(Command, Params, ResponseContent, ResultTag, RequestId,
+                EdSerialBefore, EdFront, EdTarget, EdTargetAge, EdFrontAge);
+        Except
+            EdJournalFailed := EdJournalFailed + 1;
         End;
 
         { The compiled netlist is stale the moment anything is written, and
@@ -2845,6 +3568,8 @@ Begin
 
         If SessionNote <> '' Then
             ResponseContent := AppendEnvelopeField(ResponseContent, SessionNote);
+        If EnsureNote <> '' Then
+            ResponseContent := AppendEnvelopeField(ResponseContent, EnsureNote);
 
         OpenedField := OpenedDocumentsField(NamedDocs, LoadedBefore);
         If OpenedField <> '' Then
@@ -2968,6 +3693,10 @@ Begin
     { FIRST, and unconditionally. A tick that fires after this point would }
     { run against an engine Altium may already be unloading.                }
     Try tmr_Poll.Enabled := False; Except { the engine is going away; nothing is left to tell } End;
+    Try
+        If (WorkspaceDir <> '') And FileExists(WorkspaceDir + WAKE_READY_FILE) Then
+            DeleteFile(WorkspaceDir + WAKE_READY_FILE);
+    Except { best-effort wake marker cleanup } End;
 
     QuitTag := 'no';
     If PumpQuitting Then QuitTag := 'yes';
@@ -3026,9 +3755,12 @@ End;
 
 Procedure tmr_PollTimer(Sender : TObject);
 Var
-    HadRequest : Boolean;
-    Drained    : Integer;
-    NowMs      : Cardinal;
+    HadRequest   : Boolean;
+    HadNonPing   : Boolean;
+    KeepDraining : Boolean;
+    Drained      : Integer;
+    NowMs        : Cardinal;
+    TargetMs     : Integer;
 Begin
     { RE-ENTRANCY GUARD. A tick is not atomic: a handler can run for seconds  }
     { and calls Application.ProcessMessages while it works, which lets this    }
@@ -3121,33 +3853,63 @@ Begin
 
             { Drain rather than one-per-tick: see PUMP_DRAIN_MAX. Running is }
             { re-tested each pass so a Detach or a close mid-burst stops it. }
+            { If btn_WakeClick arrived while PumpInTick held, PumpWakeMissed }
+            { triggers one more scan before leaving the guard.               }
             Drained := 0;
             HadRequest := False;
-            While (Drained < PUMP_DRAIN_MAX) And Running Do
+            HadNonPing := False;
+            KeepDraining := True;
+            While KeepDraining And (Drained < PUMP_DRAIN_MAX) And Running Do
             Begin
-                If Not ProcessSingleRequest(0) Then Break;
-                HadRequest := True;
-                Inc(Drained);
-                { Yield between requests so a long drain cannot freeze the UI. }
-                { Safe against the timer re-entering here: the guard holds.    }
-                Application.ProcessMessages;
+                PumpWakeMissed := False;
+                While (Drained < PUMP_DRAIN_MAX) And Running Do
+                Begin
+                    If Not ProcessSingleRequest(0) Then Break;
+                    HadRequest := True;
+                    If StatusLastCommand <> 'application.ping' Then
+                        HadNonPing := True;
+                    Inc(Drained);
+                    { Yield between requests so a long drain cannot freeze the UI. }
+                    { Safe against the timer re-entering here: the guard holds.    }
+                    Application.ProcessMessages;
+                End;
+                KeepDraining := PumpWakeMissed;
             End;
 
             If HadRequest Then
             Begin
-                PumpIdleCount := 0;
-                PumpLastActivityMs := GetTickCount;
-                If PumpInterval <> PollIntervalActiveMs Then
+                NowMs := GetTickCount;
+                PumpLastActivityMs := NowMs;
+                If PumpWakeSeen And (Not PumpWokenTick) Then
                 Begin
-                    PumpInterval := PollIntervalActiveMs;
+                    PumpWakeSeen := False;
+                    HadNonPing := True;
+                End;
+                If PumpWakeSeen Then
+                Begin
+                    PumpIdleCount := 0;
+                    TargetMs := PollIntervalWatchdogMs;
+                End
+                Else If HadNonPing Then
+                Begin
+                    PumpIdleCount := 0;
+                    TargetMs := PollIntervalActiveMs;
+                End
+                Else
+                    TargetMs := PumpInterval;
+
+                If PumpInterval <> TargetMs Then
+                Begin
+                    PumpInterval := TargetMs;
                     Try tmr_Poll.Interval := PumpInterval; Except { only the poll rate } End;
                 End;
                 UpdateStatusHeader('Idle');
                 UpdateStatsLine(
-                    (GetTickCount - StatusStartTick) Div 1000,
+                    (NowMs - StatusStartTick) Div 1000,
                     StatusRequestCount,
                     StatusTotalAltiumMs,
-                    (AutoShutdownMs - (GetTickCount - PumpLastActivityMs)) Div 1000);
+                    (AutoShutdownMs - (NowMs - PumpLastActivityMs)) Div 1000);
+                PumpLastStatsTick := NowMs;
                 { Perf row already updated in-place by TrackPerf (called }
                 { from AppendLogLine inside ProcessSingleRequest). Skip  }
                 { the full RefreshPerfPanel rebuild that used to flash  }
@@ -3155,24 +3917,39 @@ Begin
             End
             Else
             Begin
-                Inc(PumpIdleCount);
-                { Back off to the idle interval. Assigning Interval restarts }
-                { the timer, so only touch it when the value actually        }
-                { changes.                                                    }
-                If PumpIdleCount > IdleThreshold Then
+                NowMs := GetTickCount;
+                If PumpWakeSeen Then
                 Begin
-                    If PumpInterval <> PollIntervalIdleMs Then
+                    If PumpInterval <> PollIntervalWatchdogMs Then
                     Begin
-                        PumpInterval := PollIntervalIdleMs;
+                        PumpInterval := PollIntervalWatchdogMs;
                         Try tmr_Poll.Interval := PumpInterval; Except { only the poll rate } End;
                     End;
+                End
+                Else
+                Begin
+                    Inc(PumpIdleCount);
+                    { Back off to the idle interval. Assigning Interval restarts }
+                    { the timer, so only touch it when the value actually        }
+                    { changes.                                                    }
+                    If PumpIdleCount > IdleThreshold Then
+                    Begin
+                        If PumpInterval <> PollIntervalIdleMs Then
+                        Begin
+                            PumpInterval := PollIntervalIdleMs;
+                            Try tmr_Poll.Interval := PumpInterval; Except { only the poll rate } End;
+                        End;
+                    End;
                 End;
-                If (PumpIdleCount Mod 10) = 0 Then
+                If (NowMs < PumpLastStatsTick) Or ((NowMs - PumpLastStatsTick) >= STATS_REFRESH_MS) Then
+                Begin
                     UpdateStatsLine(
-                        (GetTickCount - StatusStartTick) Div 1000,
+                        (NowMs - StatusStartTick) Div 1000,
                         StatusRequestCount,
                         StatusTotalAltiumMs,
-                        (AutoShutdownMs - (GetTickCount - PumpLastActivityMs)) Div 1000);
+                        (AutoShutdownMs - (NowMs - PumpLastActivityMs)) Div 1000);
+                    PumpLastStatsTick := NowMs;
+                End;
             End;
         Except
             { Altium tearing down underneath the tick. Stop quietly, exactly }
@@ -3184,6 +3961,31 @@ Begin
         End;
     Finally
         PumpInTick := False;
+    End;
+End;
+
+
+{..............................................................................}
+{ Event-driven wake handler. Python posts WM_COMMAND (BN_CLICKED) for the      }
+{ off-screen btn_Wake button on StatusForm after publishing a request file,    }
+{ waking Altium's message loop immediately without stealing focus and letting  }
+{ tmr_Poll drop to the slow watchdog interval.                                 }
+{..............................................................................}
+
+Procedure btn_WakeClick(Sender : TObject);
+Begin
+    If Not Running Then Exit;
+    PumpWakeSeen := True;
+    If PumpInTick Then
+    Begin
+        PumpWakeMissed := True;
+        Exit;
+    End;
+    PumpWokenTick := True;
+    Try
+        tmr_PollTimer(Sender);
+    Finally
+        PumpWokenTick := False;
     End;
 End;
 
@@ -3222,6 +4024,10 @@ Begin
     LoadMCPConfig(0);
     LoadSavingSwitch(0);
     LoadPreferences(0);
+    { The bridge's record of unsaved documents, rebuilt from its journal:
+      what was edited and not saved before a stop, a script restart or a
+      crash is known again, and what went away unsaved is reported lost. }
+    Try EdUnwind(0); Except EdJournalFailed := EdJournalFailed + 1; End;
     { Startup purge: nothing on disk can belong to a live exchange, because no
       pump was running to serve it. Responses are purged here but NOT in
       CleanupMCPServer(0) -- on shutdown a client may still be reading one. }
@@ -3251,6 +4057,10 @@ Begin
     PumpFinalised := False;
     PumpQuitting := False;
     PumpTicked := False;
+    PumpWakeSeen := False;
+    PumpWakeMissed := False;
+    PumpWokenTick := False;
+    PumpLastStatsTick := GetTickCount;
 
     StatusStartTick := GetTickCount;
     StatusRequestCount := 0;
@@ -3260,6 +4070,10 @@ Begin
     { The timer only ticks while the form is visible, so this is not just  }
     { cosmetic: showing the dashboard is what starts the pump running.     }
     ShowStatusForm(0);
+    Try
+        WriteFileContent(WorkspaceDir + WAKE_READY_FILE,
+            '{"caption":"EDA Agent MCP","button":"eda_wake"}');
+    Except { fallback timer still serves requests if marker cannot be written } End;
     UpdateStatusHeader('Idle');
     UpdateStatsLine(0, 0, 0, AutoShutdownMs Div 1000);
     AppendLog(FormatLogStamp(0) + ',0,_session_start,version=' + SCRIPT_VERSION

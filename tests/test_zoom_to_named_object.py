@@ -40,12 +40,15 @@ def test_the_command_is_routed():
 
 def test_the_walk_is_filtered_to_the_six_kinds():
     body = _routine("Gen_ZoomToObject")
-    at = body.index("SchIter.AddFilter_ObjectSet(MkSet(")
-    kinds = body[at:body.index("));", at)]
+    # AD 26.1.1.7 omitted eCrossSheetConnector (ObjectId 48) in a combined
+    # six-kind MkSet iterator. Walk one kind per iterator and verify ObjectId.
+    at = body.index("SchIter.AddFilter_ObjectSet(MkSet(ObjTypeInt))")
+    kinds = body[body.index("Case TypeIndex Of"):at]
     for kind in ("eSchComponent", "eNetLabel", "ePort", "ePowerObject",
                  "eCrossSheetConnector", "eHarnessConnector"):
         assert kind in kinds, kind
     assert at < body.index("SchIter.FirstSchObject")
+    assert "If Obj.ObjectId = ObjTypeInt Then" in body
 
 
 def test_each_kind_is_named_by_its_own_member():

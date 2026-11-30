@@ -459,6 +459,7 @@ pnl_TabRule
 Point
 re_Log
 ReadLn
+RenameFile
 Reset
 ResetParameters
 Rewrite

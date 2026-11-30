@@ -104,6 +104,10 @@ _SUFFIX = re.compile(r"^(?P<stem>.+)_(?P<unit>mils|mil|mm)$")
 #: area scales with the square, and is left as its name says.
 _NOT_LINEAR = re.compile(r"area|_sq|square|per_")
 
+#: A name that is a count per unit length (``coord_per_mil``): converted
+#: with the inverse of a length's factor.
+_PER_UNIT = re.compile(r"(^|_)per$")
+
 #: Inside a container of lengths (a point list, a box, a package), the
 #: numbers that are not lengths, by their names.
 _NOT_IN_LENGTHS = re.compile(
@@ -153,6 +157,7 @@ NOT_LENGTHS: dict[str, frozenset[str]] = {
 
 #: Names outside LENGTH_KEYS that are lengths in one tool.
 ADDED: dict[str, frozenset[str]] = {
+    "footprint_check_3d_model": frozenset({"tolerance"}),
     "lib_add_footprint_text": frozenset({"size"}),
     "lib_add_footprint_via": frozenset({"size"}),
     "lib_add_footprint_vias": frozenset({"size"}),
@@ -244,12 +249,93 @@ CONDITIONAL: dict[str, Callable[[dict], frozenset[str]]] = {
 #: arguments are left alone.
 SELF_CONVERTING = frozenset({
     "lib_add_footprint_arc", "lib_add_footprint_bodies", "lib_add_footprint_fills",
+    "lib_create_electrode",
     "lib_add_footprint_pad", "lib_add_footprint_pads", "lib_add_footprint_regions",
     "lib_add_footprint_text", "lib_add_footprint_track", "lib_add_footprint_tracks",
     "lib_add_footprint_via", "lib_add_footprint_vias", "lib_redraw_assembly",
     "lib_set_3d_body", "lib_set_pad_geometry", "lib_set_pad_properties",
     "lib_set_via_properties", "pcb_place_pad", "pcb_place_pads",
+    "pcb_place_custom_pads",
 })
+
+#: Altium's board properties whose value is a length in mils, as the
+#: generic layer reads and writes them (IsLengthProperty in the script).
+#: obj_query and obj_modify take Altium's own names, so a plain one is
+#: mils in any session; named with its unit (Y_mm, Width_mils) it is that
+#: unit (#444).
+BOARD_LENGTH_PROPERTIES = frozenset({
+    "X", "Y", "X1", "Y1", "X2", "Y2", "Width", "HoleSize", "XCenter",
+    "YCenter", "Radius", "TopXSize", "TopYSize", "StandoffHeight",
+    "OverallHeight", "Height", "StrokeWidth", "ModelHeight", "Size",
+    "BotXSize", "BotYSize", "HoleWidth", "SizeTop", "SizeMid", "SizeBottom",
+    "SolderMaskExpansion", "SolderMaskBottomExpansion", "BoundsLeft",
+    "BoundsBottom", "BoundsRight", "BoundsTop", "Grid", "TrackSize",
+    "MinTrack", "ArcApproximation", "NeckWidthThreshold",
+})
+
+#: The board object types (Utils.pas ObjectTypeFromStringPCB), by the
+#: word they share with their short spelling.
+BOARD_TYPES = frozenset({"track", "pad", "via", "component", "arc", "fill", "text",
+                         "poly", "polygon", "region", "rule", "dimension",
+                         "splitplane", "connection", "componentbody"})
+
+
+def board_type(object_type: Any) -> bool:
+    """Whether ``object_type`` names a board object (eTrackObject, track)."""
+    word = re.sub(r"[^a-z]", "", str(object_type).lower())
+    return word.removeprefix("e").removesuffix("object") in BOARD_TYPES
+
+
+#: Arguments that are Altium's own property text, names and values as the
+#: generic layer takes them, by tool: passed on as given. A ``y`` in
+#: obj_modify's set is Altium's Y, not this vocabulary's length: converted
+#: here, it went in another unit from the same set written ``Y`` (#444).
+AS_GIVEN: dict[str, frozenset[str]] = {
+    "obj_modify": frozenset({"set"}),
+}
+
+#: Tools that name Altium's own board properties, by the argument that
+#: holds the names: a plain length there is mils whatever the call's unit.
+ALTIUM_NAMES: dict[str, str] = {
+    "obj_query": "properties",
+    "obj_modify": "set",
+    "obj_batch_modify": "operations",
+}
+
+
+def _assigned(value: Any, sep: str) -> list[str]:
+    """The property names in a ``Name=Value`` set or a list of names,
+    parts joined by ``sep``; a dict of assignments or a list of parts."""
+    if isinstance(value, dict):
+        return [str(k).strip() for k in value]
+    if isinstance(value, (list, tuple)):
+        parts = [str(v) for v in value]
+    else:
+        parts = str(value or "").split(sep)
+    return [p.split("=", 1)[0].strip() for p in parts if p.strip()]
+
+
+def plain_board_lengths(tool: str, args: Any) -> list[str]:
+    """The board lengths ``tool`` names by Altium's plain names (mils),
+    once each in order; [] for a tool that takes no Altium names."""
+    key = ALTIUM_NAMES.get(tool)
+    if key is None or not isinstance(args, dict):
+        return []
+    if tool == "obj_batch_modify":
+        ops = [op for op in args.get(key) or [] if isinstance(op, dict)]
+        key = "set"
+    else:
+        ops = [args] + [{"object_type": args.get("object_type"), **item}
+                        for item in args.get("items") or [] if isinstance(item, dict)]
+    sep = "," if key == "properties" else "|"
+    names: list[str] = []
+    for op in ops:
+        if not board_type(op.get("object_type", "")):
+            continue
+        for name in _assigned(op.get(key), sep):
+            if name in BOARD_LENGTH_PROPERTIES and name not in names:
+                names.append(name)
+    return names
 
 #: The tools whose own unit is the millimetre; every other tool's is the
 #: mil. KiCad's tools work in its unit; the land-pattern tools in the
@@ -389,6 +475,10 @@ def _walk(obj: Any, keys: frozenset[str], k: float, name_for: Callable[[str, "re
             new = name_for(key, m)
             if new != key and new not in obj and _all_numbers(value):
                 f = _factor(_unit_of(m.group("unit")), _unit_of(new.rsplit("_", 1)[1]))
+                if _PER_UNIT.search(m.group("stem")):
+                    # A count per unit length (coord_per_mil) scales the
+                    # other way: 10000 per mil is 393700.787 per mm.
+                    f = 1.0 / f
                 renamed[new] = _vertices(value, f, vertex) \
                     if m.group("stem") in arcs else _scale(value, f)
                 continue
@@ -473,18 +563,19 @@ def args_in(tool: str, args: dict, unit: str, params: Iterable[str],
     whole = frozenset(whole)
     native = native_unit(tool)
     taken = _taken(names | NESTED_NAMES.get(tool, frozenset()), native)
+    given = {key: args[key] for key in AS_GIVEN.get(tool, frozenset()) if key in args}
     out = {}
     for key, value in args.items():
         if key == "items" and isinstance(value, list) and not _item:
             out[key] = [args_in(tool, v, unit, names, _item=True, whole=whole)
                         if isinstance(v, dict) else v for v in value]
-        else:
+        elif key not in given:
             out[key] = value
     if tool in SELF_CONVERTING:
         # Given beside the items, the unit applies to every one of them.
         if "units" in names and "units" not in out and not _item:
             out["units"] = unit
-        return _whole_mils(_walk(out, frozenset(), 1.0, taken), out, whole)
+        return {**_whole_mils(_walk(out, frozenset(), 1.0, taken), out, whole), **given}
     items = out.pop("items", None)
     documents = {key: _document(out.pop(key), LENGTH_DOCUMENTS[key])
                  for key in list(out) if key in LENGTH_DOCUMENTS}
@@ -496,6 +587,7 @@ def args_in(tool: str, args: dict, unit: str, params: Iterable[str],
             converted[key] = _length_text(out[key], k)
     converted = _whole_mils(converted, out, whole)
     converted.update(documents)
+    converted.update(given)
     if items is not None:
         converted["items"] = items
     return converted
@@ -566,6 +658,13 @@ def reply_in(tool: str, reply: Any, unit: str, args: Optional[dict] = None,
                 arcs=ARC_VERTICES.get(tool, frozenset()))
     if isinstance(out, dict):
         out = {**out, **(documents or {}), OVERRIDE: unit}
+        # Stamped mm, a plain Altium length read or written in mils looked
+        # like millimetres: 37.6 written as Y moved a text to 0.955 mm (#444).
+        plain = plain_board_lengths(tool, args) if unit == "mm" else []
+        if plain and "length_note" not in out:
+            out["length_note"] = (
+                f"{', '.join(plain)} in mils: Altium's own names are mils "
+                f"in any session; {plain[0]}_mm is mm")
     return out
 
 

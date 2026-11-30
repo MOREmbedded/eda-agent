@@ -1839,11 +1839,14 @@ End;
 
 { The text label an owner carries: a placed part's Designator or Comment, a  }
 { sheet symbol's name ('Designator', its SheetName) or file name            }
-{ ('Filename', its SheetFileName). Nil for any other pairing.               }
+{ ('Filename', its SheetFileName), a harness connector's type label         }
+{ ('HarnessType', its HarnessConnectorType, the same interfaces as a        }
+{ SheetName). Nil for any other pairing.                                    }
 Function SchLabelOf(Obj : ISch_GraphicalObject; Which : String) : ISch_GraphicalObject;
 Var
     C : ISch_Component;
     SS : ISch_SheetSymbol;
+    HC : ISch_HarnessConnector;
 Begin
     Result := Nil;
     If Obj = Nil Then Exit;
@@ -1859,11 +1862,17 @@ Begin
         If Which = 'Designator' Then Result := SS.SheetName;
         If Which = 'Filename' Then Result := SS.SheetFileName;
     End;
+    If (Obj.ObjectId = eHarnessConnector) And (Which = 'HarnessType') Then
+    Begin
+        HC := Obj;
+        Result := HC.HarnessConnectorType;
+    End;
 End;
 
 { A label property name split: 'Designator.Location.X' is the Designator's }
 { Location.X. SheetName. and SheetFileName. are a sheet symbol's spellings  }
-{ of Designator. and Filename.. '' when PropName is not one.               }
+{ of Designator. and Filename.; HarnessConnectorType. is a harness          }
+{ connector's type label. '' when PropName is not one.                      }
 Function SchLabelPropWhich(PropName : String) : String;
 Var
     Prefix, Field : String;
@@ -1879,6 +1888,7 @@ Begin
     If (Prefix = 'Designator') Or (Prefix = 'SheetName') Then Result := 'Designator';
     If Prefix = 'Comment' Then Result := 'Comment';
     If (Prefix = 'Filename') Or (Prefix = 'SheetFileName') Then Result := 'Filename';
+    If Prefix = 'HarnessConnectorType' Then Result := 'HarnessType';
 End;
 
 Function SchLabelPropField(PropName : String) : String;
@@ -2869,6 +2879,7 @@ Var
     RR : ISch_RoundRectangle;
     ImgObj : ISch_Image;
     SymObj : ISch_SheetSymbol;
+    ConnObj : ISch_HarnessConnector;
     Crn : TLocation;
     Have : Boolean;
     POrient, PLen, PCoord : Integer;
@@ -3314,6 +3325,12 @@ Begin
                 Else
                     Result := EntryObj.HarnessType;
             End
+            { A harness connector's type: the name its type label shows. }
+            Else If (Obj.ObjectId = eHarnessConnector) And (PropName = 'HarnessType') Then
+            Begin
+                ConnObj := Obj;
+                Result := ConnObj.HarnessType;
+            End
             Else
                 NotePropertyDiag('unreadable', PropName);
         End
@@ -3629,6 +3646,7 @@ Var
     RR : ISch_RoundRectangle;
     ImgObj : ISch_Image;
     SymObj : ISch_SheetSymbol;
+    ConnObj : ISch_HarnessConnector;
     EnumVal : Integer;
     Matched : Boolean;
     { Separate from Matched on purpose. Matched says the property NAME is
@@ -4087,6 +4105,11 @@ Begin
                 If PropName = 'TextStyle' Then EntryObj.TextStyle := EnumVal
                 Else If PropName = 'ArrowKind' Then EntryObj.ArrowKind := EnumVal
                 Else EntryObj.HarnessType := Value;
+            End
+            Else If (Obj.ObjectId = eHarnessConnector) And (PropName = 'HarnessType') Then
+            Begin
+                ConnObj := Obj;
+                ConnObj.HarnessType := Value;
             End
             Else
                 Matched := False;
@@ -7283,7 +7306,7 @@ Begin
             If OpStr = '' Then Break;
             Scope := GetBatchField(OpStr, 'scope');
             ObjTypeStr := GetBatchField(OpStr, 'object_type');
-            FilterStr := GetBatchField(OpStr, 'filter');
+            FilterStr := GetBatchUntil(OpStr, 'filter', 'set');
             SetStr := GetBatchTail(OpStr, 'set');
         End
         Else
@@ -8014,7 +8037,7 @@ Var
     SchIter : ISch_Iterator;
     Obj : ISch_GraphicalObject;
     Scale : Double;
-    Want, Count, Listed : Integer;
+    Want, Count, Listed, TypeIndex, ObjTypeInt, IteratorFailures : Integer;
     X1, Y1, X2, Y2, BX1, BY1, BX2, BY2, Cx, Cy, Hw, Hh : TCoord;
 Begin
     NameStr := Trim(ExtractJsonValue(Params, 'name'));
@@ -8072,58 +8095,82 @@ Begin
     NameUpper := UpperCase(NameStr);
     Count := 0;
     Listed := 0;
+    IteratorFailures := 0;
     Matches := '';
     Picked := '';
-    SchIter := SchDoc.SchIterator_Create;
-    If SchIter <> Nil Then
+    { AD 26.1.1.7 regression: a combined six-kind MkSet iterator silently
+      omitted eCrossSheetConnector (ObjectId 48), while a single-kind
+      iterator found it. Match query_objects by walking one kind at a time. }
+    For TypeIndex := 0 To 5 Do
     Begin
-        Try
-            SchIter.AddFilter_ObjectSet(MkSet(eSchComponent, eNetLabel, ePort,
-                ePowerObject, eCrossSheetConnector, eHarnessConnector));
-            Obj := SchIter.FirstSchObject;
-            While Obj <> Nil Do
-            Begin
-                ObjName := SchZoomObjectName(Obj);
-                If (ObjName <> '') And (UpperCase(ObjName) = NameUpper) Then
+        Case TypeIndex Of
+            0: ObjTypeInt := eSchComponent;
+            1: ObjTypeInt := eNetLabel;
+            2: ObjTypeInt := ePort;
+            3: ObjTypeInt := ePowerObject;
+            4: ObjTypeInt := eCrossSheetConnector;
+            5: ObjTypeInt := eHarnessConnector;
+        End;
+        SchIter := SchDoc.SchIterator_Create;
+        If SchIter = Nil Then
+            IteratorFailures := IteratorFailures + 1
+        Else
+        Begin
+            Try
+                SchIter.AddFilter_ObjectSet(MkSet(ObjTypeInt));
+                Obj := SchIter.FirstSchObject;
+                While Obj <> Nil Do
                 Begin
-                    X1 := Obj.BoundingRectangle.X1;
-                    Y1 := Obj.BoundingRectangle.Y1;
-                    X2 := Obj.BoundingRectangle.X2;
-                    Y2 := Obj.BoundingRectangle.Y2;
-                    Count := Count + 1;
-                    Entry := '{"kind":"' + SchZoomKindName(Obj.ObjectId) + '",'
-                        + '"name":"' + EscapeJsonString(ObjName) + '",'
-                        + '"box":[' + FloatToJsonStr(CoordToMilsF(X1)) + ','
-                        + FloatToJsonStr(CoordToMilsF(Y1)) + ','
-                        + FloatToJsonStr(CoordToMilsF(X2)) + ','
-                        + FloatToJsonStr(CoordToMilsF(Y2)) + ']}';
-                    If Listed < 200 Then
+                    If Obj.ObjectId = ObjTypeInt Then
                     Begin
-                        If Matches <> '' Then Matches := Matches + ',';
-                        Matches := Matches + Entry;
-                        Listed := Listed + 1;
+                        ObjName := SchZoomObjectName(Obj);
+                        If (ObjName <> '') And (UpperCase(ObjName) = NameUpper) Then
+                        Begin
+                            X1 := Obj.BoundingRectangle.X1;
+                            Y1 := Obj.BoundingRectangle.Y1;
+                            X2 := Obj.BoundingRectangle.X2;
+                            Y2 := Obj.BoundingRectangle.Y2;
+                            Count := Count + 1;
+                            Entry := '{"kind":"' + SchZoomKindName(Obj.ObjectId) + '",'
+                                + '"name":"' + EscapeJsonString(ObjName) + '",'
+                                + '"box":[' + FloatToJsonStr(CoordToMilsF(X1)) + ','
+                                + FloatToJsonStr(CoordToMilsF(Y1)) + ','
+                                + FloatToJsonStr(CoordToMilsF(X2)) + ','
+                                + FloatToJsonStr(CoordToMilsF(Y2)) + ']}';
+                            If Listed < 200 Then
+                            Begin
+                                If Matches <> '' Then Matches := Matches + ',';
+                                Matches := Matches + Entry;
+                                Listed := Listed + 1;
+                            End;
+                            If Count = Want Then
+                            Begin
+                                BX1 := X1;
+                                BY1 := Y1;
+                                BX2 := X2;
+                                BY2 := Y2;
+                                Picked := Entry;
+                            End;
+                        End;
                     End;
-                    If Count = Want Then
-                    Begin
-                        BX1 := X1;
-                        BY1 := Y1;
-                        BX2 := X2;
-                        BY2 := Y2;
-                        Picked := Entry;
-                    End;
+                    Obj := SchIter.NextSchObject;
                 End;
-                Obj := SchIter.NextSchObject;
+            Finally
+                SchDoc.SchIterator_Destroy(SchIter);
             End;
-        Finally
-            SchDoc.SchIterator_Destroy(SchIter);
         End;
     End;
 
     If Count = 0 Then
     Begin
-        Result := BuildErrorResponse(RequestId, 'NOT_FOUND', 'no part, net label, port, '
-            + 'power port, off-sheet connector or harness connector on this sheet is named "'
-            + NameStr + '"');
+        If IteratorFailures > 0 Then
+            Result := BuildErrorResponse(RequestId, 'INTERNAL_ERROR',
+                'schematic object scan incomplete (' + IntToStr(IteratorFailures)
+                + ' iterator creation failure(s)) while searching for "' + NameStr + '"')
+        Else
+            Result := BuildErrorResponse(RequestId, 'NOT_FOUND', 'no part, net label, port, '
+                + 'power port, off-sheet connector or harness connector on this sheet is named "'
+                + NameStr + '"');
         Exit;
     End;
     If Want > Count Then
@@ -9022,7 +9069,13 @@ End;
 {..............................................................................}
 { Get unconnected/floating pins via DM API                                    }
 { Compiles the project first, then iterates DM components to check            }
-{ pin connection status. Returns designator + pin pairs with no net.          }
+{ pin connection status. A pin is floating when it has no net, a '?' net,     }
+{ or a net of its own that nothing names (one pin, no label, port, power      }
+{ port, sheet entry or off-sheet connector): Altium gives such a pin an       }
+{ automatic NetR1_1 name unless the project numbers lone pins '?'.            }
+{ project_path picks the project; without it the focused one, refused when    }
+{ it holds no schematic, as the free documents do when a library is in        }
+{ front: a 0 there read as everything connected.                              }
 {..............................................................................}
 
 Function Gen_GetUnconnectedPins(Params : String; RequestId : String) : String;
@@ -9034,8 +9087,12 @@ Var
     Pin : IPin;
     I, J, K, PinCount, CompCount, Total, DocCount : Integer;
     UsePhysical : Boolean;
-    NetName, Designator, PinNumber, PinName, JsonItems : String;
+    NetName, Designator, PinNumber, PinName, JsonItems, ProjectPath : String;
     First : Boolean;
+    FlatDoc : IDocument;
+    Net : INet;
+    Bare : TStringList;
+    Sheets, Named : Integer;
 Begin
     Workspace := GetWorkspace;
     If Workspace = Nil Then
@@ -9044,15 +9101,63 @@ Begin
         Exit;
     End;
 
-    Project := Workspace.DM_FocusedProject;
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    If ProjectPath <> '' Then
+    Begin
+        Project := FindProjectByPath(Workspace, ProjectPath);
+        If Project = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'PROJECT_NOT_OPEN',
+                'Project is not open: ' + ProjectPath);
+            Exit;
+        End;
+    End
+    Else
+        Project := Workspace.DM_FocusedProject;
     If Project = Nil Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No focused project');
         Exit;
     End;
 
+    Sheets := 0;
+    For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+    Begin
+        Doc := Nil;
+        Try Doc := Project.DM_LogicalDocuments(I); Except Doc := Nil; End;
+        If Doc <> Nil Then
+            If UpperCase(Doc.DM_DocumentKind) = 'SCH' Then Inc(Sheets);
+    End;
+    If Sheets = 0 Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT_SHEETS',
+            'The project ' + Project.DM_ProjectFullPath + ' has no schematic sheets, so no pin '
+            + 'was examined. The focused document belongs to no design project; give '
+            + 'project_path or bring one of the project''s sheets forward.');
+        Exit;
+    End;
+
     // Compile the project (required for DM pin connectivity data)
     SmartCompile(Project);
+
+    { Nets of one pin that nothing names, by their flattened name. }
+    Bare := TStringList.Create;
+    Bare.Sorted := True;
+    Bare.Duplicates := dupIgnore;
+    FlatDoc := Nil;
+    Try FlatDoc := Project.DM_DocumentFlattened; Except FlatDoc := Nil; End;
+    If FlatDoc <> Nil Then
+        For I := 0 To FlatDoc.DM_NetCount - 1 Do
+        Begin
+            Net := Nil;
+            Try Net := FlatDoc.DM_Nets(I); Except Net := Nil; End;
+            If Net = Nil Then Continue;
+            Try
+                Named := Net.DM_NetLabelCount + Net.DM_PortCount + Net.DM_PowerObjectCount
+                    + Net.DM_SheetEntryCount + Net.DM_CrossSheetConnectorCount;
+                If (Net.DM_PinCount = 1) And (Named = 0) Then Bare.Add(Net.DM_NetName);
+            Except End;
+        End;
 
     Total := 0;
     JsonItems := '';
@@ -9082,8 +9187,8 @@ Begin
                 PinNumber := Pin.DM_PinNumber;
                 PinName := Pin.DM_PinName;
 
-                // A pin with no net or with '?' net is unconnected
-                If (NetName = '') Or (NetName = '?') Then
+                // No net, a '?' net, or a net of its own nothing names
+                If (NetName = '') Or (NetName = '?') Or (Bare.IndexOf(NetName) >= 0) Then
                 Begin
                     If Not First Then JsonItems := JsonItems + ',';
                     First := False;
@@ -9097,8 +9202,129 @@ Begin
         End;
     End;
 
+    Bare.Free;
     Result := BuildSuccessResponse(RequestId,
-        '{"count":' + IntToStr(Total) + ',"unconnected_pins":[' + JsonItems + ']}');
+        '{"count":' + IntToStr(Total) + ',"project":"' + EscapeJsonString(Project.DM_ProjectFullPath)
+        + '","sheets_examined":' + IntToStr(Sheets)
+        + ',"unconnected_pins":[' + JsonItems + ']}');
+End;
+
+{..............................................................................}
+{ Gen_SchSaveCopyAs - write an open schematic sheet to another path, as File  }
+{ > Save Copy As: the copy holds the sheet as it is in Altium, unsaved edits  }
+{ included, and the open sheet keeps its path and modified state. The sheet  }
+{ is pointed at the target for the one save and back in Finally, as         }
+{ PCB_SaveCopyAs does for a board. A target open in Altium, a folder that    }
+{ does not exist, or an existing target without overwrite is refused.       }
+{ Params: target_path; source_path (else the focused schematic); overwrite. }
+{..............................................................................}
+Function Gen_SchSaveCopyAs(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    ServerDoc, TargetDoc : IServerDocument;
+    TargetPath, SourcePath, Kind : String;
+    WasModified, TargetExisted, Written : Boolean;
+    AgeBefore, AgeAfter : Integer;
+Begin
+    TargetPath := ExtractJsonValue(Params, 'target_path');
+    SourcePath := ExtractJsonValue(Params, 'source_path');
+    If TargetPath = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'target_path is required');
+        Exit;
+    End;
+    If SourcePath = '' Then
+    Begin
+        SchDoc := SchServer.GetCurrentSchDocument;
+        If SchDoc = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_SCHEMATIC',
+                'No schematic is in front; give source_path');
+            Exit;
+        End;
+        SourcePath := SchDoc.DocumentName;
+    End;
+    ServerDoc := Nil;
+    Try ServerDoc := Client.GetDocumentByPath(SourcePath); Except ServerDoc := Nil; End;
+    If ServerDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_OPEN',
+            SourcePath + ' is not open in Altium; a copy is saved from the open sheet');
+        Exit;
+    End;
+    Kind := '';
+    Try Kind := UpperCase(ServerDoc.Kind); Except End;
+    If Kind <> 'SCH' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_SCHEMATIC',
+            SourcePath + ' is a ' + Kind + ' document, not a schematic sheet');
+        Exit;
+    End;
+    If UpperCase(SourcePath) = UpperCase(TargetPath) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'SAME_PATH',
+            'target_path is the open sheet itself; use app_save_document to save it');
+        Exit;
+    End;
+    TargetDoc := Nil;
+    Try TargetDoc := Client.GetDocumentByPath(TargetPath); Except TargetDoc := Nil; End;
+    If TargetDoc <> Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'TARGET_OPEN',
+            TargetPath + ' is open in Altium. Close it first: writing under an '
+            + 'open document is how its edits get lost.');
+        Exit;
+    End;
+    If Not DirectoryExists(ExtractFilePath(TargetPath)) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_FOLDER',
+            'The folder of ' + TargetPath + ' does not exist; nothing was written');
+        Exit;
+    End;
+    TargetExisted := FileExists(TargetPath);
+    If TargetExisted And (LowerCase(ExtractJsonValue(Params, 'overwrite')) <> 'true') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'TARGET_EXISTS',
+            TargetPath + ' exists; pass overwrite=True to replace it. Nothing was written.');
+        Exit;
+    End;
+    If SaveHeldBack(TargetPath) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'SAVING_OFF',
+            'Saving is switched off in the dashboard; nothing was written');
+        Exit;
+    End;
+
+    WasModified := False;
+    Try WasModified := ServerDoc.Modified; Except End;
+    AgeBefore := -1;
+    If TargetExisted Then
+    Begin
+        Try AgeBefore := FileAge(TargetPath); Except AgeBefore := -1; End;
+    End;
+    { The rename lasts for the one save. Put back in Finally, so a failed  }
+    { save cannot leave the open sheet pointing at the copy.               }
+    Try
+        ServerDoc.SetFileName(TargetPath);
+        ServerDoc.SetModified(True);
+        ServerDoc.DoFileSave('');
+    Finally
+        Try ServerDoc.SetFileName(SourcePath); Except NoteWriteFailed('point the sheet back at its own file'); End;
+        Try ServerDoc.SetModified(WasModified); Except NoteWriteFailed('restore the sheet modified flag'); End;
+    End;
+    AgeAfter := -1;
+    If FileExists(TargetPath) Then
+    Begin
+        Try AgeAfter := FileAge(TargetPath); Except AgeAfter := -1; End;
+    End;
+    Written := (AgeAfter >= 0) And (AgeAfter <> AgeBefore);
+
+    Result := BuildSuccessResponse(RequestId,
+        '{"source":"' + EscapeJsonString(SourcePath) + '"'
+        + ',"target":"' + EscapeJsonString(TargetPath) + '"'
+        + ',"target_existed":' + BoolToJsonStr(TargetExisted)
+        + ',"written":' + BoolToJsonStr(Written)
+        + ',"source_modified":' + BoolToJsonStr(WasModified) + '}');
 End;
 
 {..............................................................................}
@@ -14122,6 +14348,14 @@ Begin
     If Result <> '' Then Exit;
     Result := BoardTypeScopeError(RequestId, Scope, ScopeType, ObjTypeStr, 'counted');
     If Result <> '' Then Exit;
+    { A lib_component scope, @N included, puts that symbol and part on    }
+    { screen, so the count below reads the part asked for.               }
+    If Not ApplyLibComponentScope(ScopeType, ScopePath) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_FOUND',
+            'Library component not found in active library: ' + ScopePath);
+        Exit;
+    End;
 
     ObjTypeInt := ObjectTypeFromString(ObjTypeStr);
     If ObjTypeInt = -1 Then
@@ -15508,57 +15742,35 @@ End;
 { The designator and UniqueId carry over, so the board keeps its link.        }
 {..............................................................................}
 
-Function SwapSchSymbol(SchDoc : ISch_Document; OldComp : ISch_Component;
+{ A placed part's Workspace link as JSON fields, each '' on a part from a  }
+{ library file: the Design Item ID, and the VaultGUID and ItemGUID the     }
+{ file saves for a linked part (see Gen_PlaceSchVaultComponents).         }
+Function WorkspaceLinkJson(Comp : ISch_Component) : String;
+Var
+    ItemId, VaultGuid, ItemGuid, RevGuid : String;
+Begin
+    ItemId := ''; VaultGuid := ''; ItemGuid := ''; RevGuid := '';
+    Try ItemId := Comp.DesignItemId; Except End;
+    Try VaultGuid := Comp.VaultGUID; Except End;
+    Try ItemGuid := Comp.ItemGUID; Except End;
+    Try RevGuid := Comp.RevisionGUID; Except End;
+    Result := ',"design_item_id":"' + EscapeJsonString(ItemId) + '"'
+        + ',"vault_guid":"' + EscapeJsonString(VaultGuid) + '"'
+        + ',"item_guid":"' + EscapeJsonString(ItemGuid) + '"'
+        + ',"revision_guid":"' + EscapeJsonString(RevGuid) + '"'
+        + ',"linked":' + BoolToJsonStr((VaultGuid <> '') And (ItemGuid <> ''));
+End;
+
+Function SwapLoadedSymbol(SchDoc : ISch_Document; OldComp, NewComp : ISch_Component;
     Designator, LibPath, LibRef : String; AllowPinChanges : Boolean;
     RequestId : String) : String;
 Var
-    NewComp : ISch_Component;
-    SrvDoc : IServerDocument;
-    ResolvedLib, Reason, AvailHint : String;
     OldMap, NewMap, Rest, Entry, D, V, NV : String;
     Missing, Moved, Added, OldParams, NewParams, Dropped : String;
     OldId, NewId, OldLibRef : String;
     OldX, OldY, Orient, PartId, P, Kept : Integer;
     Mirrored : Boolean;
 Begin
-    ResolvedLib := ResolveSchLibForLoad(LibPath, Reason);
-    If ResolvedLib = '' Then
-    Begin
-        Result := BuildErrorResponse(RequestId, 'LIBRARY_NOT_LOADABLE', Reason);
-        Exit;
-    End;
-    LibPath := ResolvedLib;
-    If Not ResolveLibRef(LibPath, LibRef, AvailHint) Then
-    Begin
-        Result := BuildErrorResponse(RequestId, 'NOT_FOUND',
-            'lib_reference "' + LibRef + '" not found in ' + LibPath +
-            '. Sample of available names: ' + AvailHint + '. Nothing was changed.');
-        Exit;
-    End;
-
-    { Load before the sheet's transaction, as placement does: the retry can
-      open the library document, which must not nest inside the edit. }
-    NewComp := Nil;
-    Try NewComp := SchServer.LoadComponentFromLibrary(LibRef, LibPath); Except NewComp := Nil; End;
-    If NewComp = Nil Then
-    Begin
-        If FocusSchLib(LibPath) <> Nil Then
-        Begin
-            Try NewComp := SchServer.LoadComponentFromLibrary(LibRef, LibPath); Except NewComp := Nil; End;
-        End;
-        Try
-            SrvDoc := Client.GetDocumentByPath(SchDoc.DocumentName);
-            If SrvDoc <> Nil Then Client.ShowDocument(SrvDoc);
-        Except End;
-    End;
-    If NewComp = Nil Then
-    Begin
-        Result := BuildErrorResponse(RequestId, 'LOAD_FAILED',
-            'LoadComponentFromLibrary returned nil for ' + LibRef + ' from ' +
-            LibPath + '. Nothing was changed.');
-        Exit;
-    End;
-
     OldX := 0; OldY := 0; Orient := 0; PartId := 1; Mirrored := False;
     OldId := ''; OldLibRef := '';
     Try OldX := OldComp.Location.X; Except End;
@@ -15689,21 +15901,114 @@ Begin
         + '],"pins_added":[' + NameListJson(Added)
         + '],"parameters_not_on_new_symbol":[' + NameListJson(Dropped)
         + '],"unique_id_kept":' + BoolToJsonStr((OldId <> '') And (NewId = OldId))
-        + ',"unique_id":"' + EscapeJsonString(NewId) + '"}');
+        + ',"unique_id":"' + EscapeJsonString(NewId) + '"'
+        + WorkspaceLinkJson(NewComp) + '}');
+End;
+
+{ Swap a placed part's symbol for one from a .SchLib (SwapLoadedSymbol). }
+Function SwapSchSymbol(SchDoc : ISch_Document; OldComp : ISch_Component;
+    Designator, LibPath, LibRef : String; AllowPinChanges : Boolean;
+    RequestId : String) : String;
+Var
+    NewComp : ISch_Component;
+    SrvDoc : IServerDocument;
+    ResolvedLib, Reason, AvailHint : String;
+Begin
+    ResolvedLib := ResolveSchLibForLoad(LibPath, Reason);
+    If ResolvedLib = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'LIBRARY_NOT_LOADABLE', Reason);
+        Exit;
+    End;
+    LibPath := ResolvedLib;
+    If Not ResolveLibRef(LibPath, LibRef, AvailHint) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_FOUND',
+            'lib_reference "' + LibRef + '" not found in ' + LibPath +
+            '. Sample of available names: ' + AvailHint + '. Nothing was changed.');
+        Exit;
+    End;
+
+    { Load before the sheet's transaction, as placement does: the retry can
+      open the library document, which must not nest inside the edit. }
+    NewComp := Nil;
+    Try NewComp := SchServer.LoadComponentFromLibrary(LibRef, LibPath); Except NewComp := Nil; End;
+    If NewComp = Nil Then
+    Begin
+        If FocusSchLib(LibPath) <> Nil Then
+        Begin
+            Try NewComp := SchServer.LoadComponentFromLibrary(LibRef, LibPath); Except NewComp := Nil; End;
+        End;
+        Try
+            SrvDoc := Client.GetDocumentByPath(SchDoc.DocumentName);
+            If SrvDoc <> Nil Then Client.ShowDocument(SrvDoc);
+        Except End;
+    End;
+    If NewComp = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'LOAD_FAILED',
+            'LoadComponentFromLibrary returned nil for ' + LibRef + ' from ' +
+            LibPath + '. Nothing was changed.');
+        Exit;
+    End;
+    Result := SwapLoadedSymbol(SchDoc, OldComp, NewComp, Designator, LibPath, LibRef,
+        AllowPinChanges, RequestId);
+End;
+
+{ Swap a placed part for a Workspace item, loaded by Design Item ID as   }
+{ Gen_PlaceSchVaultComponents loads one (SwapLoadedSymbol).             }
+Function SwapVaultSymbol(SchDoc : ISch_Document; OldComp : ISch_Component;
+    Designator, Vault, DesignItemId : String; Kind : Integer;
+    AllowPinChanges : Boolean; RequestId : String) : String;
+Var
+    NewComp : ISch_Component;
+    VaultName, Note : String;
+    Raised : Boolean;
+Begin
+    If Not ResolveVaultName(Vault, VaultName, Note) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'VAULT_NOT_RESOLVED',
+            VaultNotResolvedMessage(0));
+        Exit;
+    End;
+    NewComp := Nil;
+    Raised := False;
+    Try
+        NewComp := SchServer.LoadComponent(Kind, VaultName, DesignItemId);
+    Except
+        Raised := True;
+    End;
+    If Raised Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'LOAD_RAISED',
+            'SchServer.LoadComponent raised, so this host cannot load managed '
+            + 'parts. Nothing was changed.');
+        Exit;
+    End;
+    If NewComp = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_FOUND_IN_VAULT',
+            DesignItemId + ' did not load from ' + VaultName + '. Nothing was changed.');
+        Exit;
+    End;
+    Result := SwapLoadedSymbol(SchDoc, OldComp, NewComp, Designator, VaultName,
+        DesignItemId, AllowPinChanges, RequestId);
 End;
 
 {..............................................................................}
 { Replace a component with a different library part                           }
-{ With library_path: swaps the symbol on the sheet (SwapSchSymbol).           }
-{ Without: relinks the part to another library item, leaving its symbol.      }
-{ Params: designator, new_lib_ref, new_library, library_path,                 }
-{         allow_pin_changes                                                   }
+{ With library_path: swaps the symbol on the sheet (SwapSchSymbol); with     }
+{ design_item_id, for that Workspace item (SwapVaultSymbol).                  }
+{ Without either: relinks the part to another library item, leaving its      }
+{ symbol.                                                                     }
+{ Params: designator, new_lib_ref, new_library, library_path, design_item_id, }
+{         vault, lib_identifier_kind, allow_pin_changes                       }
 {..............................................................................}
 
 Function Gen_ReplaceComponent(Params : String; RequestId : String) : String;
 Var
     AmbigTotal : Integer;
-    Designator, NewLibRef, NewLibrary, LibPath : String;
+    Designator, NewLibRef, NewLibrary, LibPath, ItemId : String;
     SchDoc : ISch_Document;
     Iterator : ISch_Iterator;
     Obj : ISch_GraphicalObject;
@@ -15714,15 +16019,17 @@ Begin
     NewLibRef := ExtractJsonValue(Params, 'new_lib_ref');
     NewLibrary := ExtractJsonValue(Params, 'new_library');
     LibPath := ExtractJsonValue(Params, 'library_path');
+    ItemId := ExtractJsonValue(Params, 'design_item_id');
 
     If Designator = '' Then
     Begin
         Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS', 'designator is required');
         Exit;
     End;
-    If NewLibRef = '' Then
+    If (NewLibRef = '') And (ItemId = '') Then
     Begin
-        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS', 'new_lib_ref is required');
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'new_lib_ref, or design_item_id for a Workspace item, is required');
         Exit;
     End;
 
@@ -15753,7 +16060,7 @@ Begin
         Try
             Comp := Obj;   // cast through the strongly-typed local so
                            // Comp.Designator.Text resolves correctly
-            If (Comp.Designator.Text = Designator) And (LibPath <> '') Then
+            If (Comp.Designator.Text = Designator) And ((LibPath <> '') Or (ItemId <> '')) Then
             Begin
                 Target := Comp;
                 Found := True;
@@ -15782,6 +16089,14 @@ Begin
     End;
     SchDoc.SchIterator_Destroy(Iterator);
 
+    If Found And (ItemId <> '') Then
+    Begin
+        Result := SwapVaultSymbol(SchDoc, Target, Designator,
+            ExtractJsonValue(Params, 'vault'), ItemId,
+            StrToIntDef(ExtractJsonValue(Params, 'lib_identifier_kind'), LIB_IDENT_KIND_VAULT_NAME),
+            ExtractJsonValue(Params, 'allow_pin_changes') = 'true', RequestId);
+        Exit;
+    End;
     If Found And (LibPath <> '') Then
     Begin
         { After the iterator is gone: the swap adds and removes parts. }
@@ -18542,7 +18857,7 @@ Begin
         Scope := GetBatchField(Op, 'scope');
         If Scope = '' Then Scope := 'active_doc';
         ObjTypeStr := GetBatchField(Op, 'object_type');
-        FilterStr := GetBatchField(Op, 'filter');
+        FilterStr := GetBatchTail(Op, 'filter');
         Note := '';
         OpMatched := 0;
         ResetPropertyDiag(0);
@@ -23228,6 +23543,7 @@ Begin
         'mirror_component': Result := Gen_MirrorSchComponent(Params, RequestId);
         'refresh_document': Result := Gen_RefreshDocument(RequestId);
         'get_unconnected_pins': Result := Gen_GetUnconnectedPins(Params, RequestId);
+        'sch_save_copy_as':     Result := Gen_SchSaveCopyAs(Params, RequestId);
         'place_wire':       Result := Gen_PlaceWire(Params, RequestId);
         'place_bus':        Result := Gen_PlaceBus(Params, RequestId);
         'place_directive':  Result := Gen_PlaceDirective(Params, RequestId);

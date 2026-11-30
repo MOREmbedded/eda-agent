@@ -51,6 +51,9 @@ _FAMILIES = ("easyeda_", "lib_", "pcb_", "sch_", "proj_", "obj_", "app_",
 #: with what it actually is, so the list cannot quietly absorb a real
 #: mistake.
 NOT_TOOLS: dict[str, str] = {
+    "sch_libs": "a reply field of lib_extract_intlib",
+    "pcb_libs": "a reply field of lib_extract_intlib",
+    "sch_arc": "an object_type of obj_query",
     "kicad_local": "a part provider id, listed in the provider table",
     "lib_ref": "a parameter of sim_set_pin_map and sim_get_pin_map",
     "part_count": "a parameter of lib_create_symbol",

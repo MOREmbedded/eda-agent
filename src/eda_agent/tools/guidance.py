@@ -37,7 +37,15 @@ from ..preferences import checks_guide
 
 #: Document kinds a recipe can apply to. ``any`` means it does not turn
 #: on which document is in front.
-DOCUMENT_KINDS = ("library", "board", "schematic", "project", "any")
+DOCUMENT_KINDS = ("library", "pcblib", "schlib", "board", "schematic", "project",
+                  "outjob", "any")
+
+#: The recipe kinds a question about one kind is answered from: a recipe
+#: for either library answers ``library``, and one for ``library`` answers
+#: a question about either.
+_RECIPE_KINDS = {"library": ("library", "pcblib", "schlib"),
+                 "pcblib": ("library", "pcblib"),
+                 "schlib": ("library", "schlib")}
 
 
 #: Each recipe: what you are trying to do, the tools that do it, and the
@@ -225,13 +233,17 @@ _RECIPES: tuple[dict[str, Any], ...] = (
             "custom pads go with drawing_numbers, every number printed on the "
             "land drawing as read, and drawing_dims placing each one (copied, "
             "never worked out): pitches, gaps, spans, a land's length and width, "
-            "an edge to a centre line; pads that disagree are refused. Work out "
+            "an edge to a centre line, the body (BODY), an edge of a land's "
+            "outline ({pad, edge}), a drill ({pad, hole: true}); pads that "
+            "disagree are refused. Work out "
             "what each number spans from its extension lines: a drawing can "
             "print a different land length per side. A pin "
             "with several lands (a FET's drain bars, a microphone's ring) "
             "repeats its number in custom_pads, so the silkscreen and "
             "courtyard clear every land; lands added afterwards do not; in "
             "drawing_dims D#1, D#2 name the first and second land numbered D. "
+            "One land that serves two pins (a DFN's centre ground land) is "
+            "two lands that meet along an edge, one per number. "
             "A land that is not a rectangle (a stepped corner land, a cut "
             "corner) keeps its real shape: overlapping rectangles of one "
             "number, or the pad plus outline [[x, y], ...]. READ DRAWINGS "
@@ -1507,6 +1519,28 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "note": "obj_modify on ePadObject: JumperID (0 none), SwapID_Pad, SwapID_Part.",
     },
     {
+        "task": "Place custom relief spokes on a pad or via, aimed where they should go",
+        "keywords": ("spoke", "spokes", "custom", "relief", "thermal", "pad", "via",
+                     "corner", "angle", "concave", "vertex"),
+        "when": (("spoke",), ("spokes",), ("custom", "relief"), ("relief", "corner")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["pcb_pad_relief_spokes", "pcb_pad_relief", "pcb_repour_polygons"],
+        "avoid": [],
+        "note": (
+            "A custom spoke is only a point on the pad's relief outline; Altium "
+            "runs it straight out of the outline there: square to a straight "
+            "side, along the bisector of a convex corner, along the radius of "
+            "an arc (any angle of a rounded corner's quarter turn). There is "
+            "no angle to set: to aim a spoke, pick the outline point that "
+            "faces that way. On a concave corner it is not poured as asked, "
+            "so the tool refuses it. Name points by side, corner, angle from "
+            "the pad centre, or segment:fraction from pcb_pad_relief's "
+            "outline (exact vertices of a custom pad). The pour shows them "
+            "only where the polygon connect rule lets the pad decide."
+        ),
+    },
+    {
         "task": "Reorder a project's documents or add library search paths",
         "keywords": ("order", "reorder", "document", "sheet", "search",
                      "path", "port", "entry", "names", "identifier",
@@ -1722,6 +1756,24 @@ _RECIPES: tuple[dict[str, Any], ...] = (
                  "dielectric or mask layer; pcb_add_layer takes above / below."),
     },
     {
+        "task": "Solve an impedance profile's trace width or pair gap",
+        "keywords": ("impedance", "profile", "solve", "solver", "calculate",
+                     "recalculate", "width", "gap", "ohm", "field"),
+        "when": (("impedance", "solve"), ("impedance", "solver"),
+                 ("impedance", "calculate"), ("impedance", "recalculate"),
+                 ("profile", "width")),
+        "document_kind": "board",
+        "backends": ("altium",),
+        "use": ["pcb_impedance_profile", "pcb_impedance_profile_layer",
+                "pcb_compute_impedance"],
+        "avoid": [("pcb_calc", "a closed-form estimate, not Altium's field solver")],
+        "note": ("Set the profile and enable its layers, then pcb_compute_impedance "
+                 "runs the Layer Stack Manager's solver and writes the widths, gaps "
+                 "and impedances into the board. Each line solves what its mode "
+                 "says (width, gap or impedance); a newly enabled layer solves its "
+                 "width."),
+    },
+    {
         "task": "The Layer Stack Manager shows old values after a scripted stack change",
         "keywords": ("manager", "stale", "old", "values", "sync", "resync"),
         "when": (("stack", "manager", "old"), ("stack", "manager", "stale"),
@@ -1780,17 +1832,20 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "note": "Altium's own zone (\"3B\") for each object on the active sheet.",
     },
     {
-        "task": "Set the board's snap, track, via or visible grid",
+        "task": "Set the board's snap, track, via or visible grid, or its colours and styles",
         "keywords": ("grid", "snap", "track", "via", "visible", "dot",
-                     "board"),
+                     "board", "colour", "color", "style", "fine", "coarse"),
         "when": (("board", "grid"), ("snap", "grid"), ("track", "grid"),
-                 ("via", "grid")),
+                 ("via", "grid"), ("grid", "colour"), ("grid", "color"),
+                 ("grid", "style")),
         "document_kind": "board",
         "backends": ("altium",),
         "use": ["pcb_set_grids"],
         "avoid": [("obj_set_grid", "sets the schematic's grid, not the board's")],
         "note": ("Mils. Every value is read back; the grid for moving parts "
-                 "follows the snap grid."),
+                 "follows the snap grid. fine_color / coarse_color and "
+                 "fine_style / coarse_style (lines, dots, none) set how the "
+                 "visible grid is drawn; a .PcbLib in front is acted on."),
     },
     {
         "task": "Export one placed part's 3D model to STEP",
@@ -2043,7 +2098,8 @@ _RECIPES: tuple[dict[str, Any], ...] = (
             "pcb_get_copper(kinds=..., layer=..., selected=...) reads one "
             "layer of one kind in a second or two; every kind of a busy "
             "board takes minutes, and each page walks the board again. "
-            "Lengths are internal units (coord_per_mil in the reply), "
+            "Lengths are internal units (coord_per_mil in the reply, "
+            "coord_per_mm in a mm session), "
             "positions absolute."),
     },
     {
@@ -2437,7 +2493,8 @@ def _score(recipe: dict, task: str, document_kind: str) -> int:
     this module exists to prevent. The subject words have to outweigh
     the verb, so a keyword hit counts for more than a tool-name hit.
     """
-    if document_kind and recipe["document_kind"] not in (document_kind, "any"):
+    if document_kind and recipe["document_kind"] not in (
+            *_RECIPE_KINDS.get(document_kind, (document_kind,)), "any"):
         return 0
     if not task:
         return 1
@@ -2628,8 +2685,13 @@ def switched_on(entry) -> bool:
 
 def guidance_for(task: str = "", document_kind: str = "",
                  backend: str = "",
-                 docs: Optional[dict[str, str]] = None) -> dict[str, Any]:
-    """The recipes and dead ends matching one question. Pure, testable."""
+                 docs: Optional[dict[str, str]] = None,
+                 server_backend: str = "altium", brief: bool = True) -> dict[str, Any]:
+    """The recipes and dead ends matching one question. Pure, testable.
+
+    A document_kind with no task is a request for what to know about that
+    kind: the reply is its ``briefing`` (briefings.py, for ``backend`` or
+    else ``server_backend``) and the titles of its recipes."""
     task = (task or "").strip()
     document_kind = (document_kind or "").strip().lower()
     backend = (backend or "").strip().lower()
@@ -2637,6 +2699,15 @@ def guidance_for(task: str = "", document_kind: str = "",
     if document_kind and document_kind not in DOCUMENT_KINDS:
         return {"ok": False, "reason": (
             f"document_kind must be one of {', '.join(DOCUMENT_KINDS)}")}
+    if brief and document_kind and document_kind != "any" and not task:
+        from ..briefings import briefing
+        result = guidance_for("", document_kind, backend, None, server_backend, brief=False)
+        result.pop("note", None)
+        return {"ok": True, "document_kind": document_kind,
+                "briefing": briefing(document_kind, backend or server_backend),
+                "recipe_titles": [r["task"] for r in result["recipes"]],
+                "not_possible": [d["capability"] for d in result["not_possible"]],
+                "note": "Give a task for a recipe in full."}
 
     def on_backend(entry) -> bool:
         return not backend or backend in entry["backends"]
@@ -2753,8 +2824,11 @@ def register_guidance_tools(mcp):
             task: What you are trying to do, in your own words, e.g.
                 "delete silkscreen from a footprint". Matched on
                 keywords, so a rough phrase is fine.
-            document_kind: Narrow to one of library, board, schematic,
-                project, any. Optional.
+            document_kind: Narrow to one of board, schematic, pcblib,
+                schlib, library (both libraries), project, outjob, any.
+                Given with no task, the reply is what to know before
+                working on that kind (``briefing``) and the titles of its
+                recipes.
             backend: altium, kicad or easyeda. Optional; omit to see
                 every backend's answer.
 
@@ -2775,5 +2849,8 @@ def register_guidance_tools(mcp):
                 docs[spec.name] = getattr(spec, "description", "") or ""
         except Exception:            # noqa: BLE001
             docs = {}
-        result = guidance_for(task, document_kind, backend, docs)
+        # The server is named for its backend (eda-agent-altium), and a
+        # briefing is the server's own unless another backend is asked.
+        own = str(getattr(mcp, "name", "") or "").rsplit("-", 1)[-1] or "altium"
+        result = guidance_for(task, document_kind, backend, docs, server_backend=own)
         return with_reach(result, reach_of)

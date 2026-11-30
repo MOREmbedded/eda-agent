@@ -198,6 +198,26 @@ def _script_location(loaded: Any) -> tuple[Optional[bool], list[str]]:
 RELOAD_STEP = ("close the script project in Altium's Projects panel (right-click Altium_API.PrjScr, Close Project), reopen it and run StartMCPServer")
 
 
+#: What helps when the script Altium runs is the newer side: this server was
+#: started from an older install than the scripts Altium has open.
+SERVER_STEP = ("Start this server from the install those scripts came from, "
+               "or update this one, then restart the MCP client (in an "
+               "editor: reload the window)")
+
+
+def _newer(running: str, bundled: str) -> bool:
+    """Whether the running SCRIPT_VERSION is later than the bundled one.
+
+    Versions are dotted numbers (2026.11.26.1). One that is not reads as
+    not newer, and the caller keeps the stale-cache message.
+    """
+    try:
+        return ([int(x) for x in running.split(".")]
+                > [int(x) for x in bundled.split(".")])
+    except ValueError:
+        return False
+
+
 def _unit_stamp_check(bridge: Any, loaded: Any) -> tuple[dict, list[str]]:
     """Compare each unit's running stamp with the files Altium loaded.
 
@@ -1300,7 +1320,8 @@ def register_application_tools(mcp):
         """Check that Altium and its bridge script answer, and that the
         running script is the version on disk. A mismatch or a non-empty
         ``stale_units`` means Altium runs an old compile: close and reopen
-        the script project to recompile.
+        the script project to recompile. Altium NEWER than the bundle is
+        this server being the old side; ``message`` says which.
 
         Returns:
             ``success``, ``mcp_server_version``, ``altium_script_version``,
@@ -1365,6 +1386,14 @@ def register_application_tools(mcp):
         elif altium_ver == bundled:
             match = True
             msg = f"Altium script is responding (version {altium_ver})."
+        elif _newer(altium_ver, bundled):
+            match = False
+            msg = (
+                f"SERVER OLDER THAN THE SCRIPT: Altium is running version "
+                f"{altium_ver}, and this server's bundle is {bundled} "
+                f"({script_path}). Reopening the script project changes "
+                f"nothing. {SERVER_STEP}."
+            )
         else:
             match = False
             msg = (
@@ -1718,6 +1747,46 @@ def register_application_tools(mcp):
             "application.release_document", params)
 
     @mcp.tool()
+    async def app_edited_documents(project_path: str = "", file_path: str = "",
+                                   acknowledge_lost: bool = False) -> dict[str, Any]:
+        """Which open documents hold edits that are not saved to disk.
+
+        The bridge's own record, by full path: every command that edits
+        marks the document it changed, and the entry goes when the file
+        on disk gets newer (any save, Altium's own File > Save included)
+        or the bridge closes it. Altium's ``modified`` flag cannot answer
+        this: it misses edits made through the API, and on a PcbLib it
+        reads false while the editor shows the library edited. The record
+        is journaled in the workspace, so a script restart or a crash
+        keeps it. Edits made by hand in Altium are not in it; app_list_documents
+        gives both (``unsaved``).
+
+        Args:
+            project_path: Only documents of this project (full .PrjPcb
+                path). Two projects may each hold a PCB.PcbDoc: each is
+                its own entry.
+            file_path: Only this document (full path).
+            acknowledge_lost: Clear the ``lost`` list (of file_path, or
+                all of it) instead of reading.
+
+        Returns:
+            ``documents`` (each ``file_path``, ``projects``, ``last_edit``,
+            ``last_command``, ``session``, ``file_age_then`` /
+            ``file_age_now``, ``open``, ``note``), ``lost`` (documents
+            edited and gone unsaved: closed without saving, or not open
+            when the bridge started again), ``journal``. With
+            acknowledge_lost, ``acknowledged``.
+        """
+        params = {k: v for k, v in (("project_path", project_path),
+                                    ("file_path", file_path)) if v}
+        if acknowledge_lost:
+            params.pop("project_path", None)
+            return await get_bridge().send_command_async(
+                "application.acknowledge_lost", params)
+        return await get_bridge().send_command_async(
+            "application.get_edited_documents", params)
+
+    @mcp.tool()
     async def app_list_documents(project: str = "", kind: str = "",
                                  loaded_only: bool = False) -> list[dict[str, Any]]:
         """List all documents known to the current Altium workspace.
@@ -1741,10 +1810,15 @@ def register_application_tools(mcp):
             - loaded: True if the doc is resident in the editor server.
               False means it's a project member on disk whose editor
               state hasn't been opened yet.
-            - modified: True if the editor holds unsaved edits. A false
-              is a floor rather than a clean bill, since the flag does
-              not always propagate from ProcessControl. app_save_all
-              measures file timestamps instead of trusting it.
+            - modified: Altium's own flag, or an edit a tool made that is
+              not yet written or discarded. A false is a floor rather than
+              a clean bill: on a PcbLib Altium's flag reads false while the
+              editor shows it edited.
+            - edited: True if a command edited it and the file on disk
+              has not been saved since (the bridge's own record,
+              app_edited_documents); last_edit and last_command with it.
+            - unsaved: modified or edited. The one to ask before reading
+              a document's file from disk.
 
         Args:
             project: keep documents whose path contains this text, case
@@ -1810,30 +1884,42 @@ def register_application_tools(mcp):
         return mark_modified(result)
 
     @mcp.tool()
-    async def app_set_active_document(file_path: str) -> dict[str, Any]:
-        """Set a specific document as the active (focused) document,
-        opening it first when it is a file Altium has not loaded yet (a
-        member of a project just opened, say).
+    async def app_set_active_document(file_path: str,
+                                      project_path: str = "") -> dict[str, Any]:
+        """Bring a document to the front by its full path, and check it is.
+
+        A bare file name is taken when exactly one open document carries
+        it; two open files of that name, or a relative path, are refused
+        (it could name the same-named file of another project). With
+        project_path the project is opened if needed, the document must be
+        one of its documents, and it is opened inside it when not loaded.
+        The front is read back; anything else in front is refused.
 
         Args:
-            file_path: Full path to the document to activate
+            file_path: Absolute path of the document, or its file name
+                when only one open document has it.
+            project_path: Absolute path of its project (.PrjPcb); needed to
+                open a document that is not loaded.
 
         Returns:
-            Dictionary with result of the operation; ``opened`` true when
-            the document had to be opened first.
+            ``file_path``, ``project_path``, ``opened`` (the document was
+            opened first), ``project_opened``.
         """
         from ..bridge.exceptions import AltiumError
 
         bridge = get_bridge()
+        params = {"file_path": file_path}
+        if project_path:
+            params["project_path"] = project_path
         opened = False
         try:
             result = await bridge.send_command_async(
-                "application.set_active_document", {"file_path": file_path}
-            )
+                "application.set_active_document", params)
         except AltiumError as exc:
-            # Measured: a demo run opened its project and then could not
-            # bring the board forward because no editor had loaded it.
-            if "not loaded" not in str(exc).lower() or not os.path.isfile(file_path):
+            # Without a project the bridge opens nothing: a file that is
+            # not loaded is opened here the old way, then fronted.
+            if (project_path or "not loaded" not in str(exc).lower()
+                    or not os.path.isfile(file_path)):
                 raise
             # file_path names the document the open acts on, so ownership
             # judges that one and not whichever document is in front.
@@ -1843,16 +1929,49 @@ def register_application_tools(mcp):
                 "file_path": file_path})
             opened = True
             result = await bridge.send_command_async(
-                "application.set_active_document", {"file_path": file_path}
-            )
+                "application.set_active_document", params)
         if opened:
             result = {"opened": True, **(result if isinstance(result, dict) else {})}
         if isinstance(result, dict):
             return {"success": True, "file_path": file_path, **result}
-        elif result:
-            return {"success": True, "file_path": file_path, "data": result}
-        else:
-            return {"success": True, "file_path": file_path}
+        return {"success": True, "file_path": file_path}
+
+    @mcp.tool()
+    async def app_set_active_project(project_path: str) -> dict[str, Any]:
+        """Open a project by its full path (if needed) and list its documents.
+
+        Open the project before naming any of its documents: a document
+        opened while its project is closed belongs to no project.
+
+        Args:
+            project_path: Absolute path of the .PrjPcb.
+
+        Returns:
+            ``project_path``, ``opened`` (it was not open before), and
+            ``files``: every document with ``file_path``, ``kind``,
+            ``in_project_folder``, ``exists``, ``loaded``, ``front``,
+            ``modified``, ``edited``, ``unsaved``.
+        """
+        bridge = get_bridge()
+        return await bridge.send_command_async(
+            "application.set_active_project", {"project_path": project_path})
+
+    @mcp.tool()
+    async def app_get_project_files(project_path: str) -> dict[str, Any]:
+        """Every document of an open project by full path, and its state.
+
+        Shared files outside the project folder are listed too. Use it to
+        find a document's full path before naming it.
+
+        Args:
+            project_path: Absolute path of an open .PrjPcb.
+
+        Returns:
+            ``project_path`` and ``files`` as app_set_active_project.
+        """
+        bridge = get_bridge()
+        return await bridge.send_command_async(
+            "application.get_project_files", {"project_path": project_path})
 
     @mcp.tool()
     async def app_get_version() -> dict[str, Any]:

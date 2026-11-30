@@ -248,11 +248,11 @@ def test_a_single_registration_calculator_is_not_also_defined_elsewhere(
     import ast
     from pathlib import Path
 
-    pcb_py = (Path(__file__).resolve().parents[1] / "src" / "eda_agent"
-              / "tools" / "pcb.py")
+    tools = Path(__file__).resolve().parents[1] / "src" / "eda_agent" / "tools"
     defined_in_pcb = {
         node.name
-        for node in ast.walk(ast.parse(pcb_py.read_text(encoding="utf-8")))
+        for name in ("pcb.py", "pcb_calc.py")
+        for node in ast.walk(ast.parse((tools / name).read_text(encoding="utf-8")))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     clashes = sorted(_single_registration_calculators() & defined_in_pcb)

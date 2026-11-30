@@ -365,14 +365,14 @@ def register_altium365_tools(mcp) -> None:
         Without ``confirm`` this shows what would be sent. With it the file
         is uploaded and the item created, and its ``id`` comes back.
         """
-        from ..altium365 import (PUBLISHED_ID, Altium365Error, publish_operation,
+        from ..altium365 import (Altium365Error, publish_operation,
                                  reported_errors)
         if kind not in ("symbol", "footprint"):
             return {"ok": False, "reason": "kind is symbol or footprint"}
         source = Path(file_path)
         if not source.is_file() or source.suffix.lower() not in (".schlib", ".pcblib"):
             return {"ok": False, "reason": "file_path names an existing .SchLib or .PcbLib"}
-        field_name, operation = publish_operation(kind)
+        field_name, id_field, operation = publish_operation(kind)
         values = {"fileId": "<the uploaded file>", "relativePath": f"Released/{source.name}",
                   "folderId": folder_id, "ws": workspace_url, "name": name}
         if not confirm:
@@ -384,7 +384,7 @@ def register_altium365_tools(mcp) -> None:
             values["ws"] = session.permitted(workspace_url)
             values["fileId"] = session.upload_file(source)
             data = session.run_change(operation, values)
-            made = (data.get(field_name) or {}).get(PUBLISHED_ID[field_name])
+            made = (data.get(field_name) or {}).get(id_field)
             problems = reported_errors(data, field_name)
             if problems or not made:
                 raise Altium365Error(f"{field_name} created nothing: "
@@ -436,7 +436,7 @@ def register_altium365_tools(mcp) -> None:
         if not source.is_file() or source.suffix.lower() != want:
             return {"ok": False, "reason": f"file_path names an existing {want} file"}
         item_name = None if name.strip().lower() == "auto" else (name.strip() or source.stem)
-        field_name, operation = publish_operation(kind)
+        field_name, _id_field, operation = publish_operation(kind)
 
         def create() -> dict:
             session = _session()

@@ -176,6 +176,7 @@ The same documents, with search and navigation, are on the [website](https://mor
 | [NPI phase gates](docs/NPI_PHASE_GATES.md) | The stage checks, and which ones a tool can answer |
 | [Part sourcing](docs/PART_SOURCING.md) | The part providers, what each one answers, and what none of them do |
 | [EDA backends](docs/BACKENDS.md) | The Altium, KiCad and EasyEDA Pro backends |
+| [Rows contract](docs/ROWS_CONTRACT.md) | Filtered bulk reads and writes of one object kind in one call (`rows.*`) |
 | [Engineering tools](docs/ENGINEERING_TOOLS.md) | The `eng_*` family, Altium 365, and what is unverified live |
 | [SPICE models and LTspice](docs/SPICE_MODELS.md) | Vendor model index, pin maps, LTspice decks, export and compare |
 | [Token usage](docs/TOKEN_USAGE.md) | Tokens the AI spends on each EDA tool, where it is shown and kept |

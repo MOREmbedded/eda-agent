@@ -31,6 +31,14 @@ PAS_FILES = [
     "PCBGeneric.pas",
     "PCB.pas",
     "Generic.pas",
+    "RowsCore.pas",
+    "RowsPcbLib.pas",
+    "RowsPcbLibMore.pas",
+    "RowsPcb.pas",
+    "RowsPadVia.pas",
+    "RowsSchLib.pas",
+    "RowsSchGraph.pas",
+    "Rows.pas",
     "Audit.pas",
     "StatusForm.pas",
     "Dispatcher.pas",
@@ -302,6 +310,21 @@ RULE_ARC_WIDTH = LineRule(
     severity="error",
     memory="delphiscript_interface_narrowing.md",
     description="IPCB_Arc has no Width; read Arc.LineWidth instead.",
+)
+
+# Location and Corner are records returned by value. A field write through the
+# property changes a temporary and is discarded: the call compiles, runs and
+# reports success, and the object stays at 0,0. Lib_AddPin did this (every pin
+# of a new symbol at the origin, seen on AD23 2026-11-25); Lib_AddSymbolLine had
+# been fixed for the same reason earlier.
+RULE_RECORD_FIELD_WRITE = LineRule(
+    name="record-property-field-write",
+    pattern=re.compile(r"\.(Location|Corner)\.(X|Y)\s*:=", re.IGNORECASE),
+    severity="error",
+    memory="delphiscript_interface_narrowing.md",
+    description=(
+        "Obj.Location.X := v writes to a by-value copy and is discarded; use "
+        "Loc := Obj.Location; Loc.X := v; Obj.Location := Loc."),
 )
 
 # Pascal binds Or, And and Xor tighter than =, <> and the other comparisons, so
@@ -587,6 +610,7 @@ LINE_RULES = [
     RULE_FOOTPRINT_NAME_WRITE,
     RULE_RULE_PRIORITY_WRITE,
     RULE_ARC_WIDTH,
+    RULE_RECORD_FIELD_WRITE,
     RULE_PROBE_TEXT_WRITE,
     RULE_KNOWN_WRONG_E_IDENT,
     RULE_KNOWN_WRONG_METHOD,
@@ -1426,6 +1450,9 @@ _VAR_BLOCK_END = re.compile(
 def _scan_local_declared_twice(path: str, lines: list[str]) -> list[Finding]:
     """Names that appear twice in one Var block."""
     findings: list[Finding] = []
+    # A brace comment over several lines inside a Var block reads as code
+    # line by line ("EdRecord: one entry per file" declared nothing).
+    lines = _blank_block_comments(lines)
     i = 0
     while i < len(lines):
         if not _VAR_ALONE.match(strip_comments_and_strings(lines[i])):
