@@ -16,7 +16,7 @@ import sys
 
 import pytest
 
-from eda_agent import server
+from eda_agent import profile, server
 
 
 def _other_toolset() -> str:
@@ -26,6 +26,9 @@ def _other_toolset() -> str:
 @pytest.fixture
 def flag(monkeypatch):
     monkeypatch.delenv("_EDA_AGENT_BACKEND_REEXEC", raising=False)
+    # The fork reads the active profile first; with os.name faked for the
+    # other platform, pathlib cannot build that platform's paths here.
+    monkeypatch.setattr(profile, "apply_env", lambda *a, **k: None)
     monkeypatch.setenv("EDA_AGENT_TOOLSET", server.ACTIVE_TOOLSET)
     monkeypatch.setattr(server, "serve_mcp", lambda **k: pytest.fail("served without the restart"))
     monkeypatch.setattr("sys.argv", ["eda-agent", "--toolset", _other_toolset()])

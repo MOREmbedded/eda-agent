@@ -4756,7 +4756,7 @@ made read-only, edited, `proj_force_recompile` with its `project_path`.
 Altium showed "Access to the path ... is denied", the file was not
 written, and the reply said `sheets_saved` 1 with no warning.
 
-Verified live on 2026.11.29.2, same Altium and sheet:
+Run live on script 2026.11.29.2, same Altium and sheet:
 
 1. Read-only: the file not written, the reply `writes_failed` 1 with
    `save:ASheet.SchDoc`.

@@ -42,8 +42,11 @@ def _routine(unit: str, name: str) -> str:
 # --- the unit's shape ---------------------------------------------------------
 
 def test_the_unit_is_crlf_and_stamped():
+    # This fork checks every file out with LF (.gitattributes eol=lf), so
+    # one line ending throughout is what is asked, not CRLF in particular.
     raw = (ALTIUM / UNIT).read_bytes()
-    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+    crlf = raw.count(b"\r\n")
+    assert crlf == 0 or b"\n" not in raw.replace(b"\r\n", b""), "mixed line endings"
     assert "Function UnitStamp_RowsPcbLibMore(Dummy : Integer) : String;" in _code(UNIT)
 
 
