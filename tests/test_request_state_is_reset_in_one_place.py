@@ -28,15 +28,22 @@ HELD_SCHEMATIC_EDIT = {"SchHeld", "SchHeldDoc", "SchHeldPath"}
 SESSION = {
     # Workspace, pump and polling configuration.
     "WorkspaceDir", "Running", "PollIntervalActiveMs", "PollIntervalIdleMs",
+    "PollIntervalWatchdogMs",
     "IdleThreshold", "AutoShutdownMs", "ConfiguredShutdownMs", "YieldIterations", "YieldEveryNActive",
     "PumpStopPath", "PumpIdleCount", "PumpLastActivityMs", "PumpInterval",
     "PumpInTick", "PumpFinalised", "PumpQuitting", "PumpTicked",
+    "PumpWakeSeen", "PumpWakeMissed", "PumpWokenTick", "PumpLastStatsTick",
     # Config tab settings.
     "SavingOff", "ValueFormat", "ValueUnit", "EditsMode", "DeletingMode",
     "ClosingMode", "UiAutomationMode", "KeepInViewMode", "DialogMode", "UsageStatsMode",
     "RoutingMode", "ChecksOff", "LengthUnits", "Basic3dMode", "AutorouterMode",
     # Save passes and the documents edited this session.
     "SaveAttempts", "LibsSkippedClean", "SkippedLibNames", "EditedDocs", "EditedPaths",
+    # The record of unsaved documents by full path, kept across requests
+    # and in its journal (EdPending is emptied around each command by the
+    # dispatcher itself).
+    "EdRecord", "EdPending", "EdNoteSerial", "EdSeq", "EdJournalFailed",
+    "EdQuiet",
     "RunOutJobsOpened", "SavePassSeen", "SaveScope", "CleanLeftAlone",
     # Caches and counters kept across requests.
     "LastCompileTick", "LastCompiledProject", "WriteSerial", "CompiledAtSerial",

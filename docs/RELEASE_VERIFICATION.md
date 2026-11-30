@@ -1,4 +1,4 @@
-# Release verification: 2026.11.22.1
+# Release verification: 2026.11.30.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -293,7 +293,7 @@ works elsewhere cannot be an undeclared identifier:
 | 34, pad setter | `SetState_Cache` on a library pad | yes, `Lib_AddFootprintPads` | low |
 | 34, arc mirror | `StartAngle`, `EndAngle` written on a placed arc | yes, `Lib_AddSymbolArc` | low |
 | 35, footprint switch | `SetState_CurrentComponent` on the library, away from the target and back | yes, `Lib_Link3DModel` | low |
-| 35, freeing a removed primitive | `DestroyPCBObject` on a primitive just removed, inside the open iterator | no, nowhere | medium, a freed primitive used again takes the loop down; ran 25 cycles live without a fault |
+| 35, freeing a removed primitive | `DestroyPCBObject` on a primitive just removed, inside the open iterator | only by `PCB.pas` (step 91), on a primitive never added to a board | medium, a freed primitive used again takes the loop down; ran 25 cycles live without a fault |
 | 35, temporary holder | `GetUniqueCompName`, `DestroyPCBLibComp` on a footprint made for the delete | no, nowhere | low, ran live in a single-footprint library |
 | 36, body layer | `Layer` written on a library 3D body | yes, `PCB_Place3DBody` | low |
 | 36, mechanical check | `IsMechanicalLayer` on LayerUtils | no, nowhere | high, a wrong member stops the loop; ran live, and used by scripts in reference/ |
@@ -308,7 +308,7 @@ works elsewhere cannot be an undeclared identifier:
 | 32, footprint on a placed part | `ModelName` on a footprint implementation | yes, `Lib_SetModelName` | medium, now on a placed part rather than a library symbol |
 | 32, footprint link name | `EntityName` on a model datafile link | yes, `Lib_NormalizeImplementations` | low |
 | 37, via tenting | `SetState_IsTenting_Top`, `SetState_IsTenting_Bottom` on a footprint via | yes, `PCB_SetViaTenting` | low, written and read back live both ways; dropped silently unless the mask is manual |
-| 37, paste flag | `SetState_IsTopPasteEnabled` on a library pad | no, nowhere | low, written and read back live both ways; dropped silently unless the paste is manual |
+| 37, paste flag | `SetState_IsTopPasteEnabled` on a library pad | only by `RowsPadVia.pas`, the rows pad writer, itself new | low, written and read back live both ways; dropped silently unless the paste is manual |
 | 37, manual first | `SolderMaskExpansionValid`, `PasteMaskExpansionValid` set before the flag | yes, `PCB_SetViaSoldermaskRelief` | low |
 | 37, via sizes | `SizeOnLayer` written on a via, `HoleSize` | yes, `PCB.pas` | medium, the size write is new on a via; read back live in mm |
 | 37, grid switches | `SnapGridOn`, `VisibleGridOn` on a schematic | no, nowhere | low, switched off and on live and read back |
@@ -449,7 +449,7 @@ works elsewhere cannot be an undeclared identifier:
 | 62, net name display | `ShowNetName` on a power port, off-sheet connector or port | yes, `Gen_PlacePowerPort` (power ports) | low, one object; ran live, saved and reopened |
 | 62, off-sheet connector side | `CrossSheetStyle` on an off-sheet connector, through obj_modify; the placer's side option wrote a sheet entry's member and stopped the loop, and now writes this | yes, `Gen_PlaceCrossSheetConnector` | low, one object; ran live, saved and reopened |
 | 62, port height | `Height` on a port, in mils | yes, `Library.pas` (a footprint's height, not a port) | low, one object; ran live, saved and reopened |
-| 62, shape transparency and line style | `Transparent` on a rectangle or ellipse, `LineStyle` on a line or rectangle | no, nowhere | low, one object; ran live, saved and reopened; types that drop them on save are refused |
+| 62, shape transparency and line style | `Transparent` on a rectangle or ellipse, `LineStyle` on a line or rectangle | only by `RowsSchGraph.pas` (lines and polylines), itself new | low, one object; ran live, saved and reopened; types that drop them on save are refused |
 | 63, flight time | `MaximumFlightTime` on a Flight Time rising or falling rule | no, nowhere | low, one rule; ran live, read back and in Altium's descriptor |
 | 63, impedance limits | `Minimum`, `Maximum` on an Impedance rule | no, nowhere | low, one rule; ran live, read back and in Altium's descriptor |
 | 63, length limits | `MinLimit`, `MaxLimit` on a Length rule | yes, `PCB_CreateDesignRule` (hole size) | low, one rule; ran live, read back and in Altium's descriptor |
@@ -463,6 +463,19 @@ works elsewhere cannot be an undeclared identifier:
 | 68, placed footprint | `IsCurrent` on a placed part's footprint model | yes, `ChooseFootprintModel` (placing with a footprint) | low, the flag ends where it started; ran live on a scratch sheet, compiled footprint read back |
 | 69, directive, No ERC and mask options | `Style`, `Orientation` on a directive, `Symbol` on a No ERC, `Collapsed` on a compile mask | yes, `Generic.pas` (obj_modify and blanket writes) | low, display only; ran live on a scratch sheet, read back |
 | 70, pad relief | `UseCustomRelief`, `DefinedType`, `ConductorWidth`, `AirGapWidth`, `ConnectStyle`, `Entries` on a pad's own thermal relief | no, nowhere | medium, changes how a pour joins the pad; ran live on a scratch board, read back and put back to the rule |
+| 78, text frame style | `AreaColor`, `TextColor`, `TextMargin` on a new text frame | yes, `SetSchProperty` (obj_modify on placed frames) | low, display only; ran live on a scratch sheet, read back |
+| 79, frame corner and part | `Corner` on a text frame, `SetState_CurrentPartID` before a DbLib part joins the sheet | yes, `SetSchProperty` | low; the corner ran live on a scratch sheet and read back, the DbLib part was not measured here |
+| 79, dimension texts | `TextSuffix` on a dimension, read back after the write | yes, `PCBSetExtra` | low, display only; ran live on a scratch board, read back |
+| 82, footprint label text | `UseTTFonts`, `MirrorFlag`, `ChangeNameAutoposition` on a placed part's designator and comment | yes, `PCBGeneric.pas` | low, display only; ran live on an imported board, heights read back at KiCad's 0.8 and 1 mm |
+| 88, text visibility and a batch move | `NameOn`, `CommentOn` through obj_modify on a placed part | yes, `PCB.pas` (pcb_set_text_visibility, copy placement) | low, display only; ran live, the designator then read hidden |
+| 89, grids, references, layer copper, title block | `SetProperty_QuadrantSizeX`, `SetState_RefTopLayer`, `CopperThickness`, `SetState_TitleBlockOn` on a grid, an impedance line, a new layer and a sheet | partly, `PCB_ModifyLayer` writes the copper thickness | low; grid size and references change no copper, ran live on scratch copies and read back |
+| 90, DbLib quote, parts removed from the middle | `CurrentPartID` before a library Remove Part | yes, `Library.pas` (Lib_SetSymbolParts removes the last part the same way) | low; each removal is checked against every other part's pins and objects, ran live on a scratch library |
+| 91, clearance table, silk-to-mask choice, uncoupled run | `SetClearance`, `GetClearance` on a Clearance rule with two primitives made for the call and destroyed; `SetState_IsClearanceToExposedCopper` on a Silk To Solder Mask rule; `MaxUncoupledLength` on an existing pair rule | partly, `PCB_CreateDesignRule` (the uncoupled length on create) | low; rule values only, each read back; ran live on a scratch copy and closed without saving |
+| 92, grid look, impedance solve, custom pad spokes | `SetProperty_Color`, `SetProperty_ColorLarge` on the default grid inside `BeginUpdate` / `EndUpdate`; `ComputeImpedance` and `ApplyToPcb` on the Layer Stack Manager's document; `ImpedanceProfileId` on width and pair rules after a model load | only by `PCB.pas` (pcb_set_grids, pcb.compute_impedance), each new | low; display settings and the manager's own solve and apply, read back; ran live on a scratch copy |
+| 93, custom pad shape | `LinkCustomShape` with a region never added to the footprint, then `HasCustomShapes` | only by `Library.pas` and `PCB.pas` (the footprint and the board route), both new | medium, a new route; ran live, saved, closed and reopened with the shape kept |
+| 93, board custom pads | `LinkCustomShape` and `HasCustomShapes` on a free pad on a board, its region never added to the board | yes, `Library.pas` (the footprint route, step 93) | low; the footprint's call on a board pad, ran live on a scratch board, saved and read back |
+| 93, custom pad arc edges | `GetState_RegionShapeOnLayer` on the pad just made, its shape's segments counted | no, read only, by `Library.pas` (`PadShapeArcEdges`, called by both routes) | low, a read inside Try, -1 when it fails; ran live on a scratch board and library |
+| 94, sensor electrodes | `LinkCustomShape` (step 93) and the top paste opening through lib_set_pad_properties | yes, `Library.pas` (steps 93 and the pad properties writer) | low; no new identifier, each pattern ran live on a scratch library with paste read back off |
 
 Steps 5 and 2 are the ones that justify a live session. The bottom rows
 write properties this codebase already exercises, so they are checking
@@ -638,8 +651,8 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.11.22.1`, `version_match` =
-`true`, and `mcp_server_version` = `0.8.2`.
+Expect `altium_script_version` = `2026.11.30.1`, `version_match` =
+`true`, and `mcp_server_version` = `0.8.3`.
 
 Those are two different versions and they fail differently.
 `altium_script_version` is the Pascal that Altium compiled;
@@ -4184,6 +4197,572 @@ With the scripts deployed, on scratch libraries:
    `fab="OSH Park"` and a 4 mil track on the board it is refused naming the
    track, the board it examined and OSH Park's quote; with
    `fab="JLCPCB"` it runs and the reply carries `fab_check`.
+
+## 78. Stacks, member gates, heights, connectivity and library reads
+
+Measured live on AD 26.11.1.5 with this release's script unless marked.
+Scratch copies only, closed without saving.
+
+1. `pcb_layer_stack_manager` on a one-stack board: one call to the script,
+   no `stacks`. On a rigid-flex board (`stacks_count` 2): a second call
+   reads the model, `stacks` lists both with their own layers and spans,
+   and `drill_pairs` are the board's own (one pair, not a copy of the
+   first). `pcb_physical_stack` gives the same `stacks_count`.
+2. A stack write below AD 22 (not measured here): its `stack_manager`
+   sync answers `skipped` with the reason and the write stands.
+3. Schematic members: on a sheet with one object of each kind,
+   `obj_query` reads Style on a port, power port, cross-sheet connector
+   and probe, LineWidth on wires, notes, text frames and signal
+   harnesses, IOType / Alignment / Width on ports, part members on a
+   component and Electrical / PinLength on pins. IOType on a wire,
+   LineWidth on a pin or probe and Width on a net label answer blank,
+   `not_on_this_type` says why, and `app_ping` still answers after each.
+   `build.py` refuses to build when `scripts/altium/gen_sch_members.py
+   --check` fails.
+4. `pcb_get_components`: `height_mils` is the footprint's Height field and
+   `model_height_mils` the tallest 3D body (null without one), with
+   `height_mismatch`; `body_heights="all"` adds `bodies`. Generic
+   `Height` and `ModelHeight` on `eComponentObject` agree with them.
+5. `pcb_replicate_layout` on a channel whose parts sit on an inner layer
+   of a rigid-flex board finds its internal net and copies its routing.
+6. `proj_get_connectivity` / `_many` list `sheets`; `pins` and
+   `connected_only` trim the pins and say `pins_left_out`. A multi-part
+   component placed across sheets takes each pin's net from the sheet
+   its part is on (not measured here: needs such a project).
+7. `lib_extract_intlib` on an IntLib that would raise the Open
+   Integrated Library prompt: no prompt, and `sch_libs` / `pcb_libs` list
+   the sources extracted (in capitals, as FindFiles gives them).
+8. `sch_place_text_frame` with fill, border and text colours and a
+   margin reads them back in `style`; `C:\new\board` stays text with a
+   real newline beside it or with `typed_breaks=False`.
+9. A DbLib with `QuoteTableNames=0` sends its table names bare (FPC
+   tests; not measured against a database here).
+10. `get_dblib_record` (and `sch_relink_components` with `verify=true`) on
+    a DbLib whose LeftQuote/RightQuote is not `[ ]`, `" "` or `` ` ` ``
+    (MySQL over ODBC with `}` / `{`) sends the key column bare, or scans
+    the table when the name needs quoting (FPC tests; not yet run live).
+11. An unreadable pad shape in the board geometry reads `Unknown` and is
+    drawn as its whole box.
+
+## 79. Pull requests of 2026-11-13
+
+Measured live on AD 26.11.1.5 with the previous release's script on scratch copies,
+`app_ping` answering after every call, unless marked.
+
+1. Justification: a text frame answers blank (unreadable), a net label
+   reads it; both from the member table.
+2. A text frame's `Corner.X` / `Corner.Y` read and write (1500 to 1700
+   and read back).
+3. Filters compare numbers as numbers: `Location.Y=5000.0` finds a net
+   label at 5000; `Text=NL1.0` does not find `NL1`.
+4. A schematic rectangle's corners read; `obj_clear_highlights` on a
+   sheet answers `deselected: all`.
+5. `proj_set_document_parameter` answers `saved: false` and
+   `pending_save: true`.
+6. `lib_split_pin_functions` with a sheet in front is refused, naming
+   the library tool it is.
+7. `lib_copy_component` of the only symbol of a library copies all of
+   its pins (4 of 4).
+8. `lib_add_footprint_vias` with `mask_expansion` reports the via
+   `masked`.
+9. A dimension's `TextSuffix` written through `obj_modify` reads back;
+   a value Altium does not keep is refused (offline tests).
+10. Not measured here: a multi-part DbLib symbol placed as part 1 (no
+    DbLib), short paths sent in their long spelling (8.3 names are off on
+    this disk), Replicate of a region in `pcb_replicate_layout`.
+
+## 80. Basic 3D models on the Config tab
+
+No new Altium identifiers: a body's `Model.ModelType` is already read by
+`Lib_GetFootprintPrimitives` and `ComponentBodyKind`.
+
+1. The Config tab shows a 3D MODELS group under Routing, with "Basic 3D
+   models" at Not allowed on a fresh workspace. Choosing Allowed and back
+   is kept as `basic_3d_models` in `preferences.json`, and the log says so.
+2. `lib_audit_footprint_policies` and `lib_check_pcblib` on a PcbLib with
+   one extruded-only footprint and one STEP footprint name only the first
+   under `basic_3d_models`; each footprint in the geometry read carries
+   `step_bodies`.
+3. `pcb_get_components` gives `step_body_count` per part, and
+   `basic_3d_models` names the footprints and designators that have only
+   extruded bodies.
+4. With Allowed, none of the three replies carries `basic_3d_models`.
+
+## 81. Keep board in view fits the board outline
+
+No new Altium identifiers: `BoardOutline.BoundingRectangle` and
+`GraphicalView_ZoomOnRect` are already used by `PCB_View` and others.
+
+1. On a board with parts parked well outside the outline, `obj_zoom` with
+   action `board` answers `fitted_to` = `board_outline`, and the window
+   shows the outline with a small margin, not the parked parts.
+2. With Keep board in view On, a `pcb_move_components` call leaves the
+   view fitted the same way.
+3. With a schematic in front, Keep board in view still fits the sheet's
+   objects.
+
+## 82. A KiCad project rebuilt in Altium, and polygon outlines
+
+No new Altium identifiers: `pcb.place_polygon_rect` takes a `points` outline
+through `RegionPointsSplit`, shared with `library.add_footprint_regions`,
+and `Polygon.Name`; `pcb.place_components` restyles each part's designator
+and comment text (`Size`, `Width`, `Rotation`, `Layer`, `MirrorFlag`,
+`UseTTFonts`) and sets its autoposition to manual; the component stamp
+counts each designator once with a `TStringList`. `obj_query` reads a
+symbol arc's `Radius`, `StartAngle` and `EndAngle` through `ISch_Arc`,
+narrowed by `ObjectId` as `Corner` is. `NextBatchOp` reads exactly three
+tildes as a value's `~` and then the separator.
+
+Verified live with steps 1 to 4 and 6: ecc83 imported with
+`libraries.same` True (6 symbols, 6 footprints), `nets.same` True and 33
+pads in place.
+
+1. `proj_import_from_kicad` on KiCad's `ecc83` demo, `dry_run` True, lists
+   6 symbols and 6 footprints, every sheet with no `errors`, and touches no
+   document.
+2. The same with `dry_run` False and an empty output folder finishes every
+   stage with `ok`: `nets.same` True (9 KiCad nets, 9 Altium, no
+   differences) and `board.pads.same` True. The SchLib and PcbLib sit in
+   the output folder and belong to the new project; no other library is
+   opened or written.
+3. In that SchLib, R's pins wire at (0, ±150) and are 50 mil long; its body
+   is 80 by 200 mil, unfilled; its pin numbers and names are not drawn.
+   ECC83 has three parts, each with its own drawing.
+4. On the sheet, U1's three parts share one designator, and the drawing
+   stage reports no `values` failure.
+5. `pcb_place_polygon` with a five-point outline places a pour with five
+   vertices and the given `name`; without `points` it places the rectangle
+   as before.
+6. The live import reports `libraries.same` True with `checked` 6 and 6.
+   Copy the ecc83 demo to a scratch folder, change R's pin 1 length in its
+   `.kicad_sch` from 1.27 to 2.54 and import that copy: the library stage
+   builds the longer pin, the check still matches it, and `ok` stays True;
+   the check's handling of a real difference is covered offline.
+7. `obj_query` on `sch_arc` with scope `lib_component:ECC83@1` reads
+   `Radius` 200 and `StartAngle` / `EndAngle` near 0.25 and 179.75 for the
+   envelope's top; on an `eLine` the three come back unreadable without
+   stopping the script.
+8. `sch_set_components_parameters` with two stamps whose last field is
+   `Datasheet=~` updates both parts (`failed` 0).
+9. With a document named like the import's own (another
+   `ecc83-pp.SchLib`) open, a live import refuses at once and names it in
+   `open_with_the_same_name`.
+10. On the imported ecc83 board, each designator has the height and layer
+    of its KiCad reference text, a reference KiCad hides is not shown, and
+    `label_layers_unknown` is 0.
+
+## 83. A removed document stays out of the project file
+
+No new Altium identifiers: `project.rewrite_file` saves the project with
+`DoSafeChangeFileNameAndSave`, as `project.rename_document` does, and
+`project.file_documents` reads the `[DocumentN]` sections of the saved
+project file. No dialog is raised.
+
+Verified live with steps 1 to 4: the file went from A, C, D, D to A, C
+with no dialog open, the copy was gone, and the reopened project listed
+A and C.
+
+1. In a scratch project with sheets A, B, C and D, `proj_remove_document`
+   with items B and D (default `save_project`): both `success` True,
+   `in_project_file` False, `stale_sections.after` lists A and C, and
+   `app_list_open_dialogs` reads none.
+2. No `.eda-rewrite.PrjPcb` file is left beside the project.
+3. `proj_close`, `proj_open`, `proj_list_documents`: A and C only.
+4. Put any file at `<project>.eda-rewrite.PrjPcb` and remove another
+   sheet: `stale_sections.reason` names `COPY_EXISTS`, the file is left
+   as it was, and the project file is not deleted.
+5. `proj_delete_sheet` on a middle sheet of a three-sheet project: the
+   reopened project lists the other two.
+
+## 84. Checkpoints and the board backup are written by Altium
+
+No new Altium identifiers: `application.save_document_copy` opens a
+document with `Client.OpenDocument` and saves it under another name with
+`SetFileName` and `DoFileSave`, as `pcb.save_copy_as` does. No dialog is
+raised.
+
+Verified live on AD 26.11.1.5 on a scratch
+project with a sheet, a board and an OutJob: the checkpoint held all three
+as Altium wrote them and the project file as bytes; a second checkpoint
+opened nothing; the board, edited and saved (160,768 to 963,072 bytes),
+was 160,768 bytes again after the restore, the project was reopened, and
+the second `pcb_save_copy_as` left a `.bak` of 160,768 bytes.
+
+1. `app_checkpoint` on a scratch project: `not_written` is empty, and
+   `app_list_documents` shows no snapshot left open.
+2. `app_checkpoint` again with nothing changed: it returns at once.
+3. Edit and save the board, then `app_restore_checkpoint`: `restored` 1,
+   `unchanged` the rest, `reopened` True, `were_open` names the project's
+   documents, no `.ckpt-old` file is left beside the board, and the edit
+   is gone when the board is opened.
+4. `pcb_save_copy_as` twice to the same target: the second reply's
+   `backup` is `<target>.bak`, and that file opens in Altium.
+
+## 85. Altium loads a saved project file; the bridge does not open it
+
+New Altium identifiers: `IWorkspace.DM_LoadProjectHidden` and
+`IWorkspace.DM_CloseProject`. To learn what a saved project file holds,
+the bridge copies it beside itself as `<name>.eda-read.PrjPcb`, Altium
+loads the copy as a hidden project, the bridge reads that project's
+documents, and the copy and its `.PrjPcbStructure` are deleted. No dialog
+is raised and the Projects panel does not change.
+
+`app_save_all` no longer reads project files either. The bridge records
+each open project's member file names before every command and again when
+the project file's time changes (`project_members.txt` in the bridge
+workspace), and a project whose members are not all in its record has its
+file written.
+
+Verified live on AD 26.11.1.5 on a scratch
+project with sheets A to D: the load took under a second with the project
+open; after B was removed and saved the loaded copy held A, C, D and the
+reopened project listed A, C, D; after D was removed and saved the loaded
+copy still held A, C, D, the project file was rewritten, the loaded copy
+then held A, C and the reopened project listed A, C. No `.eda-read` file
+was left in the folder. A copy loaded from another folder listed no
+documents, which is why it is made beside the original.
+
+1. `proj_remove_document` on the last sheet of a scratch project:
+   `stale_sections.before` names the removed sheet, `after` does not, and
+   `rewritten` is True.
+2. `proj_close` then `proj_open` and `proj_list_documents`: the removed
+   sheet is not listed.
+3. The project folder holds no `.eda-read.PrjPcb` and no
+   `.eda-read.PrjPcbStructure`.
+4. `app_exit_active_command` with only saved projects open: `dirty_before`
+   is 0.
+5. Rename a sheet in the Projects panel, then `app_save_all`: the project
+   file is written (`still_dirty` 0), and the reopened project lists the
+   new name.
+
+## 86. Altium answers for a database library; the bridge does not open the .DbLib
+
+New Altium identifiers, all on the document that
+`IntegratedLibraryManager.GetAvailableDBLibDocAtPath` gives:
+`GetConnectionString`, `GetLibrarySearchPath`, `GetTableCount`,
+`GetTableNameAt`, `TableEnabled`, `GetFieldCount`, `GetFieldNameAt`,
+`GetParameterNameAt`, `IsParameterDatabaseKey`, `GetFilterText` and
+`GetCommandString`. `lib_dblib_info`, `lib_dblib_search`,
+`lib_dblib_get_record` and the DbLib placement tools take the connection,
+the tables, each table's columns, the parameter each column maps to and
+the key column from that document. The quote characters are read off the
+filter text Altium writes for a column and a table's schema off the query
+Altium writes for that table. The rows are still read over ADO (step 25).
+
+Altium gives that document only for a library among its available ones. A
+library that is not installed is installed for the read and uninstalled
+after it; one that was installed already is left installed.
+
+Verified live on AD 26.11.1.5 on a scratch
+DbLib over a SQLite file through ODBC, with one mapped table and one
+table the DbLib does not map: `lib_dblib_info` listed both tables, the
+ten columns of the first, `key_field` on the column the DbLib looks parts
+up by, and the [Library Ref], [Library Path], [Footprint Ref] and
+[Footprint Path] columns; the search found a part by its description and
+the record call returned its ten values. With the library uninstalled the
+same calls answered the same and the installed list did not hold it
+afterwards. A text file renamed to .DbLib answered with no connection and
+no tables and was not left installed. Not measured: an Access source, a
+schema-qualified table and a DbLib whose table names are not quoted.
+
+1. With a DbLib installed: `lib_dblib_info library_path=<dblib>
+   with_fields=false`. The tables, their `enabled` flags and each
+   `key_field` match the DbLib editor. `app_ping`.
+2. `lib_dblib_search` and `lib_dblib_get_record` on a known part: the
+   same answers as step 25, items 3 and 4. `app_ping`.
+3. `lib_uninstall_library` on it, then item 1 again: the same reply, and
+   `lib_get_installed_libraries` does not list the DbLib afterwards.
+4. `lib_dblib_info` on a text file renamed to .DbLib: `table_count` 0 and
+   an empty `connection.provider`, and `lib_get_installed_libraries` does
+   not list it afterwards. `app_ping`.
+
+## 87. A new OutJob is the file Altium saved
+
+No new Altium identifiers and no script change: `proj_create_outjob`
+stages its copy in the bridge workspace and has Altium save it as the
+project's file with `application.save_document_copy` (step 84). The
+staged file is removed afterwards. When Altium does not save, the project
+gets no OutJob and the reply says so. With the dashboard's Saving switch
+off the tool is refused before anything is staged.
+
+Verified live on AD 26.11.1.5 on scratch
+copies. A copy of Altium's shipped Fabrication OutJob, saved by Altium,
+kept every line the tool sets (each container's folder and file path,
+release-managed off, the copper layer set, a relative and an absolute
+output document); Altium changed only the job group's name and the
+target printer. On a scratch project the tool returned `ok` true, the
+OutJob was a member of the project, Altium read its containers back with
+the new folder, the staging folder was empty and no scratch document was
+left open. Not measured: an OutJob with a variant, and a save Altium
+refuses.
+
+1. On a scratch project with a board and a sheet: `proj_create_outjob
+   project_path=<prjpcb> source_outjob=<an OutJob> outjob_name=Check`.
+   `ok` true, `containers_read_by_altium` lists the source's containers
+   with `output_dir` under the project, and `proj_list_documents` lists
+   `Check.OutJob`. `app_ping`.
+2. With no board in front, item 1 again under another name: `ok` true and
+   `copper_layers_note` says the layer set is the template's own.
+3. Saving switched off on the dashboard, item 1 again: `SAVING_OFF`, no
+   file in the project folder. Switch it back on.
+
+## 88. Reads that answered wrongly, a batch move as one edit, documents a session opened
+
+New Altium identifier: `eSymbol` (in Altium's own SCH example script and
+the schematic constants reference), read through `ISch_Symbol` only.
+
+Verified live on AD 26.11.1.5 on scratch copies of
+the 555 demo and of Altium's Bluetooth Sentinel example:
+
+1. `proj_get_nets limit=0`: all 35 pins, `limit_hit` false.
+2. `pcb_add_layer layer=BottomLayer`: ALREADY_IN_STACK, nothing saved.
+3. `obj_query eComponentObject Designator,NameOn,CommentOn` reads both;
+   `obj_modify NameOn=false` on C26, then its designator text reads
+   `IsHidden` true; `obj_modify IsHidden=true` on a text is `failed`.
+4. `obj_create ieee_symbol`, then `obj_query eIEEESymbol
+   Symbol,ScaleFactor,Orientation`: 26, 100, 0. `obj_modify Symbol=5` is
+   `failed` and `app_ping` answers.
+5. `pcb.batch_move_components` with all 73 parts of the Bluetooth board:
+   one edit, 2.7 s (37 ms a part with the round trip), and back in 2.2 s;
+   no script error.
+6. `app_set_active_document` on a board not open, then
+   `app_close_opened_documents`: the dry run lists that board and none of
+   the person's projects; with `dry_run=false` an unedited board closed,
+   a modified one was kept, and a sheet Altium's list read as clean but
+   the close found edited stayed open and listed.
+7. Matched Lengths (`pcb_create_design_rule rule_type=matched_lengths
+   value=25 match_mode=within_pair`): created, every setting read back.
+   `proj_project_setup single_pin_nets=true`: read back true. `obj_create
+   sch_arc Radius=200|StartAngle=0|EndAngle=270`: read back as written.
+
+Not measured: the DbLib key quoting on a MySQL DbLib (no such DbLib here).
+
+## 89. Grids with their extent, reference layers, a library's current footprint, sheet title block
+
+No new Altium identifier outside the SDK's own interfaces:
+`IPCB_CartesianGrid.SetProperty_QuadrantSizeX/Y`,
+`IPCB_GridManager.CreatePlacementGridIterator` and `DeleteGrid`,
+`IPCB_TraceImpedance.SetState_RefTopLayer/RefBottomLayer`, and
+`ISch_Document.SetState_TitleBlockOn/BorderOn`.
+
+Verified live on AD 26.11.1.5 on scratch copies of
+the RoundLED demo:
+
+1. `pcb_local_grid add_cartesian` with `width=900 height=600`: read back
+   900 and 600 mil; with none given Altium's own 300 mil. `list` names
+   both and the board grid; `delete` by name removes only that one. With
+   `length_units=mm` a 1.25 mm step is 1.25 mm.
+2. `pcb_impedance_profile_layer bottom_reference=BottomLayer` on a new
+   profile: read back, and `pcb_get_impedance_profiles` (the Layer Stack
+   Manager's model) gives Bottom Layer; `none` clears it.
+3. `pcb_add_layer MidLayer1 reopen=false`: `copper_thickness_mils` 1.4
+   (Altium gave it a thickness, so none was set); removed again.
+4. `lib_set_current_footprint LED_WS2812B-2020`: `was` the previous one,
+   and `lib_get_footprints` reads the new one current.
+5. `sch_set_sheet_options title_block_on=false border_on=false`, then
+   both true: each read back as set.
+6. `sch_get_active_net`: a selected net label answers SWDIO by the
+   `lines` route, a selected wire +3V3 by `getnet` in 16 ms.
+7. A removal from the middle of a project's documents
+   (`project.remove_document` then `finish_removal`): the loaded file
+   listed exactly the members, and the file was rewritten.
+
+Not reproduced: a reply naming a same-named sheet of another open
+project (two copies of one project open, a sheet added to each).
+
+## 90. A DbLib's quote from Altium's own query, parts removed from the middle, a count per part
+
+No new Altium identifier: `IDatabaseLibDocument.GetCommandString`,
+`ISch_Lib.SetState_CurrentSchComponentRemovePart` and
+`ISch_Component.CurrentPartID` were already in use.
+
+Verified live on AD 26.12.2.8 on scratch files:
+
+1. A SQLite DbLib (MSDASQL, SQLite3 ODBC Driver) with a table named
+   `Amp-Parts` and key column `Part Number`, in three copies: quotes
+   `[ ]`, none set, and `" "`. `lib_dblib_info`, `lib_dblib_search` and
+   `lib_dblib_get_record` answered on all three, the record by
+   `parameter`. With no quote set Altium's own filter text quoted with
+   `"`, so the fallback to the query's quote did not run here; a DbLib
+   whose filter text carries no quote (reported on AD 25.8 over MySQL and
+   PostgreSQL) is covered by the Free Pascal tests only.
+2. `lib_set_symbol_parts remove_parts=[2, 4]` on a 6-part symbol whose
+   parts 2 and 4 hold pins: refused `PART_HAS_PINS`, nothing changed.
+3. `remove_parts=[3, 5]` (empty parts): 4 parts left, pins 5-6 on part
+   3 and 7-8 on part 4 (`obj_query` per `@N`). Then `remove_parts=[2]`
+   with `allow_pins`: 3 parts, pins per part 2, 2, 2.
+4. `lib_set_current_component part=2`: an unscoped `obj_query ePin`
+   reads part 2's pins. `part=1` reached; `part=9` `PART_NOT_REACHED`.
+5. `obj_count ePin Designator=7` with `lib_component:NAME@1`, `@3`, `@2`:
+   0, 1, 0 (all 0 before the fix).
+
+## 91. A Clearance rule's table by object kind, the silk-to-mask choice, a pair's uncoupled run, a single new pin
+
+New Altium identifiers: `IPCB_ClearanceConstraint.GetClearance` /
+`SetClearance` (two primitives made for the call, never on the board) and
+`IPCB_SilkToSolderMaskClearanceRule.GetState_IsClearanceToExposedCopper` /
+`SetState_IsClearanceToExposedCopper`. `MaxUncoupledLength` was already
+written on create.
+
+Verified live on AD 26.12.2.8 on a scratch copy of
+a board and of a library, closed without saving:
+
+1. `pcb_get_rule_properties Clearance`: 45 cells, all 3.937 mil (the
+   0.1 mm gap), and `scope_1`, `scope_2`, `comment`.
+2. `object_clearances_mils={"Track-SMDPad": 4, "Text-*": 3.5}`: 10 cells
+   written, Track-SMDPad 4 and every Text cell 3.5 read back, the rest
+   unchanged. `{"Arc-Arc": 6}` changed Arc-Arc alone, so arcs are a kind
+   of their own. On the Width rule: `WRONG_RULE_KIND`.
+3. `clearance_to_exposed_copper=false` on a Silk To Solder Mask rule:
+   `false` read back, and `pcb_get_rule_properties` reads `false`.
+4. `dp_max_uncoupled_length_mils=250` on a Differential Pairs Routing
+   rule: 250 read back.
+5. `library.add_pin` at 500, -300 on a symbol: `lib_get_pin_list` reads
+   the pin at 500, -300 (0, 0 before the fix).
+
+## 92. A record of unsaved documents, documents named by path, a woken poll loop, rows, grids, the impedance solver
+
+Each defect was run first on the code before the change, then on the
+change, on AD 26.12.2.8 with scratch copies of a project and two
+libraries:
+
+1. Instructions: 4,843 characters before (Altium, minimal tools), cut at
+   4,096 by the client; 4,083 after.
+2. `obj_modify set="Y1_mm=..."` in a mm session: refused as unknown
+   before, written after.
+3. A footprint description set through the API on a PcbLib: Altium's
+   `modified` read false before and after; `app_edited_documents` now
+   lists the library with the command that edited it.
+4. Altium's private memory over three idle minutes: +25.6 MB with the
+   timer loop, -1.6 MB with the woken loop. A client that does not wake
+   the loop waited about 2 s a call on the woken loop; it now brings the
+   loop back to the active rate and is answered in about 140 ms.
+5. `app_set_active_document` with a file name two open projects share:
+   refused, saying so; with a name one open document has: brought to the
+   front.
+6. `pcb_set_grids` fine #FF0000 dots, coarse #00FF00 lines: read back.
+7. `rows_read` board tracks on the top layer: 2,795 scanned, rows with
+   ids, in 0.7 s.
+8. `pcb_compute_impedance` on a 90 ohm pair profile on the top layer over
+   Mid-Layer 1: the width solved to 13.84 mil (90.04 ohm); with
+   `modes` solving the gap, 5.98 mil (89.96 ohm), the mode read back.
+9. Footprint track, via and region added to a new footprint without the
+   footprint broadcast, saved, closed and reopened: all three read back.
+10. `proj_annotate` on three sub-parts of one dual inverter at `U?`: U1,
+    U2 and U3 before; after, with two more sub-parts of a second device,
+    U1 holds parts 3, 1 and 2 and U2 parts 1 and 2.
+
+Not reproduced here: the zoom to an off-sheet connector found it before
+the change too (reported on AD 26.1); the pad crash on a blank PcbLib
+(reported on AD 26.10). Not run live: a design rule linked to an
+impedance profile across a stack load (no tool links a rule to a
+profile), and spokes aimed at a concave corner (no tool makes a custom
+pad).
+
+## 93. A footprint pad whose copper is an outline
+
+New Altium identifiers: `IPCB_Pad4.LinkCustomShape`,
+`HasCustomShapes` and `GetState_RegionShapeOnLayer` (read only: the arc
+edges the pad's shape kept, `arc_edges` in each pad's reply). The outline is drawn as a region the way
+lib_add_footprint_regions draws one, never added to the footprint, and
+linked to the pad as its custom shape.
+
+Verified live on AD 26.12.2.8, on a scratch copy of
+a library:
+
+1. An L outline (80 x 60 mil, a 20 mil leg): the pad reads `custom`,
+   Altium draws the L, and after save, close and reopen the pad still
+   reads `custom` with no region left in the footprint.
+2. A comb outline with three fingers: one custom pad.
+3. A 100 mil square under a half circle of radius 50 mil: 100 x 150 mil.
+   The pad's shape keeps the arc as an arc: `arc_edges` 1 of 4 segments
+   (AD 26.12.2.8, a scratch board; footprint pad 1 of 4 too). Altium's outline of the pad and of a
+   plain region with the same outline match: the same 17 points, 0.43 mil
+   off the true arc, areas within 0.004 sq mil. The flat steps Altium draws
+   on the pad at low zoom are drawn on that region too.
+4. A thru-hole custom pad: a hexagon 3.0 x 2.6 mm with `hole_size`
+   1.0 mm reads `custom`, Multi Layer, hole 1.0 mm; seen from below in
+   3D the hexagon is copper on the bottom side too, and after save,
+   close and reopen it still reads `custom` with its hole (AD 26.12).
+5. An L outline with no x, y: the anchor lands inside the copper, not
+   in the notch where the outline's box has its middle.
+6. Free pads on a board through pcb_place_custom_pads (AD 26.12.2.8,
+   a scratch board): an L 2 x 1.5 mm with 0.1 mm outside and 0.2 mm
+   inside corners on GND, the same L on the bottom layer with no name,
+   and a hexagon with a 1.0 mm hole. All three read `custom` (the
+   hexagon Multi Layer with its hole, the L on GND), Altium draws the
+   rounded L and the hexagon, and after a save with the tab closed and
+   opened again all three still read `custom` with no region left on
+   the board. A pad on a net
+   the board does not have is skipped and named.
+
+## 94. Sensor electrodes as custom-shaped pads
+
+No new Altium identifier: lib_create_electrode makes the footprint, its
+custom pads (step 93) and, for a meander, its tracks, then turns paste off
+on each pad through lib_set_pad_properties.
+
+Verified live on AD 26.12.2.8, on a scratch copy of
+a library, each looked at in Altium:
+
+1. Interdigitated, 8 fingers a side, 0.2 mm fingers and gaps, 5 mm long:
+   two custom pads, combs interleaved, 0.2 mm measured, about 1.7 pF
+   estimated on FR-4.
+2. Slider, 5 segments with two teeth each side: five pads, 0.5 mm apart.
+3. Wheel, 3 sectors, 20 mm across with an 8 mm hole: three pads, straight
+   0.5 mm gaps.
+4. Meander, 6 runs of 10 mm: two pads and 11 tracks.
+
+## 95. A forced compile saves only its own project's sheets
+
+No new Altium identifier: `SaveProjectSheets` (`Main.pas`) walks the
+target project's members and hands each schematic sheet and harness file
+to the existing `SaveOneDocByDocRef` in its edited-only scope, so only a
+document the editor marks modified or a tool edited is written, and the
+Saving switch holds it back as before. `ForceRecompileIfRequested` and
+`Proj_ForceRecompile` call it instead of `SaveAllDirty`.
+`proj_force_recompile` takes an optional `project_path` and reports
+`sheets_saved`. No file is opened to decide what to save.
+
+Reproduced first on the previous script, AD 26.12.2.8, with only scratch projects
+open: unsaved edits in project A's sheet, project B's sheet and a free
+schematic, then `proj_get_nets` on A with `force_recompile`. It saved B's
+sheet, the free schematic, a free board and three documents of two other
+open projects.
+
+Verified live on the script of that change, same Altium, file times compared before and
+after each call:
+
+1. The same three edits, the same call on A: A's sheet written, B's sheet
+   and the free schematic left unsaved, nothing else among 996 watched
+   files changed.
+2. A 30-document project with device sheets and harness files, one sheet
+   and its board edited, `proj_force_recompile` with its `project_path`:
+   the sheet (and Altium's own preview of it) written, the board not,
+   `sheets_saved` 1, compiled.
+
+## 96. A save that writes nothing is reported
+
+No new Altium identifier: `SaveOneDocByDocRef` (`Main.pas`) already read
+the file's age before and after `DoFileSave`; when it did not move, the
+document is now named in the reply's `writes_failed_at` (`save:<file>`)
+through the existing `NoteWriteFailed`. Altium clears `Modified` after a
+save it could not write, so the age is the only witness. A file already
+written in the two-second step the save began in is not reported, as a
+second save would leave the same age.
+
+Reproduced first on the previous script, AD 26.12.2.8: a scratch sheet
+made read-only, edited, `proj_force_recompile` with its `project_path`.
+Altium showed "Access to the path ... is denied", the file was not
+written, and the reply said `sheets_saved` 1 with no warning.
+
+Verified live on 2026.11.29.2, same Altium and sheet:
+
+1. Read-only: the file not written, the reply `writes_failed` 1 with
+   `save:ASheet.SchDoc`.
+2. Writable again, about a second later: the file written, no
+   `writes_failed`; the other project's sheet and the free schematic
+   unchanged.
 
 ## Still open, and not blocking
 

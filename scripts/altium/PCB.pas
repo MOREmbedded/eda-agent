@@ -1294,6 +1294,255 @@ Begin
     End;
 End;
 
+{ A Clearance rule's minimum clearances by object kind: the grid under     }
+{ "Minimum Clearance" in the Rules editor. GetClearance and SetClearance   }
+{ take two primitives and answer for their kinds; given kind numbers they  }
+{ answer 0 and write nothing. So each cell is reached with a pair of       }
+{ primitives made for the purpose, never added to the board and destroyed  }
+{ afterwards. A bare hole has no primitive of its own, so the Hole row is  }
+{ not offered. Lengths are mils.                                           }
+Function ClearanceKindName(I : Integer) : String;
+Begin
+    Result := '';
+    If I = 0 Then Result := 'Track'
+    Else If I = 1 Then Result := 'Arc'
+    Else If I = 2 Then Result := 'SMDPad'
+    Else If I = 3 Then Result := 'THPad'
+    Else If I = 4 Then Result := 'Via'
+    Else If I = 5 Then Result := 'Fill'
+    Else If I = 6 Then Result := 'Poly'
+    Else If I = 7 Then Result := 'Region'
+    Else If I = 8 Then Result := 'Text';
+End;
+
+Function ClearanceKindByName(Name : String) : Integer;
+Var
+    I : Integer;
+Begin
+    Result := -1;
+    For I := 0 To 8 Do
+        If LowerCase(ClearanceKindName(I)) = LowerCase(Name) Then Result := I;
+End;
+
+{ A primitive of kind I on the top layer (a through-hole pad on the multi }
+{ layer), on no board.                                                    }
+Function ClearanceProbe(I : Integer) : IPCB_Primitive;
+Var
+    Pad : IPCB_Pad;
+    P : IPCB_Primitive;
+Begin
+    P := Nil;
+    Try
+        If I = 0 Then P := PCBServer.PCBObjectFactory(eTrackObject, eNoDimension, eCreate_Default)
+        Else If I = 1 Then P := PCBServer.PCBObjectFactory(eArcObject, eNoDimension, eCreate_Default)
+        Else If (I = 2) Or (I = 3) Then
+        Begin
+            Pad := PCBServer.PCBObjectFactory(ePadObject, eNoDimension, eCreate_Default);
+            If I = 2 Then
+            Begin
+                Pad.Layer := eTopLayer;
+                Pad.HoleSize := 0;
+            End
+            Else
+            Begin
+                Pad.Layer := eMultiLayer;
+                Pad.HoleSize := MilsToCoordF(30);
+            End;
+            P := Pad;
+        End
+        Else If I = 4 Then P := PCBServer.PCBObjectFactory(eViaObject, eNoDimension, eCreate_Default)
+        Else If I = 5 Then P := PCBServer.PCBObjectFactory(eFillObject, eNoDimension, eCreate_Default)
+        Else If I = 6 Then P := PCBServer.PCBObjectFactory(ePolyObject, eNoDimension, eCreate_Default)
+        Else If I = 7 Then P := PCBServer.PCBObjectFactory(eRegionObject, eNoDimension, eCreate_Default)
+        Else If I = 8 Then P := PCBServer.PCBObjectFactory(eTextObject, eNoDimension, eCreate_Default);
+        If (P <> Nil) And (I <> 2) And (I <> 3) And (I <> 4) Then P.Layer := eTopLayer;
+    Except
+        P := Nil;
+    End;
+    Result := P;
+End;
+
+{ The cell for kinds A and B, written first (both ways round) when Want is }
+{ 0 or more. -1 when the cell could not be reached.                        }
+Function ClearanceCellAt(Rule : IPCB_ClearanceConstraint; A, B, Want : Integer) : Integer;
+Var
+    P1, P2 : IPCB_Primitive;
+    Got : Integer;
+Begin
+    Got := -1;
+    P1 := ClearanceProbe(A);
+    P2 := ClearanceProbe(B);
+    If (P1 <> Nil) And (P2 <> Nil) Then
+    Begin
+        Try
+            If Want >= 0 Then
+            Begin
+                Rule.SetClearance(P1, P2, Want);
+                Rule.SetClearance(P2, P1, Want);
+            End;
+            Got := Rule.GetClearance(P1, P2);
+        Except
+            Got := -1;
+        End;
+    End;
+    If P1 <> Nil Then
+    Begin
+        Try PCBServer.DestroyPCBObject(P1); Except End;
+    End;
+    If P2 <> Nil Then
+    Begin
+        Try PCBServer.DestroyPCBObject(P2); Except End;
+    End;
+    Result := Got;
+End;
+
+{ The table as "object_clearances", mils by pair of kinds, each pair once. }
+Function ClearanceCellsJson(Rule : IPCB_ClearanceConstraint) : String;
+Var
+    A, B, V : Integer;
+    S : String;
+Begin
+    S := '';
+    For A := 0 To 8 Do
+        For B := A To 8 Do
+        Begin
+            V := ClearanceCellAt(Rule, A, B, -1);
+            If S <> '' Then S := S + ',';
+            S := S + '"' + ClearanceKindName(A) + '-' + ClearanceKindName(B) + '":';
+            If V < 0 Then S := S + 'null'
+            Else S := S + FloatToJsonStr(CoordToMilsF(V));
+        End;
+    Result := '"object_clearances":{' + S + '}';
+End;
+
+{ Write the cells in Spec, "Track-SMDPad=4;Text-*=3.5" in mils ("*" is    }
+{ every kind; the server checks the names). Each cell is read back and   }
+{ one that reads otherwise goes into Missed. Answers the cells written.  }
+Function ClearanceCellsWrite(Rule : IPCB_ClearanceConstraint; Spec : String; Var Missed : String) : Integer;
+Var
+    Rest, One, NA, NB : String;
+    P, A, B, A0, A1, B0, B1, Count, Want : Integer;
+Begin
+    Count := 0;
+    Rest := Spec;
+    PCBServer.SendMessageToRobots(Rule.I_ObjectAddress, c_Broadcast, PCBM_BeginModify, c_NoEventData);
+    While Rest <> '' Do
+    Begin
+        P := Pos(';', Rest);
+        If P = 0 Then
+        Begin
+            One := Rest;
+            Rest := '';
+        End
+        Else
+        Begin
+            One := Copy(Rest, 1, P - 1);
+            Rest := Copy(Rest, P + 1, Length(Rest));
+        End;
+        P := Pos('=', One);
+        If P > 0 Then
+        Begin
+            Want := MilsToCoordF(StrToFloatDef(Copy(One, P + 1, Length(One)), 0));
+            One := Copy(One, 1, P - 1);
+            P := Pos('-', One);
+            NA := Copy(One, 1, P - 1);
+            NB := Copy(One, P + 1, Length(One));
+            A0 := ClearanceKindByName(NA);
+            A1 := A0;
+            If NA = '*' Then
+            Begin
+                A0 := 0;
+                A1 := 8;
+            End;
+            B0 := ClearanceKindByName(NB);
+            B1 := B0;
+            If NB = '*' Then
+            Begin
+                B0 := 0;
+                B1 := 8;
+            End;
+            If (P = 0) Or (A0 < 0) Or (B0 < 0) Then
+                Missed := Missed + '"' + EscapeJsonString(One) + '",'
+            Else
+                For A := A0 To A1 Do
+                    For B := B0 To B1 Do
+                    Begin
+                        Inc(Count);
+                        If ClearanceCellAt(Rule, A, B, Want) <> Want Then
+                            Missed := Missed + '"' + ClearanceKindName(A) + '-' + ClearanceKindName(B) + '",';
+                    End;
+        End;
+    End;
+    PCBServer.SendMessageToRobots(Rule.I_ObjectAddress, c_Broadcast, PCBM_EndModify, c_NoEventData);
+    Result := Count;
+End;
+
+{ The Clearance rule named, as the board iterator hands it over: only a   }
+{ rule taken from the iterator into a typed variable answers the calls of }
+{ its kind. Spec empty reads the table, else writes it first.             }
+Function ClearanceTable(Board : IPCB_Board; RuleName, Spec : String; Var Written : Integer; Var Missed : String) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    R : IPCB_ClearanceConstraint;
+Begin
+    Result := '';
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(eRuleObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        R := Iter.FirstPCBObject;
+        While R <> Nil Do
+        Begin
+            If (R.RuleKind = eRule_Clearance) And (R.Name = RuleName) Then
+            Begin
+                If Spec <> '' Then Written := ClearanceCellsWrite(R, Spec, Missed);
+                Result := ClearanceCellsJson(R);
+                Break;
+            End;
+            R := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
+{ A Silk To Solder Mask Clearance rule (kind 54) measures silk either to  }
+{ the exposed copper or to the solder mask openings. SetTo 'true' or      }
+{ 'false' writes the choice first. Answers what the rule holds, 'true' or }
+{ 'false', or '' when it could not be read.                               }
+Function SilkMaskToCopper(Board : IPCB_Board; RuleName, SetTo : String) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    R : IPCB_SilkToSolderMaskClearanceRule;
+Begin
+    Result := '';
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(eRuleObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        R := Iter.FirstPCBObject;
+        While R <> Nil Do
+        Begin
+            If (R.RuleKind = 54) And (R.Name = RuleName) Then
+            Begin
+                If SetTo <> '' Then
+                Begin
+                    PCBServer.SendMessageToRobots(R.I_ObjectAddress, c_Broadcast, PCBM_BeginModify, c_NoEventData);
+                    Try R.SetState_IsClearanceToExposedCopper(SetTo = 'true'); Except NoteWriteFailed('rule IsClearanceToExposedCopper'); End;
+                    PCBServer.SendMessageToRobots(R.I_ObjectAddress, c_Broadcast, PCBM_EndModify, c_NoEventData);
+                End;
+                Try Result := BoolToJsonStr(R.GetState_IsClearanceToExposedCopper); Except Result := ''; End;
+                Break;
+            End;
+            R := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
 {..............................................................................}
 { PCB_GetRuleProperties - Read properties of a design rule.                     }
 {                                                                               }
@@ -1316,6 +1565,7 @@ Var
     Board : IPCB_Board;
     Rule : IPCB_Rule;
     RuleName, GapField, MatchedField, MatchedMissed, DrcField : String;
+    CellCount : Integer;
 Begin
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
@@ -1340,6 +1590,25 @@ Begin
 
     GapField := ClearanceGapMM(Board, RuleName);
     If GapField <> '' Then GapField := ',"gap_mm":' + GapField;
+    If Rule.RuleKind = eRule_Clearance Then
+    Begin
+        MatchedMissed := '';
+        CellCount := 0;
+        MatchedField := ClearanceTable(Board, RuleName, '', CellCount, MatchedMissed);
+        If MatchedField <> '' Then GapField := GapField + ',' + MatchedField;
+    End;
+    If Rule.RuleKind = 54 Then
+    Begin
+        MatchedField := SilkMaskToCopper(Board, RuleName, '');
+        If MatchedField = '' Then MatchedField := 'null';
+        GapField := GapField + ',"clearance_to_exposed_copper":' + MatchedField;
+    End;
+    Try
+        GapField := GapField + ',"scope_1":"' + EscapeJsonString(Rule.Scope1Expression)
+            + '","scope_2":"' + EscapeJsonString(Rule.Scope2Expression)
+            + '","comment":"' + EscapeJsonString(Rule.Comment) + '"';
+    Except
+    End;
     If Rule.RuleKind = 4 Then
     Begin
         MatchedMissed := '';
@@ -1974,10 +2243,11 @@ Var
     RuleViaIter : IPCB_RoutingViaStyleRule;
     RulePolyConn : IPCB_PolygonConnectStyleRule;
     RuleDiff : IPCB_DifferentialPairsRoutingRule;
-    DGapMin, DGapMax, DGapPref, DGapMinMM, DGapMaxMM, DGapPrefMM, DiffReport : String;
+    DGapMin, DGapMax, DGapPref, DGapMinMM, DGapMaxMM, DGapPrefMM, DiffReport, DUncoupled : String;
     ImpDriven, ImpMin, ImpMax, ImpFav, ImpReport, ImpMissed : String;
     LimitsReport : String;
-    XHMin, XHMax, XHPref, XVGap, XShow, XMode, XCMin, XCMax, XAnt : String;
+    XHMin, XHMax, XHPref, XVGap, XShow, XMode, XCMin, XCMax, XAnt, XCells, XToCopper : String;
+    XCellCount : Integer;
     XFStyle, XFDir, XFBgaDir, XFBgaVia, XFGrid, XReport, XMissed, XBad : String;
     XWDrv, XWMin, XWMax, XWFav, XWCopper : String;
     DiffAsked : Integer;
@@ -2121,6 +2391,7 @@ Begin
     DGapMinMM := ExtractJsonValue(Params, 'dp_min_gap_mm');
     DGapMaxMM := ExtractJsonValue(Params, 'dp_max_gap_mm');
     DGapPrefMM := ExtractJsonValue(Params, 'dp_preferred_gap_mm');
+    DUncoupled := ExtractJsonValue(Params, 'dp_max_uncoupled_length_mils');
     ImpDriven := LowerCase(ExtractJsonValue(Params, 'dp_impedance_driven'));
     ImpMin := ExtractJsonValue(Params, 'dp_min_impedance');
     ImpMax := ExtractJsonValue(Params, 'dp_max_impedance');
@@ -2134,6 +2405,8 @@ Begin
     XCMin := ExtractJsonValue(Params, 'corner_min_setback_mils');
     XCMax := ExtractJsonValue(Params, 'corner_max_setback_mils');
     XAnt := ExtractJsonValue(Params, 'antenna_tolerance_mils');
+    XCells := ExtractJsonValue(Params, 'object_clearances');
+    XToCopper := LowerCase(ExtractJsonValue(Params, 'clearance_to_exposed_copper'));
     XFStyle := ExtractJsonValue(Params, 'fanout_style');
     XFDir := ExtractJsonValue(Params, 'fanout_direction');
     XFBgaDir := ExtractJsonValue(Params, 'bga_fanout_direction');
@@ -2476,7 +2749,8 @@ Begin
     If (Kind = 51) And ((MinWStr <> '') Or (MaxWStr <> '') Or (FavWStr <> '')
         Or (MinWMM <> '') Or (MaxWMM <> '') Or (FavWMM <> '')
         Or (DGapMin <> '') Or (DGapMax <> '') Or (DGapPref <> '')
-        Or (DGapMinMM <> '') Or (DGapMaxMM <> '') Or (DGapPrefMM <> '')) Then
+        Or (DGapMinMM <> '') Or (DGapMaxMM <> '') Or (DGapPrefMM <> '')
+        Or (DUncoupled <> '')) Then
     Begin
         Iter := Board.BoardIterator_Create;
         Iter.AddFilter_ObjectSet(MkSet(eRuleObject));
@@ -2550,6 +2824,17 @@ Begin
                         Except NoteWriteFailed('diff pair rule PreferedGap'); End;
                         Inc(DiffAsked);
                     End;
+                    If DUncoupled <> '' Then
+                    Begin
+                        Try
+                            RuleDiff.MaxUncoupledLength := MilsToCoordF(StrToFloatDef(DUncoupled, 0));
+                        Except NoteWriteFailed('diff pair rule MaxUncoupledLength'); End;
+                        If Not RuleMilsTook(RuleDiff.MaxUncoupledLength, DUncoupled) Then
+                            NoteWriteFailed('diff pair rule MaxUncoupledLength');
+                        Inc(DiffAsked);
+                    End;
+                    DiffReport := ',"dp_max_uncoupled_length_mils":'
+                        + FloatToJsonStr(CoordToMilsF(RuleDiff.MaxUncoupledLength));
                 End;
                 If Not Found Then RuleDiff := Iter.NextPCBObject;
             End;
@@ -2559,7 +2844,7 @@ Begin
         Desc := '';
         Try Desc := Rule.Descriptor; Except End;
         UpdatedCount := UpdatedCount + DiffAsked;
-        DiffReport := ',"diff_pair_written":' + IntToStr(DiffAsked)
+        DiffReport := DiffReport + ',"diff_pair_written":' + IntToStr(DiffAsked)
             + ',"diff_pair_descriptor":"' + EscapeJsonString(Desc) + '"';
     End;
 
@@ -2572,6 +2857,9 @@ Begin
     If ((XVGap <> '') Or (XShow <> '') Or (XMode <> '')) And (Kind <> 24) Then XBad := 'vertical_gap_mils, show_distances and collision_check_mode are for a Component Clearance rule';
     If ((XCMin <> '') Or (XCMax <> '')) And (Kind <> 10) Then XBad := 'corner_*_setback_mils is for a Routing Corners rule';
     If (XAnt <> '') And (Kind <> 56) Then XBad := 'antenna_tolerance_mils is for a Net Antennae rule';
+    If (XCells <> '') And (Kind <> eRule_Clearance) Then XBad := 'object_clearances_mils is for a Clearance rule';
+    If (XToCopper <> '') And (Kind <> 54) Then XBad := 'clearance_to_exposed_copper is for a Silk To Solder Mask Clearance rule';
+    If (DUncoupled <> '') And (Kind <> 51) Then XBad := 'dp_max_uncoupled_length_mils is for a Differential Pairs Routing rule';
     If ((XWDrv <> '') Or (XWMin <> '') Or (XWMax <> '') Or (XWFav <> '') Or (XWCopper <> ''))
         And (Kind <> 2) Then XBad := 'width_*_impedance and check_connected_copper are for a Width rule';
     If ((XFStyle <> '') Or (XFDir <> '') Or (XFBgaDir <> '') Or (XFBgaVia <> '') Or (XFGrid <> ''))
@@ -2597,6 +2885,30 @@ Begin
         XReport := RuleExtrasWidth(Board, RuleName, XWDrv, XWMin, XWMax, XWFav, XWCopper, XMissed);
     If (Kind = 56) And (XAnt <> '') Then
         XReport := RuleExtrasAntennae(Board, RuleName, XAnt, XMissed);
+    If (Kind = eRule_Clearance) And (XCells <> '') Then
+    Begin
+        XCellCount := 0;
+        PcbBeginEdit(0);
+        Try
+            V := ClearanceTable(Board, RuleName, XCells, XCellCount, XMissed);
+        Finally
+            PcbEndEdit(0);
+        End;
+        XReport := '"object_clearances_written":' + IntToStr(XCellCount);
+        If V <> '' Then XReport := XReport + ',' + V;
+    End;
+    If (Kind = 54) And (XToCopper <> '') Then
+    Begin
+        PcbBeginEdit(0);
+        Try
+            V := SilkMaskToCopper(Board, RuleName, XToCopper);
+        Finally
+            PcbEndEdit(0);
+        End;
+        If V <> XToCopper Then XMissed := XMissed + '"clearance_to_exposed_copper",';
+        If V = '' Then V := 'null';
+        XReport := '"clearance_to_exposed_copper":' + V;
+    End;
     If (Kind = 49) And ((XFStyle <> '') Or (XFDir <> '') Or (XFBgaDir <> '') Or (XFBgaVia <> '') Or (XFGrid <> '')) Then
         XReport := RuleExtrasFanout(Board, RuleName, XFStyle, XFDir, XFBgaDir, XFBgaVia, XFGrid, XMissed);
     If IsTestpointStyleKind(Kind) And TestpointAsked(Params) Then
@@ -11658,6 +11970,167 @@ Begin
         + CurrentLayerJson(CurLayer, OnCurrent)
         + '"unknown_layers":"' + EscapeJsonString(BadLayers) + '",'
         + '"unknown_nets":"' + EscapeJsonString(BadNets) + '"}');
+End;
+
+{..............................................................................}
+{ PCB_PlaceCustomPads - free pads on a board whose copper is an outline, the  }
+{ way Lib_AddFootprintCustomPads makes them in a footprint: each pad is an    }
+{ SMD pad on its layer at x, y, or with hole_size a thru-hole pad on the      }
+{ multi-layer, and the region drawn from its points (board coordinates)       }
+{ becomes its shape through LinkCustomShape. 'pads' is '~~' separated ops     }
+{ of designator, layer, x, y, hole_size, net, points, arcs. An unknown layer  }
+{ or net skips that pad and is named. Each pad is read back: whether it holds }
+{ a custom shape, its layer, its hole, its net and how many arc edges its     }
+{ shape kept.                                                                 }
+{..............................................................................}
+
+Function PCB_PlaceCustomPads(Params : String; RequestId : String) : String;
+Var
+    BoardRefusal, PadsStr, Remaining, Op, LayerStr, NetStr, UnitsStr : String;
+    Rows, Note, BadLayers, BadNets, NetName : String;
+    Board : IPCB_Board;
+    Pad : IPCB_Pad;
+    Region : IPCB_Region;
+    FoundNet : IPCB_Net;
+    Layer : TLayer;
+    Rect : TCoordRect;
+    Added, Failed, Custom : Integer;
+    HasCustom : Boolean;
+    HoleSize : Double;
+Begin
+    Board := StackBoard(Params, RequestId, BoardRefusal);
+    If Board = Nil Then
+    Begin
+        Result := BoardRefusal;
+        Exit;
+    End;
+    UnitsStr := ExtractJsonValue(Params, 'units');
+    If UnitsProblem(UnitsStr) <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_UNITS', UnitsProblem(UnitsStr));
+        Exit;
+    End;
+    PadsStr := ExtractJsonValue(Params, 'pads');
+    If PadsStr = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'pads is required');
+        Exit;
+    End;
+    Added := 0;
+    Failed := 0;
+    Custom := 0;
+    Rows := '';
+    BadLayers := '';
+    BadNets := '';
+    Remaining := PadsStr;
+    PcbBeginEdit(0);
+    Try
+        While True Do
+        Begin
+            Op := NextBatchOp(Remaining);
+            If Op = '' Then Break;
+            HoleSize := StrToFloatDef(GetBatchField(Op, 'hole_size'), 0);
+            LayerStr := GetBatchField(Op, 'layer');
+            If LayerStr = '' Then LayerStr := 'TopLayer';
+            Layer := ResolveLayerId(Board, LayerStr);
+            If Layer = eNoLayer Then
+            Begin
+                Inc(Failed);
+                If BadLayers = '' Then BadLayers := LayerStr
+                Else If Pos(LayerStr, BadLayers) = 0 Then
+                    BadLayers := BadLayers + ', ' + LayerStr;
+                Continue;
+            End;
+            NetStr := GetBatchField(Op, 'net');
+            FoundNet := Nil;
+            If NetStr <> '' Then
+            Begin
+                FoundNet := FindNetByName(Board, NetStr);
+                If FoundNet = Nil Then
+                Begin
+                    Inc(Failed);
+                    If BadNets = '' Then BadNets := NetStr
+                    Else If Pos(NetStr, BadNets) = 0 Then
+                        BadNets := BadNets + ', ' + NetStr;
+                    Continue;
+                End;
+            End;
+            Region := LibOutlineRegion(Layer, GetBatchField(Op, 'points'),
+                GetBatchField(Op, 'arcs'), UnitsStr, 0, 0);
+            If Region = Nil Then
+            Begin
+                Inc(Failed);
+                Continue;
+            End;
+            Pad := PCBServer.PCBObjectFactory(ePadObject, eNoDimension, eCreate_Default);
+            If Pad = Nil Then
+            Begin
+                Inc(Failed);
+                Continue;
+            End;
+            Pad.Name := GetBatchField(Op, 'designator');
+            Pad.X := CoordFromUnits(StrToFloatDef(GetBatchField(Op, 'x'), 0), UnitsStr);
+            Pad.Y := CoordFromUnits(StrToFloatDef(GetBatchField(Op, 'y'), 0), UnitsStr);
+            Rect := Region.BoundingRectangle;
+            Pad.TopXSize := Rect.Right - Rect.Left;
+            Pad.TopYSize := Rect.Top - Rect.Bottom;
+            Pad.TopShape := eRectangular;
+            If HoleSize > 0 Then
+            Begin
+                Pad.Layer := eMultiLayer;
+                Pad.HoleSize := CoordFromUnits(HoleSize, UnitsStr);
+                Pad.MidXSize := Pad.TopXSize;
+                Pad.MidYSize := Pad.TopYSize;
+                Pad.BotXSize := Pad.TopXSize;
+                Pad.BotYSize := Pad.TopYSize;
+            End
+            Else
+            Begin
+                Pad.HoleSize := 0;
+                Pad.Layer := Layer;
+            End;
+            If FoundNet <> Nil Then
+                BindPrimitiveToNet(FoundNet, Pad);
+            Board.AddPCBObject(Pad);
+            PCBServer.SendMessageToRobots(Board.I_ObjectAddress,
+                c_Broadcast, PCBM_BoardRegisteration, Pad.I_ObjectAddress);
+            Note := '';
+            PCBServer.SendMessageToRobots(Pad.I_ObjectAddress, c_Broadcast, PCBM_BeginModify, c_NoEventData);
+            Try
+                Pad.LinkCustomShape(Region);
+            Except
+                Note := 'LinkCustomShape raised';
+            End;
+            PCBServer.SendMessageToRobots(Pad.I_ObjectAddress, c_Broadcast, PCBM_EndModify, c_NoEventData);
+            HasCustom := False;
+            Try
+                HasCustom := Pad.HasCustomShapes;
+            Except
+                Note := Note + ' HasCustomShapes raised';
+            End;
+            If HasCustom Then Inc(Custom);
+            NetName := '';
+            If Pad.Net <> Nil Then NetName := Pad.Net.Name;
+            Inc(Added);
+            If Rows <> '' Then Rows := Rows + ',';
+            Rows := Rows + '{"designator":"' + EscapeJsonString(Pad.Name) + '"'
+                + ',"custom":' + BoolToJsonStr(HasCustom)
+                + ',"layer":"' + EscapeJsonString(Layer2String(Pad.Layer)) + '"'
+                + ',"hole":' + FloatToJsonStr(CoordToUnits(Pad.HoleSize, UnitsStr))
+                + ',"net":"' + EscapeJsonString(NetName) + '"'
+                + ',"arc_edges":' + IntToStr(PadShapeArcEdges(Pad, Layer))
+                + ',"note":"' + EscapeJsonString(Trim(Note)) + '"}';
+        End;
+    Finally
+        PcbEndEdit(0);
+    End;
+    If Added > 0 Then MarkDocDirtyByPath(Board.FileName);
+    Result := BuildSuccessResponse(RequestId,
+        '{"added":' + IntToStr(Added) + ',"failed":' + IntToStr(Failed)
+        + ',"custom":' + IntToStr(Custom)
+        + ',"unknown_layers":"' + EscapeJsonString(BadLayers) + '"'
+        + ',"unknown_nets":"' + EscapeJsonString(BadNets) + '"'
+        + ',"pads":[' + Rows + ']}');
 End;
 
 {..............................................................................}
@@ -26154,33 +26627,133 @@ Begin
         + JsonBool('dot_grid', Board.DrawDotGrid);
 End;
 
+{ A grid style as Altium's TDrawGridMode: lines 0 (dgLines), dots 1         }
+{ (dgDots), none 2 (dgDoNotDraw), the engine's own values (read from it on  }
+{ AD 26.12); -1 for any other word.                                          }
+Function GridStyleNo(S : String) : Integer;
+Var
+    T : String;
+Begin
+    T := LowerCase(Trim(S));
+    Result := -1;
+    If T = 'lines' Then Result := 0
+    Else If T = 'dots' Then Result := 1
+    Else If T = 'none' Then Result := 2;
+End;
+
+Function GridStyleWord(N : Integer) : String;
+Begin
+    If N = 0 Then Result := 'lines'
+    Else If N = 1 Then Result := 'dots'
+    Else If N = 2 Then Result := 'none'
+    Else Result := '';
+End;
+
+{ The default grid of a board or library (the grid manager's "Global Board  }
+{ Snap Grid"), or Nil. Colours and draw styles sit on the members every grid }
+{ kind shares, so they are safe to ask whatever its kind (#419).             }
+Function DefaultPlacementGrid(Mgr : IPCB_GridManager) : IPCB_PlacementGrid;
+Var
+    It : IPCB_PlacementGridIterator;
+    G : IPCB_PlacementGrid;
+    IsDefault : Boolean;
+Begin
+    Result := Nil;
+    If Mgr = Nil Then Exit;
+    It := Nil;
+    Try It := Mgr.CreatePlacementGridIterator; Except It := Nil; End;
+    If It = Nil Then Exit;
+    G := It.First;
+    While G <> Nil Do
+    Begin
+        IsDefault := False;
+        Try IsDefault := G.GetProperty_IsDefault; Except End;
+        If IsDefault Then
+        Begin
+            Result := G;
+            Exit;
+        End;
+        G := It.Next;
+    End;
+End;
+
+{ The default grid's look as JSON members (no braces): fine and coarse      }
+{ colour as #RRGGBB and style as lines / dots / none ('' when unread).      }
+Function GridLookJson(G : IPCB_PlacementGrid) : String;
+Var
+    FineColor, CoarseColor, FineStyle, CoarseStyle : Integer;
+    FineHex, CoarseHex : String;
+Begin
+    FineColor := -1;
+    CoarseColor := -1;
+    FineStyle := -1;
+    CoarseStyle := -1;
+    Try FineColor := G.GetProperty_Color; Except End;
+    Try CoarseColor := G.GetProperty_ColorLarge; Except End;
+    Try FineStyle := G.GetProperty_DrawMode; Except End;
+    Try CoarseStyle := G.GetProperty_DrawModeLarge; Except End;
+    FineHex := '';
+    CoarseHex := '';
+    If FineColor >= 0 Then FineHex := ColorToHexRgb(FineColor);
+    If CoarseColor >= 0 Then CoarseHex := ColorToHexRgb(CoarseColor);
+    Result := JsonStr('fine_color', FineHex) + ','
+        + JsonStr('coarse_color', CoarseHex) + ','
+        + JsonStr('fine_style', GridStyleWord(FineStyle)) + ','
+        + JsonStr('coarse_style', GridStyleWord(CoarseStyle));
+End;
+
 {..............................................................................}
-{ PCB_SetGrids - read, or set, the board's snap, track, via and visible     }
-{ grids (mils) and whether the visible grid is drawn as dots. Each value is  }
-{ read back; one that did not take is listed in not_applied. The component  }
-{ grid is read only: on AD 26.11 it follows the snap grid, and a value      }
-{ written to it read back as the snap grid (measured).                      }
+{ PCB_SetGrids - read, or set, the snap, track, via and visible grids (mils)  }
+{ and how the visible grid is drawn: fine and coarse colour and style. With a }
+{ PCB library in front it acts on that library (its own board, never another }
+{ open one); otherwise on the active board. Every value is checked before   }
+{ the first write, so a refusal changes nothing, and each is read back; one  }
+{ that did not take is listed in not_applied. The component grid is read    }
+{ only: on AD 26.11 it follows the snap grid, and a value written to it read }
+{ back as the snap grid (measured).                                          }
 { Params: snap_x, snap_y, track, via, visible, visible_big (mils, more than  }
 { 0; empty = keep), dot_grid ('true'/'false'), visible_big_factor (the     }
 { coarse visible grid as a multiple of the snap grid, more than 0),         }
-{ snap_unit, visible_unit and visible_big_unit ('mm' or 'mil').             }
+{ snap_unit, visible_unit and visible_big_unit ('mm' or 'mil'), fine_color }
+{ and coarse_color ('#RRGGBB'), fine_style and coarse_style ('lines',      }
+{ 'dots' or 'none'; dot_grid sets the fine style too, so not both).        }
+{ Colour and style are the default grid's, the grid manager's "Global Board }
+{ Snap Grid", whose step is the snap grid. A style or multiplier written to }
+{ it is kept but not drawn until the grid manager's BeginUpdate / EndUpdate }
+{ (measured on AD 26.12 in a library: FullUpdate, RefreshView and a         }
+{ PCB:Zoom redraw left the old grid on screen), so every write goes inside  }
+{ that bracket, and the bracket is always closed (#442).                    }
 {..............................................................................}
 Function PCB_SetGrids(Params : String; RequestId : String) : String;
 Var
+    PcbLib : IPCB_Library;
     Board : IPCB_Board;
-    Keys, Key, ValStr, NotApplied, DotStr : String;
-    CommaPos, UnitWanted, UnitGot : Integer;
+    Mgr : IPCB_GridManager;
+    G : IPCB_PlacementGrid;
+    Keys, Key, ValStr, NotApplied, DotStr, Problem, Look : String;
+    CommaPos, UnitWanted, UnitGot, N : Integer;
+    FineColor, CoarseColor, FineStyle, CoarseStyle : Integer;
     V, Got : Double;
     Changed : Boolean;
 Begin
-    Board := GetPCBBoardAnywhere(0);
+    { A library in front: its own board, never another open one. }
+    PcbLib := Nil;
+    Board := Nil;
+    If LvPcbLibInFront(0) Then
+    Begin
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then
+            Try Board := PcbLib.Board; Except Board := Nil; End;
+    End
+    Else
+        Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
     Begin
-        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document or PCB library is active');
         Exit;
     End;
-    NotApplied := '';
-    Changed := False;
+
+    { Check every value before the first write. }
     Keys := 'snap_x,snap_y,track,via,visible,visible_big';
     While Keys <> '' Do
     Begin
@@ -26194,63 +26767,19 @@ Begin
             Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', Key + ' is not a number');
             Exit;
         End;
-        V := StrToFloatDef(ValStr, 0);
-        If V <= 0 Then
+        If StrToFloatDef(ValStr, 0) <= 0 Then
         Begin
             Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', Key + ' is more than 0');
             Exit;
         End;
-        If Key = 'snap_x' Then Board.SnapGridSizeX := MilsToCoordF(V)
-        Else If Key = 'snap_y' Then Board.SnapGridSizeY := MilsToCoordF(V)
-        Else If Key = 'track' Then Board.TrackGridSize := MilsToCoordF(V)
-        Else If Key = 'via' Then Board.ViaGridSize := MilsToCoordF(V)
-        Else If Key = 'visible' Then Board.VisibleGridSize := MilsToCoordF(V)
-        Else If Key = 'visible_big' Then Board.BigVisibleGridSize := MilsToCoordF(V);
-        Changed := True;
-        Got := -1;
-        If Key = 'snap_x' Then Got := CoordToMilsF(Board.SnapGridSizeX)
-        Else If Key = 'snap_y' Then Got := CoordToMilsF(Board.SnapGridSizeY)
-        Else If Key = 'track' Then Got := CoordToMilsF(Board.TrackGridSize)
-        Else If Key = 'via' Then Got := CoordToMilsF(Board.ViaGridSize)
-        Else If Key = 'visible' Then Got := CoordToMilsF(Board.VisibleGridSize)
-        Else If Key = 'visible_big' Then Got := CoordToMilsF(Board.BigVisibleGridSize);
-        If Abs(Got - V) > 0.001 Then
-        Begin
-            If NotApplied <> '' Then NotApplied := NotApplied + ',';
-            NotApplied := NotApplied + '"' + Key + '"';
-        End;
     End;
-    DotStr := LowerCase(ExtractJsonValue(Params, 'dot_grid'));
-    If DotStr <> '' Then
-    Begin
-        Board.DrawDotGrid := (DotStr = 'true');
-        Changed := True;
-        If Board.DrawDotGrid <> (DotStr = 'true') Then
-        Begin
-            If NotApplied <> '' Then NotApplied := NotApplied + ',';
-            NotApplied := NotApplied + '"dot_grid"';
-        End;
-    End;
-    { The coarse visible grid as a multiple of the snap grid, and each       }
-    { grid's unit. The fine one's factor reads 1 and stayed 1 for 2, 5, 0.5 }
-    { and 10 (measured on AD 26.11), so it is reported, not written.        }
     ValStr := ExtractJsonValue(Params, 'visible_big_factor');
     If ValStr <> '' Then
-    Begin
-        V := StrToFloatDef(ValStr, 0);
-        If (Not IsFloatStr(ValStr)) Or (V <= 0) Then
+        If (Not IsFloatStr(ValStr)) Or (StrToFloatDef(ValStr, 0) <= 0) Then
         Begin
             Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'visible_big_factor is a number more than 0');
             Exit;
         End;
-        Board.BigVisibleGridMultFactor := V;
-        Changed := True;
-        If Abs(Board.BigVisibleGridMultFactor - V) > 0.001 Then
-        Begin
-            If NotApplied <> '' Then NotApplied := NotApplied + ',';
-            NotApplied := NotApplied + '"visible_big_factor"';
-        End;
-    End;
     Keys := 'snap_unit,visible_unit,visible_big_unit';
     While Keys <> '' Do
     Begin
@@ -26264,11 +26793,153 @@ Begin
             Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', Key + ' is mm or mil');
             Exit;
         End;
+    End;
+    { -2 = not asked. }
+    FineColor := -2;
+    CoarseColor := -2;
+    FineStyle := -2;
+    CoarseStyle := -2;
+    ValStr := ExtractJsonValue(Params, 'fine_color');
+    If ValStr <> '' Then FineColor := HexRgbToColor(ValStr);
+    ValStr := ExtractJsonValue(Params, 'coarse_color');
+    If ValStr <> '' Then CoarseColor := HexRgbToColor(ValStr);
+    If (FineColor = -1) Or (CoarseColor = -1) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'fine_color and coarse_color are #RRGGBB');
+        Exit;
+    End;
+    ValStr := ExtractJsonValue(Params, 'fine_style');
+    If ValStr <> '' Then FineStyle := GridStyleNo(ValStr);
+    ValStr := ExtractJsonValue(Params, 'coarse_style');
+    If ValStr <> '' Then CoarseStyle := GridStyleNo(ValStr);
+    If (FineStyle = -1) Or (CoarseStyle = -1) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'fine_style and coarse_style are lines, dots or none');
+        Exit;
+    End;
+    DotStr := LowerCase(ExtractJsonValue(Params, 'dot_grid'));
+    If (DotStr <> '') And (FineStyle <> -2) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'dot_grid sets the fine style: give fine_style or dot_grid, not both');
+        Exit;
+    End;
+    Mgr := Nil;
+    Try Mgr := Board.GetState_GridManager; Except Mgr := Nil; End;
+    G := DefaultPlacementGrid(Mgr);
+    If (G = Nil) And ((FineColor <> -2) Or (CoarseColor <> -2) Or (FineStyle <> -2) Or (CoarseStyle <> -2)) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_SUPPORTED', 'The board gives scripts no default grid, so its colours and styles cannot be set');
+        Exit;
+    End;
+
+    { Write, inside the grid manager's bracket (see above). }
+    Changed := False;
+    Problem := '';
+    If Mgr <> Nil Then
+        Try Mgr.BeginUpdate; Except End;
+    Try
+        Keys := 'snap_x,snap_y,track,via,visible,visible_big';
+        While Keys <> '' Do
+        Begin
+            CommaPos := Pos(',', Keys);
+            If CommaPos = 0 Then Begin Key := Keys; Keys := ''; End
+            Else Begin Key := Copy(Keys, 1, CommaPos - 1); Keys := Copy(Keys, CommaPos + 1, Length(Keys)); End;
+            ValStr := ExtractJsonValue(Params, Key);
+            If ValStr = '' Then Continue;
+            V := StrToFloatDef(ValStr, 0);
+            If Key = 'snap_x' Then Board.SnapGridSizeX := MilsToCoordF(V)
+            Else If Key = 'snap_y' Then Board.SnapGridSizeY := MilsToCoordF(V)
+            Else If Key = 'track' Then Board.TrackGridSize := MilsToCoordF(V)
+            Else If Key = 'via' Then Board.ViaGridSize := MilsToCoordF(V)
+            Else If Key = 'visible' Then Board.VisibleGridSize := MilsToCoordF(V)
+            Else If Key = 'visible_big' Then Board.BigVisibleGridSize := MilsToCoordF(V);
+            Changed := True;
+        End;
+        If DotStr <> '' Then
+        Begin
+            Board.DrawDotGrid := (DotStr = 'true');
+            Changed := True;
+        End;
+        { The coarse visible grid as a multiple of the snap grid. The fine   }
+        { one's factor reads 1 and stayed 1 for 2, 5, 0.5 and 10 (measured on }
+        { AD 26.11), so it is reported, not written.                         }
+        ValStr := ExtractJsonValue(Params, 'visible_big_factor');
+        If ValStr <> '' Then
+        Begin
+            V := StrToFloatDef(ValStr, 0);
+            Board.BigVisibleGridMultFactor := V;
+            Changed := True;
+        End;
+        Keys := 'snap_unit,visible_unit,visible_big_unit';
+        While Keys <> '' Do
+        Begin
+            CommaPos := Pos(',', Keys);
+            If CommaPos = 0 Then Begin Key := Keys; Keys := ''; End
+            Else Begin Key := Copy(Keys, 1, CommaPos - 1); Keys := Copy(Keys, CommaPos + 1, Length(Keys)); End;
+            ValStr := LowerCase(ExtractJsonValue(Params, Key));
+            If ValStr = '' Then Continue;
+            If ValStr = 'mm' Then UnitWanted := eMetric Else UnitWanted := eImperial;
+            If Key = 'snap_unit' Then Board.SnapGridUnit := UnitWanted
+            Else If Key = 'visible_unit' Then Board.VisibleGridUnit := UnitWanted
+            Else Board.BigVisibleGridUnit := UnitWanted;
+            Changed := True;
+        End;
+        If FineColor >= 0 Then Begin G.SetProperty_Color(FineColor); Changed := True; End;
+        If CoarseColor >= 0 Then Begin G.SetProperty_ColorLarge(CoarseColor); Changed := True; End;
+        If FineStyle >= 0 Then Begin G.SetProperty_DrawMode(FineStyle); Changed := True; End;
+        If CoarseStyle >= 0 Then Begin G.SetProperty_DrawModeLarge(CoarseStyle); Changed := True; End;
+    Except
+        Problem := 'a grid write raised an error';
+    End;
+    If Mgr <> Nil Then
+        Try Mgr.EndUpdate; Except End;
+
+    { Read every value back. }
+    NotApplied := '';
+    Keys := 'snap_x,snap_y,track,via,visible,visible_big';
+    While Keys <> '' Do
+    Begin
+        CommaPos := Pos(',', Keys);
+        If CommaPos = 0 Then Begin Key := Keys; Keys := ''; End
+        Else Begin Key := Copy(Keys, 1, CommaPos - 1); Keys := Copy(Keys, CommaPos + 1, Length(Keys)); End;
+        ValStr := ExtractJsonValue(Params, Key);
+        If ValStr = '' Then Continue;
+        V := StrToFloatDef(ValStr, 0);
+        Got := -1;
+        If Key = 'snap_x' Then Got := CoordToMilsF(Board.SnapGridSizeX)
+        Else If Key = 'snap_y' Then Got := CoordToMilsF(Board.SnapGridSizeY)
+        Else If Key = 'track' Then Got := CoordToMilsF(Board.TrackGridSize)
+        Else If Key = 'via' Then Got := CoordToMilsF(Board.ViaGridSize)
+        Else If Key = 'visible' Then Got := CoordToMilsF(Board.VisibleGridSize)
+        Else If Key = 'visible_big' Then Got := CoordToMilsF(Board.BigVisibleGridSize);
+        If Abs(Got - V) > 0.001 Then
+        Begin
+            If NotApplied <> '' Then NotApplied := NotApplied + ',';
+            NotApplied := NotApplied + '"' + Key + '"';
+        End;
+    End;
+    If DotStr <> '' Then
+        If Board.DrawDotGrid <> (DotStr = 'true') Then
+        Begin
+            If NotApplied <> '' Then NotApplied := NotApplied + ',';
+            NotApplied := NotApplied + '"dot_grid"';
+        End;
+    ValStr := ExtractJsonValue(Params, 'visible_big_factor');
+    If ValStr <> '' Then
+        If Abs(Board.BigVisibleGridMultFactor - StrToFloatDef(ValStr, 0)) > 0.001 Then
+        Begin
+            If NotApplied <> '' Then NotApplied := NotApplied + ',';
+            NotApplied := NotApplied + '"visible_big_factor"';
+        End;
+    Keys := 'snap_unit,visible_unit,visible_big_unit';
+    While Keys <> '' Do
+    Begin
+        CommaPos := Pos(',', Keys);
+        If CommaPos = 0 Then Begin Key := Keys; Keys := ''; End
+        Else Begin Key := Copy(Keys, 1, CommaPos - 1); Keys := Copy(Keys, CommaPos + 1, Length(Keys)); End;
+        ValStr := LowerCase(ExtractJsonValue(Params, Key));
+        If ValStr = '' Then Continue;
         If ValStr = 'mm' Then UnitWanted := eMetric Else UnitWanted := eImperial;
-        If Key = 'snap_unit' Then Board.SnapGridUnit := UnitWanted
-        Else If Key = 'visible_unit' Then Board.VisibleGridUnit := UnitWanted
-        Else Board.BigVisibleGridUnit := UnitWanted;
-        Changed := True;
         If Key = 'snap_unit' Then UnitGot := Board.SnapGridUnit
         Else If Key = 'visible_unit' Then UnitGot := Board.VisibleGridUnit
         Else UnitGot := Board.BigVisibleGridUnit;
@@ -26278,13 +26949,58 @@ Begin
             NotApplied := NotApplied + '"' + Key + '"';
         End;
     End;
+    If FineColor >= 0 Then
+    Begin
+        N := -1;
+        Try N := G.GetProperty_Color; Except End;
+        If N <> FineColor Then
+        Begin
+            If NotApplied <> '' Then NotApplied := NotApplied + ',';
+            NotApplied := NotApplied + '"fine_color"';
+        End;
+    End;
+    If CoarseColor >= 0 Then
+    Begin
+        N := -1;
+        Try N := G.GetProperty_ColorLarge; Except End;
+        If N <> CoarseColor Then
+        Begin
+            If NotApplied <> '' Then NotApplied := NotApplied + ',';
+            NotApplied := NotApplied + '"coarse_color"';
+        End;
+    End;
+    If FineStyle >= 0 Then
+    Begin
+        N := -1;
+        Try N := G.GetProperty_DrawMode; Except End;
+        If N <> FineStyle Then
+        Begin
+            If NotApplied <> '' Then NotApplied := NotApplied + ',';
+            NotApplied := NotApplied + '"fine_style"';
+        End;
+    End;
+    If CoarseStyle >= 0 Then
+    Begin
+        N := -1;
+        Try N := G.GetProperty_DrawModeLarge; Except End;
+        If N <> CoarseStyle Then
+        Begin
+            If NotApplied <> '' Then NotApplied := NotApplied + ',';
+            NotApplied := NotApplied + '"coarse_style"';
+        End;
+    End;
     If Changed Then
     Begin
         Try Board.ViewManager_FullUpdate; Except End;
         MarkDocDirtyByPath(Board.FileName);
     End;
+    Look := '';
+    If G <> Nil Then Look := GridLookJson(G) + ',';
     Result := BuildSuccessResponse(RequestId, JsonObj(
         BoardGridsJson(Board) + ','
+        + Look
+        + JsonStr('document', Board.FileName) + ','
+        + JsonStr('problem', Problem) + ','
         + JsonRaw('not_applied', '[' + NotApplied + ']')));
 End;
 
@@ -33867,6 +34583,239 @@ Begin
 End;
 
 {..............................................................................}
+{ Design rules linked to an impedance profile. A width rule and a          }
+{ differential pair routing rule name their profile by its id              }
+{ (ImpedanceProfileId). Loading a model into the Layer Stack Manager's      }
+{ document and applying it gives every layer, stack and profile in it a new }
+{ id, and Altium clears the profile of every rule that named one: the rule  }
+{ stays impedance driven with no profile (measured on AD 25.8.1). So the    }
+{ links are read before a load, by the profile's place and name, and        }
+{ written back with the new ids after the apply. A return path rule can     }
+{ name a profile too; its interface is not in the script engine's table, so }
+{ it is left alone. Issue #433.                                              }
+{..............................................................................}
+
+{ An id as one compares it: braces and spaces dropped, upper case. }
+Function ProfileIdKey(Id : String) : String;
+Var
+    I : Integer;
+    C : String;
+Begin
+    Result := '';
+    For I := 1 To Length(Id) Do
+    Begin
+        C := Copy(Id, I, 1);
+        If (C <> '{') And (C <> '}') And (C <> ' ') Then Result := Result + C;
+    End;
+    Result := UpperCase(Result);
+End;
+
+{ A new profile id in the form the rule held the old one: a rule keeps it   }
+{ in braces, upper case, while the profile gives it bare, lower case.        }
+Function ProfileIdLike(NewId, OldId : String) : String;
+Begin
+    Result := NewId;
+    If Copy(Trim(OldId), 1, 1) = '{' Then
+        Result := '{' + ProfileIdKey(NewId) + '}';
+End;
+
+Function ProfileLinkKind(Kind : Integer) : Boolean;
+Begin
+    Result := (Kind = eRule_MaxMinWidth) Or (Kind = eRule_DifferentialPairsRouting);
+End;
+
+Function RuleProfileId(R : IPCB_Rule) : String;
+Var
+    RW : IPCB_MaxMinWidthConstraint;
+    RD : IPCB_DifferentialPairsRoutingRule;
+Begin
+    Result := '';
+    If R.RuleKind = eRule_MaxMinWidth Then
+    Begin
+        RW := R;
+        Result := RW.ImpedanceProfileId;
+    End
+    Else If R.RuleKind = eRule_DifferentialPairsRouting Then
+    Begin
+        RD := R;
+        Result := RD.ImpedanceProfileId;
+    End;
+End;
+
+Procedure SetRuleProfileId(R : IPCB_Rule; Id : String);
+Var
+    RW : IPCB_MaxMinWidthConstraint;
+    RD : IPCB_DifferentialPairsRoutingRule;
+Begin
+    If R.RuleKind = eRule_MaxMinWidth Then
+    Begin
+        RW := R;
+        RW.ImpedanceProfileId := Id;
+    End
+    Else If R.RuleKind = eRule_DifferentialPairsRouting Then
+    Begin
+        RD := R;
+        RD.ImpedanceProfileId := Id;
+    End;
+End;
+
+{ The place of the profile with this id in the board's list, -1 when none. }
+Function ProfilePlace(Stack : IPCB_MasterLayerStack2; Id : String) : Integer;
+Var
+    I : Integer;
+    P : IPCB_ImpedanceProfile;
+Begin
+    Result := -1;
+    For I := 0 To Stack.GetImpedanceProfileCount - 1 Do
+    Begin
+        P := Stack.GetImpedanceProfileByIndex(I);
+        If P <> Nil Then
+            If ProfileIdKey(P.Id) = ProfileIdKey(Id) Then
+            Begin
+                Result := I;
+                Exit;
+            End;
+    End;
+End;
+
+{ Every rule linked to a profile the board has: the rule's name, the       }
+{ profile's place and name, and the id as the rule holds it.               }
+Procedure ProfileLinksRead(Board : IPCB_Board; Rules, Places, Names, Ids : TStringList);
+Var
+    Stack : IPCB_MasterLayerStack2;
+    Iter : IPCB_BoardIterator;
+    R : IPCB_Rule;
+    P : IPCB_ImpedanceProfile;
+    Id : String;
+    At : Integer;
+Begin
+    Stack := Nil;
+    Try Stack := Board.MasterLayerStack; Except Stack := Nil; End;
+    If Stack = Nil Then Exit;
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(eRuleObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        R := Iter.FirstPCBObject;
+        While R <> Nil Do
+        Begin
+            If ProfileLinkKind(R.RuleKind) Then
+            Begin
+                Id := RuleProfileId(R);
+                If Id <> '' Then
+                Begin
+                    At := ProfilePlace(Stack, Id);
+                    If At >= 0 Then
+                    Begin
+                        P := Stack.GetImpedanceProfileByIndex(At);
+                        Rules.Add(R.Name);
+                        Places.Add(IntToStr(At));
+                        Names.Add(P.Name);
+                        Ids.Add(Id);
+                    End;
+                End;
+            End;
+            R := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
+{ The profile a link named, after a load: the one at its old place while   }
+{ the name still matches, else the only one of that name.                  }
+Function ProfileAfterLoad(Stack : IPCB_MasterLayerStack2; Place : Integer; Name : String) : IPCB_ImpedanceProfile;
+Var
+    I, Hits : Integer;
+    P, Found : IPCB_ImpedanceProfile;
+Begin
+    Result := Nil;
+    If (Place >= 0) And (Place < Stack.GetImpedanceProfileCount) Then
+    Begin
+        P := Stack.GetImpedanceProfileByIndex(Place);
+        If P <> Nil Then
+            If P.Name = Name Then
+            Begin
+                Result := P;
+                Exit;
+            End;
+    End;
+    Hits := 0;
+    Found := Nil;
+    For I := 0 To Stack.GetImpedanceProfileCount - 1 Do
+    Begin
+        P := Stack.GetImpedanceProfileByIndex(I);
+        If P <> Nil Then
+            If P.Name = Name Then
+            Begin
+                Inc(Hits);
+                Found := P;
+            End;
+    End;
+    If Hits = 1 Then Result := Found;
+End;
+
+{ Writes each link back. One JSON entry per link: rule, profile and state: }
+{ kept (it still named the profile), relinked, failed (the write did not   }
+{ read back) or profile_gone. No modify bracket: one moves the rule to the  }
+{ top of its kind's priorities (issue #400).                                }
+Function ProfileLinksRestore(Board : IPCB_Board; Rules, Places, Names, Ids : TStringList; Var Relinked : Integer) : String;
+Var
+    Stack : IPCB_MasterLayerStack2;
+    Iter : IPCB_BoardIterator;
+    R : IPCB_Rule;
+    P : IPCB_ImpedanceProfile;
+    Cur, State : String;
+    Idx : Integer;
+Begin
+    Result := '';
+    Relinked := 0;
+    If Rules.Count = 0 Then Exit;
+    Stack := Nil;
+    Try Stack := Board.MasterLayerStack; Except Stack := Nil; End;
+    If Stack = Nil Then Exit;
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(eRuleObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        R := Iter.FirstPCBObject;
+        While R <> Nil Do
+        Begin
+            Idx := Rules.IndexOf(R.Name);
+            If (Idx >= 0) And ProfileLinkKind(R.RuleKind) Then
+            Begin
+                Cur := RuleProfileId(R);
+                P := ProfileAfterLoad(Stack, StrToIntDef(Places[Idx], -1), Names[Idx]);
+                If P = Nil Then
+                    State := 'profile_gone'
+                Else If ProfileIdKey(Cur) = ProfileIdKey(P.Id) Then
+                    State := 'kept'
+                Else
+                Begin
+                    SetRuleProfileId(R, ProfileIdLike(P.Id, Ids[Idx]));
+                    If ProfileIdKey(RuleProfileId(R)) = ProfileIdKey(P.Id) Then
+                    Begin
+                        State := 'relinked';
+                        Inc(Relinked);
+                    End
+                    Else
+                        State := 'failed';
+                End;
+                If Result <> '' Then Result := Result + ',';
+                Result := Result + '{' + JsonStr('rule', R.Name) + ','
+                    + JsonStr('profile', Names[Idx]) + ','
+                    + JsonStr('state', State) + '}';
+            End;
+            R := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
+{..............................................................................}
 { PCB_LoadStackManagerModel - load a model into the Layer Stack Manager's     }
 { document for the board and apply it to the board. Params: model, the       }
 { manager's model as |KEY=VALUE| records (its format 0).                     }
@@ -33878,7 +34827,9 @@ End;
 { records and applying them is what brings the manager's window in step: an  }
 { apply of the document as opened writes its old values back instead.       }
 { Altium clears a stack's symmetric flag on the load; it is asked back and   }
-{ kept only when the stack is symmetric.                                      }
+{ kept only when the stack is symmetric. The load also renews every id and    }
+{ drops the profile of each rule linked to one; the links are read first and }
+{ written back after the apply (ProfileLinksRead / ProfileLinksRestore).     }
 {..............................................................................}
 Function PCB_LoadStackManagerModel(Params : String; RequestId : String) : String;
 Var
@@ -33888,8 +34839,10 @@ Var
     Su : ILsmSdkStackup;
     Sts : ILsmSdkLayerStackCollection;
     St : ILsmSdkLayerStack;
-    SL : TStringList;
+    SL, Rules, Places, Names, Ids : TStringList;
     WasSym, SymAfter, Can : Boolean;
+    Links : String;
+    Relinked : Integer;
 Begin
     Result := LayerStackManagerRefusal(RequestId);
     If Result <> '' Then Exit;
@@ -33906,6 +34859,13 @@ Begin
             'model is the Layer Stack Manager model as |KEY=VALUE| records');
         Exit;
     End;
+
+    Rules := TStringList.Create;
+    Places := TStringList.Create;
+    Names := TStringList.Create;
+    Ids := TStringList.Create;
+    Try
+    ProfileLinksRead(Board, Rules, Places, Names, Ids);
 
     LSM := LayerStackManager;
     LSM.RemoveLayerStackProvider(Board);
@@ -33944,6 +34904,7 @@ Begin
         If Can Then StEd.UpdateStack(St);
         Doc.ApplyToPcb(Board.FileName);
     End;
+    Links := ProfileLinksRestore(Board, Rules, Places, Names, Ids, Relinked);
     LSM.RemoveLayerStackProvider(Board);
     Doc := LSM.OpenDocumentFromPcb(Board);
     Su := Doc.Stackup;
@@ -33955,7 +34916,91 @@ Begin
     Result := BuildSuccessResponse(RequestId, '{'
         + JsonBool('loaded', True) + ','
         + JsonBool('symmetric', WasSym) + ','
-        + JsonBool('symmetric_after', SymAfter) + '}');
+        + JsonBool('symmetric_after', SymAfter) + ','
+        + JsonInt('rules_relinked', Relinked) + ','
+        + '"profile_rules":[' + Links + ']}');
+    Finally
+        Rules.Free;
+        Places.Free;
+        Names.Free;
+        Ids.Free;
+    End;
+End;
+
+{..............................................................................}
+{ PCB_ComputeImpedance - run the Layer Stack Manager's impedance solver on    }
+{ the board's stack (issue #397). Params: apply ('true' writes what it solved }
+{ into the board, as the manager's own window does on an apply).              }
+{                                                                              }
+{ The solver is ComputeImpedance on the document the manager opens for the    }
+{ board, as pcb.move_layer opens it: no arguments, no dialog. What it solves  }
+{ is each line's own calculation mode (the model's CalcMode): TraceWidth      }
+{ finds the width, TraceClearance the pair gap, Impedance only works out Z    }
+{ from the width as it is. Nothing here changes a mode. A plain apply keeps   }
+{ every id in the stack, so rules linked to a profile stay linked (measured  }
+{ on AD 25.8.1). The model is handed back as the manager's StackupDocument    }
+{ XML before the solve and after it; after an apply it is read again from    }
+{ the board.                                                                   }
+{..............................................................................}
+Function PCB_ComputeImpedance(Params : String; RequestId : String) : String;
+Var
+    Board : IPCB_Board;
+    LSM, Doc : Variant;
+    Before, After : String;
+    DoApply : Boolean;
+    T0, SolveMs, ApplyMs : Integer;
+Begin
+    Result := LayerStackManagerRefusal(RequestId);
+    If Result <> '' Then Exit;
+    Board := GetPCBBoardAnywhere(0);
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+        Exit;
+    End;
+    DoApply := LowerCase(Trim(ExtractJsonValue(Params, 'apply'))) <> 'false';
+
+    LSM := LayerStackManager;
+    LSM.RemoveLayerStackProvider(Board);
+    Doc := LSM.OpenDocumentFromPcb(Board);
+    Before := Doc.SerializeToString(1);
+
+    T0 := GetTickCount;
+    Try
+        Doc.ComputeImpedance;
+    Except
+        Result := BuildErrorResponse(RequestId, 'SOLVE_FAILED',
+            'The Layer Stack Manager''s impedance solver raised an error; nothing was applied');
+        Exit;
+    End;
+    SolveMs := GetTickCount - T0;
+    After := Doc.SerializeToString(1);
+
+    ApplyMs := -1;
+    If DoApply Then
+    Begin
+        T0 := GetTickCount;
+        Try
+            Doc.ApplyToPcb(Board.FileName);
+        Except
+            Result := BuildErrorResponse(RequestId, 'APPLY_FAILED',
+                'The solve ran but writing it into the board raised an error');
+            Exit;
+        End;
+        ApplyMs := GetTickCount - T0;
+        { Read back from the board, not from the document that was applied. }
+        LSM.RemoveLayerStackProvider(Board);
+        Doc := LSM.OpenDocumentFromPcb(Board);
+        After := Doc.SerializeToString(1);
+        MarkDocDirtyByPath(Board.FileName);
+    End;
+
+    Result := BuildSuccessResponse(RequestId, '{'
+        + JsonBool('applied', DoApply) + ','
+        + JsonInt('solve_ms', SolveMs) + ','
+        + JsonInt('apply_ms', ApplyMs) + ','
+        + JsonStr('model_before', Before) + ','
+        + JsonStr('model_after', After) + '}');
 End;
 
 {..............................................................................}
@@ -35198,6 +36243,7 @@ Begin
         'add_layer':               Result := PCB_AddLayer(Params, RequestId);
         'move_layer':              Result := PCB_MoveLayer(Params, RequestId);
         'load_stack_manager_model': Result := PCB_LoadStackManagerModel(Params, RequestId);
+        'compute_impedance':       Result := PCB_ComputeImpedance(Params, RequestId);
         'remove_layer':            Result := PCB_RemoveLayer(Params, RequestId);
         'modify_layer':            Result := PCB_ModifyLayer(Params, RequestId);
         'set_plane_net':           Result := PCB_SetPlaneNet(Params, RequestId);
@@ -35221,6 +36267,7 @@ Begin
         'place_arc':               Result := PCB_PlaceArc(Params, RequestId);
         'place_arcs':              Result := PCB_PlaceArcs(Params, RequestId);
         'place_pads':              Result := PCB_PlacePads(Params, RequestId);
+        'place_custom_pads':       Result := PCB_PlaceCustomPads(Params, RequestId);
         'place_text':              Result := PCB_PlaceText(Params, RequestId);
         'place_fill':              Result := PCB_PlaceFill(Params, RequestId);
         'start_polygon_placement': Result := PCB_StartPolygonPlacement(Params, RequestId);

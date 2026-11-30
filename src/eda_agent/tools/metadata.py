@@ -90,6 +90,9 @@ _CATEGORY_BY_PREFIX = (
     ("datasheet_", "parts"),
     # Altium 365 through its own API or Nexar; no editor involved.
     ("altium365_", "altium365"),
+    # Filtered bulk read / write of one object kind on any document, by
+    # object type like the obj_ tools.
+    ("rows_", "generic"),
 )
 
 # Tools every one of whose bridge commands the in-repo Altium simulator
@@ -200,13 +203,17 @@ _OFFLINE_SUBSTRINGS = ("_calc_", "calc_", "_compute_", "compute_")
 # the package checks compute over a package description and never reach an
 # editor, so they work with nothing running.
 _OFFLINE_BY_NAME = frozenset({"footprint_check_package",
-                              "footprint_render_package"})
+                              "footprint_render_package",
+                              "footprint_check_3d_model",
+                              "footprint_compare_pinout"})
 
 # ...except calculators that read their input FROM THE BOARD. The
 # substring rule above assumes a calc tool is pure maths; these query
 # Altium first, so reporting them as offline sends anyone filtering for
 # "works without Altium" straight into a bridge error.
-_CALC_NEEDS_BRIDGE = frozenset({"pcb_calc_polygon_area", "pcb_calc_toolkit_board"})
+_CALC_NEEDS_BRIDGE = frozenset({"pcb_calc_polygon_area", "pcb_calc_toolkit_board",
+                                # Altium's own solver, on the open board.
+                                "pcb_compute_impedance"})
 
 # design_* tools that are pure Python (per the design-agent surface: plan
 # authoring, analysis, and derivation all run offline). The bridge-backed
@@ -247,9 +254,16 @@ INTERACTION_OVERRIDES = {
     "app_document_owners": READONLY,
     "app_claim_document": READONLY,
     "app_release_document": READONLY,
+    # The bridge's record of unsaved documents: reading it, or clearing
+    # its lost list, writes nothing to a design.
+    "app_edited_documents": READONLY,
+    # A project's documents by full path (#428): a read.
+    "app_get_project_files": READONLY,
     # Reads the rules, or keeps an approved copy beside the board: nothing
     # in the design changes.
     "pcb_drc_rules": READONLY,
+    # Reads the objects of one kind; writes nothing.
+    "rows_read": READONLY,
     # Non-suppressible modal dialogs that block the single-threaded loop.
     "proj_sync_pcb": MODAL,          # ECO / Update-PCB dialog
     "proj_sync_schematic": MODAL,    # Update-Schematic dialog
@@ -296,6 +310,10 @@ INTERACTION_OVERRIDES = {
     "pcb_create_diff_pair": SILENT,
     "pcb_route_diff_pair": SILENT,
     "pcb_place_diff_pair_vias": SILENT,
+    # "_compute_" reads as a pure calculation, but this runs Altium's
+    # impedance solver on the board and, unless told not to, writes the
+    # solved widths and gaps into it.
+    "pcb_compute_impedance": SILENT,
     # Launches Altium's INTERACTIVE polygon mode: the user draws the
     # boundary by clicking. "silent" claimed it had completed a mutation,
     # so an agent would believe a polygon exists when none does.
@@ -356,6 +374,8 @@ INTERACTION_OVERRIDES = {
     "altium365_get_component": READONLY, "altium365_read_object": READONLY,
     "altium365_describe_type": READONLY, "altium365_run_query": READONLY,
     "footprint_read_ipc_name": READONLY, "lib_verify_ipc_names": READONLY,
+    "footprint_check_3d_model": READONLY,
+    "footprint_compare_pinout": READONLY,
     "lib_check_naming": READONLY, "lib_make_name": READONLY,
     "lib_read_pin_table": READONLY, "design_check_company_rules": READONLY,
     "design_read_rules_export": READONLY, "design_phase_gate": READONLY,

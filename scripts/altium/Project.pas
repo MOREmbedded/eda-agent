@@ -1439,8 +1439,9 @@ Begin
 End;
 
 {..............................................................................}
-{ ForceRecompileIfRequested - If Params carries force_recompile=true, flush   }
-{ dirty docs to disk, invalidate the SmartCompile cache, and run a fresh      }
+{ ForceRecompileIfRequested - If Params carries force_recompile=true, save    }
+{ the project's edited sheets (SaveProjectSheets: that project only),        }
+{ invalidate the SmartCompile cache, and run a fresh                         }
 { DM_Compile on the given project. Called by the net/connectivity handlers   }
 { below, so it must be declared BEFORE them, DelphiScript has no forward    }
 { declarations (no `Forward;` directive), functions must appear in           }
@@ -1455,11 +1456,11 @@ Begin
     Flag := LowerCase(ExtractJsonValue(Params, 'force_recompile'));
     If (Flag = 'true') Or (Flag = '1') Then
     Begin
-        { Flush editor-side edits first, DM_Compile reads from the          }
-        { on-disk project structure in some code paths, and users hit this  }
-        { tool precisely when the in-editor state has diverged from the     }
-        { cached netlist.                                                   }
-        Try SaveAllDirty(0); Except End;
+        { Save this project's edited sheets first, DM_Compile reads from    }
+        { the on-disk project structure in some code paths, and users hit   }
+        { this tool precisely when the in-editor state has diverged from    }
+        { the cached netlist. Other projects are never written here.        }
+        Try SaveProjectSheets(Project); Except End;
         LastCompileTick := 0;
         SmartCompile(Project);
     End;
@@ -2651,6 +2652,14 @@ Var
     XCoords    : TStringList;  { X, Altium's coordinate, as integer-string }
     YCoords    : TStringList;  { Y, Altium's coordinate, as integer-string }
     DocIndices : TStringList;
+    { Sub-parts of one device share a designator. PartKeys holds the
+      library reference and design item of a part with more than one
+      sub-part ('' for any other), PartIds its sub-part, OldDes the
+      designator it arrived with. Groups holds "key|designator|,ids,"
+      for each device numbered so far, OldMap "key|old=new". }
+    PartKeys, PartIds, OldDes, Groups, OldMap : TStringList;
+    GroupIdx, PartN : Integer;
+    PartKey, PartId, OldText, Hit : String;
 
     { Set of modified docs, PreProcess/PostProcess/Invalidate are scoped to these only }
     TouchedDocs : TStringList;
@@ -2689,6 +2698,11 @@ Begin
     XCoords        := TStringList.Create;
     YCoords        := TStringList.Create;
     DocIndices     := TStringList.Create;
+    PartKeys       := TStringList.Create;
+    PartIds        := TStringList.Create;
+    OldDes         := TStringList.Create;
+    Groups         := TStringList.Create;
+    OldMap         := TStringList.Create;
     TouchedDocs    := TStringList.Create;
     PrefixCounters := TStringList.Create;
 
@@ -2774,6 +2788,16 @@ Begin
                             XCoords.Add(IntToStr(Comp.Location.X));
                             YCoords.Add(IntToStr(Comp.Location.Y));
                             DocIndices.Add(IntToStr(I));
+                            PartN := 0;
+                            Try PartN := Comp.PartCount; Except PartN := 0; End;
+                            { PartCount counts the shared part zero too. }
+                            PartKey := '';
+                            If PartN > 2 Then PartKey := Comp.LibReference + '/' + Comp.DesignItemId;
+                            PartKeys.Add(PartKey);
+                            PartId := '';
+                            Try PartId := IntToStr(Comp.CurrentPartID); Except PartId := ''; End;
+                            PartIds.Add(PartId);
+                            OldDes.Add(Comp.Designator.Text);
                         End;
                     Except
                     End;
@@ -2822,6 +2846,9 @@ Begin
                     TmpStr    := XCoords[J];      XCoords[J]    := XCoords[J+1];    XCoords[J+1]    := TmpStr;
                     TmpStr    := YCoords[J];      YCoords[J]    := YCoords[J+1];    YCoords[J+1]    := TmpStr;
                     TmpStr    := DocIndices[J];   DocIndices[J] := DocIndices[J+1]; DocIndices[J+1] := TmpStr;
+                    TmpStr    := PartKeys[J];     PartKeys[J]   := PartKeys[J+1];   PartKeys[J+1]   := TmpStr;
+                    TmpStr    := PartIds[J];      PartIds[J]    := PartIds[J+1];    PartIds[J+1]    := TmpStr;
+                    TmpStr    := OldDes[J];       OldDes[J]     := OldDes[J+1];     OldDes[J+1]     := TmpStr;
                 End;
             End;
         End;
@@ -2837,6 +2864,71 @@ Begin
         For I := 0 To Total - 1 Do
         Begin
             TmpPrefix := Prefixes[I];
+            PartKey := PartKeys[I];
+            PartId := PartIds[I];
+            OldText := OldDes[I];
+            { A sub-part joins the device it belongs to: one that shared its
+              old designator, or, for one still at "<prefix>?", the first
+              device of its kind numbered so far that lacks its sub-part. }
+            Hit := '';
+            If PartKey <> '' Then
+            Begin
+                If Copy(OldText, Length(OldText), 1) <> '?' Then
+                Begin
+                    TmpStr := PartKey + '|' + OldText + '=';
+                    For J := 0 To OldMap.Count - 1 Do
+                        If Copy(OldMap[J], 1, Length(TmpStr)) = TmpStr Then
+                            Hit := Copy(OldMap[J], Length(TmpStr) + 1, Length(OldMap[J]));
+                    { The device's own group takes the sub-part, unless it
+                      holds that sub-part already: then it is a device of
+                      its own and gets a number below. }
+                    If Hit <> '' Then
+                    Begin
+                        TmpStr := PartKey + '|' + Hit + '|';
+                        For J := 0 To Groups.Count - 1 Do
+                            If Copy(Groups[J], 1, Length(TmpStr)) = TmpStr Then
+                            Begin
+                                If Pos(',' + PartId + ',', Groups[J]) > 0 Then
+                                    Hit := ''
+                                Else
+                                    Groups[J] := Groups[J] + PartId + ',';
+                            End;
+                    End;
+                End
+                Else
+                Begin
+                    For J := 0 To Groups.Count - 1 Do
+                    Begin
+                        TmpStr := Groups[J];
+                        If (Hit = '') And (Copy(TmpStr, 1, Length(PartKey) + 1) = PartKey + '|') Then
+                        Begin
+                            TmpStr := Copy(TmpStr, Length(PartKey) + 2, Length(TmpStr));
+                            N := Pos('|', TmpStr);
+                            If Pos(',' + PartId + ',', Copy(TmpStr, N, Length(TmpStr))) = 0 Then
+                            Begin
+                                Hit := Copy(TmpStr, 1, N - 1);
+                                Groups[J] := Groups[J] + PartId + ',';
+                            End;
+                        End;
+                    End;
+                End;
+            End;
+            If Hit <> '' Then
+            Begin
+                Try
+                    Comp := CompList.Items[I];
+                    If Comp <> Nil Then
+                    Begin
+                        SchBeginModify(Comp);
+                        Comp.Designator.Text := Hit;
+                        SchEndModify(Comp);
+                        Inc(RenameCount);
+                    End;
+                Except
+                    NoteWriteFailed('annotate: write a designator');
+                End;
+                Continue;
+            End;
             PrefixIdx := -1;
             For J := 0 To PrefixCounters.Count - 1 Do
             Begin
@@ -2863,6 +2955,12 @@ Begin
             End;
 
             NewDesText := TmpPrefix + IntToStr(CounterVal);
+            If PartKey <> '' Then
+            Begin
+                Groups.Add(PartKey + '|' + NewDesText + '|,' + PartId + ',');
+                If Copy(OldText, Length(OldText), 1) <> '?' Then
+                    OldMap.Add(PartKey + '|' + OldText + '=' + NewDesText);
+            End;
             Try
                 Comp := CompList.Items[I];
                 If Comp <> Nil Then
@@ -2903,6 +3001,11 @@ Begin
         DocIndices.Free;
         TouchedDocs.Free;
         PrefixCounters.Free;
+        PartKeys.Free;
+        PartIds.Free;
+        OldDes.Free;
+        Groups.Free;
+        OldMap.Free;
     End;
 
     Result := BuildSuccessResponse(RequestId,
@@ -8755,6 +8858,8 @@ Var
     Workspace : IWorkspace;
     Project : IProject;
     PrevTick, NewTick : Cardinal;
+    ProjectPath : String;
+    Saved : Integer;
 Begin
     Workspace := GetWorkspace;
     If Workspace = Nil Then
@@ -8762,7 +8867,19 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace');
         Exit;
     End;
-    Project := Workspace.DM_FocusedProject;
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    If ProjectPath <> '' Then
+    Begin
+        Project := FindProjectByPath(Workspace, ProjectPath);
+        If Project = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_PROJECT',
+                'No open project at ' + ProjectPath);
+            Exit;
+        End;
+    End
+    Else
+        Project := Workspace.DM_FocusedProject;
     If Project = Nil Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No focused project');
@@ -8770,7 +8887,11 @@ Begin
     End;
 
     PrevTick := LastCompileTick;
-    Try SaveAllDirty(0); Except End;
+    Saved := 0;
+    Try
+        SaveProjectSheets(Project);
+        Saved := SaveAttempts;
+    Except End;
     LastCompileTick := 0;
     SmartCompile(Project);
     NewTick := LastCompileTick;
@@ -8779,6 +8900,7 @@ Begin
         '{"recompiled":true,'
         + '"prev_compile_tick":' + IntToStr(PrevTick) + ','
         + '"new_compile_tick":' + IntToStr(NewTick) + ','
+        + '"sheets_saved":' + IntToStr(Saved) + ','
         + '"project":"' + EscapeJsonString(Project.DM_ProjectFullPath) + '"}');
 End;
 

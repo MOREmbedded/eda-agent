@@ -51,7 +51,7 @@ you choose one. Call `part_search` with an empty query to list the providers
 and who operates them.
 
 **Four of the ten answer on a fresh install**, none of them needing a
-credential: `altium_local` and `kicad_local` read libraries already on disk,
+credential: `altium_local` (through Altium) and `kicad_local` read libraries already on disk,
 `partreel` queries an open registry, and `public_libraries` indexes openly
 published KiCad libraries from GitHub. That is deliberately more than one, so
 no single free source is load-bearing. The five catalogues each need their own

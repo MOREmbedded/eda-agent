@@ -417,21 +417,36 @@ End;
 { the target (bad path, file missing, doc not loadable), leaving the PREVIOUS   }
 { library current. That one is still a valid eSchLib, so without this check a   }
 { handler reads the WRONG library and labels the answer with the requested      }
-{ path. Compares the full path, falling back to the file name so path-format    }
-{ differences do not cause false negatives.                                     }
+{ path. Compares the full path, slashes either way.                             }
+{                                                                               }
+{ A FILE NAME IS NOT ENOUGH (#436). This used to accept any library whose     }
+{ file name matched, so a library of the same name from another folder (a     }
+{ copy beside the original, another project) passed for the one asked for,   }
+{ and the handler wrote into it. A free library can report only its bare     }
+{ file name, so for that one the library open at WantPath must be this very  }
+{ document.                                                                   }
 Function SchLibIsAtPath(SchLib : ISch_Lib; WantPath : String) : Boolean;
 Var
     Actual : String;
+    AtWant : ISch_Document;
 Begin
     Result := False;
     If (SchLib = Nil) Or (WantPath = '') Then Exit;
     Actual := '';
     Try Actual := SchLib.DocumentName; Except End;
     If Actual = '' Then Exit;
-    If UpperCase(Actual) = UpperCase(WantPath) Then
-        Result := True
-    Else If UpperCase(ExtractFileName(Actual)) = UpperCase(ExtractFileName(WantPath)) Then
+    If UpperCase(CanonicalPathValue('path', Actual))
+        = UpperCase(CanonicalPathValue('path', WantPath)) Then
+    Begin
         Result := True;
+        Exit;
+    End;
+    If LooksAbsolutePath(Actual) Or (Not LooksAbsolutePath(WantPath)) Then Exit;
+    If UpperCase(ExtractFileName(Actual)) <> UpperCase(ExtractFileName(WantPath)) Then Exit;
+    AtWant := Nil;
+    Try AtWant := SchServer.GetSchDocumentByPath(WantPath); Except AtWant := Nil; End;
+    If AtWant = Nil Then Exit;
+    Result := (AtWant = SchLib);
 End;
 
 { Focus a SchLib by path (empty = the focused document) and return it, or Nil  }
@@ -1233,12 +1248,38 @@ End;
 Function Lib_SetCurrentComponent(Params : String; RequestId : String) : String;
 Var
     Name : String;
+    Part : Integer;
     Component : ISch_Component;
 Begin
     Name := ExtractJsonValue(Params, 'name');
     If Name = '' Then
     Begin
         Result := BuildErrorResponse(RequestId, 'MISSING_NAME', 'name is required');
+        Exit;
+    End;
+
+    Part := StrToIntDef(ExtractJsonValue(Params, 'part'), 0);
+    If Part > 0 Then
+    Begin
+        { The displayed part, moved by the editor's own command and read back: }
+        { "current part" menu commands then act on it.                         }
+        If SelectLibComponent(Name) = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NOT_FOUND',
+                'Component not found in active library: ' + Name);
+            Exit;
+        End;
+        Component := SelectLibComponentPart(Name, Part);
+        If Component = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'PART_NOT_REACHED',
+                'The editor did not reach part ' + IntToStr(Part) + ' of ' + Name
+                + '; the symbol may have fewer parts.');
+            Exit;
+        End;
+        Result := BuildSuccessResponse(RequestId,
+            '{"success":true,"name":"' + EscapeJsonString(Name) + '","part":'
+            + IntToStr(Part) + ',"part_count":' + IntToStr(Component.PartCount) + '}');
         Exit;
     End;
 
@@ -1304,6 +1345,7 @@ Var
     SchLib : ISch_Lib;
     Component : ISch_Component;
     Pin : ISch_Pin;
+    Loc : TLocation;
 Begin
     Designator := ExtractJsonValue(Params, 'designator');
     Name := ExtractJsonValue(Params, 'name');
@@ -1333,8 +1375,13 @@ Begin
     Begin
         Pin.Designator := Designator;
         Pin.Name := Name;
-        Pin.Location.X := MilsToCoordF(X);
-        Pin.Location.Y := MilsToCoordF(Y);
+        { Read-modify-write, as Lib_AddSymbolLine does: Location is a   }
+        { record returned by value, so `Pin.Location.X := v` changes a  }
+        { copy and the pin stays at 0,0 while the call reports success. }
+        Loc := Pin.Location;
+        Loc.X := MilsToCoordF(X);
+        Loc.Y := MilsToCoordF(Y);
+        Pin.Location := Loc;
         Pin.PinLength := MilsToCoordF(Length);
         Pin.Orientation := Rotation Div 90;
         Pin.IsHidden := Hidden;
@@ -1906,8 +1953,7 @@ Begin
           refusing to author land patterns at all. Lib_AddFootprintText had the
           full sequence and was the only authoring call that survived a save. }
         PcbLib.Board.AddPCBObject(Pad);
-        PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-            c_Broadcast, PCBM_BoardRegisteration, Pad.I_ObjectAddress);
+        { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
         PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
             c_Broadcast, PCBM_BoardRegisteration, Pad.I_ObjectAddress);
 
@@ -2517,8 +2563,7 @@ Begin
     { Same registration as the pad path: the backing board must see the
       object too, or the save discards it. }
     PcbLib.Board.AddPCBObject(Via);
-    PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-        c_Broadcast, PCBM_BoardRegisteration, Via.I_ObjectAddress);
+    { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
     PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
         c_Broadcast, PCBM_BoardRegisteration, Via.I_ObjectAddress);
     Result := Via;
@@ -3071,8 +3116,7 @@ Begin
               refusing to author land patterns at all. Lib_AddFootprintText had the
               full sequence and was the only authoring call that survived a save. }
             PcbLib.Board.AddPCBObject(Pad);
-            PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-                c_Broadcast, PCBM_BoardRegisteration, Pad.I_ObjectAddress);
+            { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
             PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
                 c_Broadcast, PCBM_BoardRegisteration, Pad.I_ObjectAddress);
             Inc(Added);
@@ -3164,8 +3208,7 @@ Begin
           refusing to author land patterns at all. Lib_AddFootprintText had the
           full sequence and was the only authoring call that survived a save. }
         PcbLib.Board.AddPCBObject(Track);
-        PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-            c_Broadcast, PCBM_BoardRegisteration, Track.I_ObjectAddress);
+        { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
         PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
             c_Broadcast, PCBM_BoardRegisteration, Track.I_ObjectAddress);
 
@@ -3435,8 +3478,7 @@ Begin
               refusing to author land patterns at all. Lib_AddFootprintText had the
               full sequence and was the only authoring call that survived a save. }
             PcbLib.Board.AddPCBObject(Track);
-            PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-                c_Broadcast, PCBM_BoardRegisteration, Track.I_ObjectAddress);
+            { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
             PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
                 c_Broadcast, PCBM_BoardRegisteration, Track.I_ObjectAddress);
             Inc(Added);
@@ -3994,8 +4036,7 @@ Begin
 
             Footprint.AddPCBObject(Region);
             PcbLib.Board.AddPCBObject(Region);
-            PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-                c_Broadcast, PCBM_BoardRegisteration, Region.I_ObjectAddress);
+            { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
             PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
                 c_Broadcast, PCBM_BoardRegisteration, Region.I_ObjectAddress);
             Inc(Added);
@@ -4015,6 +4056,228 @@ Begin
         + ',"bad_keepouts":' + IntToStr(BadKeepouts)
         + ',"unknown_layers":"' + EscapeJsonString(BadLayers) + '"'
         + ',"total":' + IntToStr(OpCount) + '}');
+End;
+
+{ A region on Layer from a points / arcs payload as Lib_AddFootprintRegions }
+{ reads it, relative to the footprint origin. Nil when it cannot be made.  }
+Function LibOutlineRegion(Layer : TLayer; PointsStr, ArcsStr, UnitsStr : String;
+    OrgX, OrgY : TCoord) : IPCB_Region;
+Var
+    Region : IPCB_Region;
+    Contour : IPCB_Contour;
+    Seg : TPolySegment;
+    Xs, Ys : TStringList;
+    I, NPts : Integer;
+Begin
+    Result := Nil;
+    Region := PCBServer.PCBObjectFactory(eRegionObject, eNoDimension, eCreate_Default);
+    If Region = Nil Then Exit;
+    Region.Layer := Layer;
+    Xs := TStringList.Create;
+    Ys := TStringList.Create;
+    Try
+        RegionPointsSplit(PointsStr, Xs, Ys);
+        NPts := Xs.Count;
+        If NPts >= 3 Then
+        Begin
+            If ArcsStr = '' Then
+            Begin
+                Contour := Region.MainContour.Replicate;
+                Contour.Count := NPts;
+                For I := 1 To NPts Do
+                Begin
+                    Contour.X[I] := OrgX + CoordFromUnits(StrToFloatDef(Xs[I - 1], 0), UnitsStr);
+                    Contour.Y[I] := OrgY + CoordFromUnits(StrToFloatDef(Ys[I - 1], 0), UnitsStr);
+                End;
+                Region.SetOutlineContour(Contour);
+            End
+            Else
+            Begin
+                For I := 1 To NPts Do
+                Begin
+                    Seg := TPolySegment;
+                    Seg.vx := OrgX + CoordFromUnits(StrToFloatDef(Xs[I - 1], 0), UnitsStr);
+                    Seg.vy := OrgY + CoordFromUnits(StrToFloatDef(Ys[I - 1], 0), UnitsStr);
+                    If RegionArcField(ArcsStr, I, 0) <> '' Then
+                    Begin
+                        Seg.Kind := ePolySegmentArc;
+                        Seg.cx := OrgX + CoordFromUnits(StrToFloatDef(RegionArcField(ArcsStr, I, 0), 0), UnitsStr);
+                        Seg.cy := OrgY + CoordFromUnits(StrToFloatDef(RegionArcField(ArcsStr, I, 1), 0), UnitsStr);
+                        Seg.Radius := CoordFromUnits(StrToFloatDef(RegionArcField(ArcsStr, I, 2), 0), UnitsStr);
+                        Seg.Angle1 := StrToFloatDef(RegionArcField(ArcsStr, I, 3), 0);
+                        Seg.Angle2 := StrToFloatDef(RegionArcField(ArcsStr, I, 4), 0);
+                    End
+                    Else
+                        Seg.Kind := ePolySegmentLine;
+                    Region.ShapeSegmentCount := I;
+                    Region.ShapeSegments[I - 1] := Seg;
+                End;
+                Region.UpdateContourFromShape(True);
+            End;
+            Result := Region;
+        End;
+    Finally
+        Xs.Free;
+        Ys.Free;
+    End;
+End;
+
+{ How many arc edges a custom pad's shape on Layer holds, read from the     }
+{ shape the pad keeps. -1 when it cannot be read.                          }
+Function PadShapeArcEdges(Pad : IPCB_Pad; Layer : TLayer) : Integer;
+Var
+    Shape : IPCB_Region;
+    I : Integer;
+Begin
+    Result := -1;
+    Try
+        Shape := Pad.GetState_RegionShapeOnLayer(Layer);
+        If Shape = Nil Then Exit;
+        Result := 0;
+        For I := 0 To Shape.ShapeSegmentCount - 1 Do
+            If Shape.ShapeSegments[I].Kind = ePolySegmentArc Then
+                Inc(Result);
+    Except
+        Result := -1;
+    End;
+End;
+
+{ Pads whose copper is an outline: Altium's custom pad shape. Each pad is  }
+{ an SMD pad on its layer at x, y, or with hole_size a thru-hole pad on    }
+{ the multi-layer, and the region drawn from its points becomes its shape  }
+{ through LinkCustomShape. Each is read back: whether the pad holds a      }
+{ custom shape, what its top shape reads, its layer, its hole and how many }
+{ arc edges its shape kept.                                                }
+Function Lib_AddFootprintCustomPads(Params : String; RequestId : String) : String;
+Var
+    PadsStr, Remaining, Op, LayerStr, UnitsStr, TargetProblem, Rows, Note : String;
+    PcbLib : IPCB_Library;
+    Footprint : IPCB_LibComponent;
+    Pad : IPCB_Pad;
+    Region : IPCB_Region;
+    Layer : TLayer;
+    OrgX, OrgY : TCoord;
+    Rect : TCoordRect;
+    Added, Failed, Custom : Integer;
+    HasCustom : Boolean;
+    HoleSize : Double;
+Begin
+    UnitsStr := ExtractJsonValue(Params, 'units');
+    If UnitsProblem(UnitsStr) <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_UNITS', UnitsProblem(UnitsStr));
+        Exit;
+    End;
+    PadsStr := ExtractJsonValue(Params, 'pads');
+    If PadsStr = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'pads is required');
+        Exit;
+    End;
+    PcbLib := PCBServer.GetCurrentPCBLibrary;
+    If PcbLib = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCBLIB', 'No PCB library is active');
+        Exit;
+    End;
+    Footprint := PcbLibTarget(PcbLib, ExtractJsonValue(Params, 'footprint_name'), TargetProblem);
+    If Footprint = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_FOOTPRINT', TargetProblem);
+        Exit;
+    End;
+    OrgX := FootprintOriginX(Footprint);
+    OrgY := FootprintOriginY(Footprint);
+    Added := 0;
+    Failed := 0;
+    Custom := 0;
+    Rows := '';
+    Remaining := PadsStr;
+    PcbBeginEdit(0);
+    Try
+        While True Do
+        Begin
+            Op := NextBatchOp(Remaining);
+            If Op = '' Then Break;
+            LayerStr := GetBatchField(Op, 'layer');
+            If LayerStr = '' Then Layer := eTopLayer
+            Else Layer := ResolveLayerId(PcbLib.Board, LayerStr);
+            If Layer = eNoLayer Then
+            Begin
+                Inc(Failed);
+                Continue;
+            End;
+            Region := LibOutlineRegion(Layer, GetBatchField(Op, 'points'),
+                GetBatchField(Op, 'arcs'), UnitsStr, OrgX, OrgY);
+            If Region = Nil Then
+            Begin
+                Inc(Failed);
+                Continue;
+            End;
+            Pad := PCBServer.PCBObjectFactory(ePadObject, eNoDimension, eCreate_Default);
+            If Pad = Nil Then
+            Begin
+                Inc(Failed);
+                Continue;
+            End;
+            Pad.Name := GetBatchField(Op, 'designator');
+            Pad.X := OrgX + CoordFromUnits(StrToFloatDef(GetBatchField(Op, 'x'), 0), UnitsStr);
+            Pad.Y := OrgY + CoordFromUnits(StrToFloatDef(GetBatchField(Op, 'y'), 0), UnitsStr);
+            HoleSize := StrToFloatDef(GetBatchField(Op, 'hole_size'), 0);
+            Rect := Region.BoundingRectangle;
+            Pad.TopXSize := Rect.Right - Rect.Left;
+            Pad.TopYSize := Rect.Top - Rect.Bottom;
+            Pad.TopShape := eRectangular;
+            If HoleSize > 0 Then
+            Begin
+                Pad.Layer := eMultiLayer;
+                Pad.HoleSize := CoordFromUnits(HoleSize, UnitsStr);
+                Pad.MidXSize := Pad.TopXSize;
+                Pad.MidYSize := Pad.TopYSize;
+                Pad.BotXSize := Pad.TopXSize;
+                Pad.BotYSize := Pad.TopYSize;
+            End
+            Else
+            Begin
+                Pad.HoleSize := 0;
+                Pad.Layer := Layer;
+            End;
+            Footprint.AddPCBObject(Pad);
+            PcbLib.Board.AddPCBObject(Pad);
+            PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
+                c_Broadcast, PCBM_BoardRegisteration, Pad.I_ObjectAddress);
+            Note := '';
+            PCBServer.SendMessageToRobots(Pad.I_ObjectAddress, c_Broadcast, PCBM_BeginModify, c_NoEventData);
+            Try
+                Pad.LinkCustomShape(Region);
+            Except
+                Note := 'LinkCustomShape raised';
+            End;
+            PCBServer.SendMessageToRobots(Pad.I_ObjectAddress, c_Broadcast, PCBM_EndModify, c_NoEventData);
+            HasCustom := False;
+            Try
+                HasCustom := Pad.HasCustomShapes;
+            Except
+                Note := Note + ' HasCustomShapes raised';
+            End;
+            If HasCustom Then Inc(Custom);
+            Inc(Added);
+            If Rows <> '' Then Rows := Rows + ',';
+            Rows := Rows + '{"designator":"' + EscapeJsonString(Pad.Name) + '"'
+                + ',"custom":' + BoolToJsonStr(HasCustom)
+                + ',"top_shape":' + IntToStr(Pad.TopShape)
+                + ',"layer":"' + EscapeJsonString(Layer2String(Pad.Layer)) + '"'
+                + ',"hole":' + FloatToJsonStr(CoordToUnits(Pad.HoleSize, UnitsStr))
+                + ',"arc_edges":' + IntToStr(PadShapeArcEdges(Pad, Layer))
+                + ',"note":"' + EscapeJsonString(Trim(Note)) + '"}';
+        End;
+    Finally
+        PcbEndEdit(0);
+    End;
+    MarkDocDirtyByPath(PcbLib.Board.FileName);
+    Result := BuildSuccessResponse(RequestId,
+        '{"added":' + IntToStr(Added) + ',"failed":' + IntToStr(Failed)
+        + ',"custom":' + IntToStr(Custom) + ',"pads":[' + Rows + ']}');
 End;
 
 { Lib_AddFootprintFills - rectangular fills in a PcbLib footprint, in one     }
@@ -4155,8 +4418,7 @@ Begin
 
             Footprint.AddPCBObject(Fill);
             PcbLib.Board.AddPCBObject(Fill);
-            PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-                c_Broadcast, PCBM_BoardRegisteration, Fill.I_ObjectAddress);
+            { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
             PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
                 c_Broadcast, PCBM_BoardRegisteration, Fill.I_ObjectAddress);
             Inc(Added);
@@ -4494,8 +4756,7 @@ Begin
           refusing to author land patterns at all. Lib_AddFootprintText had the
           full sequence and was the only authoring call that survived a save. }
         PcbLib.Board.AddPCBObject(Arc);
-        PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-            c_Broadcast, PCBM_BoardRegisteration, Arc.I_ObjectAddress);
+        { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
         PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
             c_Broadcast, PCBM_BoardRegisteration, Arc.I_ObjectAddress);
 
@@ -4732,8 +4993,7 @@ Begin
         { primitive until a save+reload.                                    }
         Footprint.AddPCBObject(Text);
         Board.AddPCBObject(Text);
-        PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-            c_Broadcast, PCBM_BoardRegisteration, Text.I_ObjectAddress);
+        { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
         PCBServer.SendMessageToRobots(Board.I_ObjectAddress,
             c_Broadcast, PCBM_BoardRegisteration, Text.I_ObjectAddress);
         If Just > 0 Then
@@ -6183,8 +6443,7 @@ Begin
                             Desig.Width := MilsToCoordF(WidthMils);
                             Footprint.AddPCBObject(Desig);
                             Board.AddPCBObject(Desig);
-                            PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-                                c_Broadcast, PCBM_BoardRegisteration, Desig.I_ObjectAddress);
+                            { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
                             PCBServer.SendMessageToRobots(Board.I_ObjectAddress,
                                 c_Broadcast, PCBM_BoardRegisteration, Desig.I_ObjectAddress);
                             Inc(CreatedCount);
@@ -6960,8 +7219,7 @@ Begin
                   name. Audit by the AddPCBObject call, not by what the
                   handler is called. }
                 PcbLib.Board.AddPCBObject(Body);
-                PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-                    c_Broadcast, PCBM_BoardRegisteration, Body.I_ObjectAddress);
+                { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
                 PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
                     c_Broadcast, PCBM_BoardRegisteration, Body.I_ObjectAddress);
 
@@ -9805,7 +10063,9 @@ Begin
     FocusedPath := '';
     Doc := Workspace.DM_FocusedDocument;
     If Doc <> Nil Then
-        Try FocusedPath := CanonicalPathValue('path', Doc.DM_FullPath); Except End;
+        { The library file itself: a free library reports a bare name,  }
+        { and a refresh below saves and reopens what this path names.   }
+        Try FocusedPath := CanonicalPathValue('path', DocFullPath(Doc)); Except End;
 
     If LibPath = '' Then LibPath := FocusedPath;
     If LibPath = '' Then
@@ -19023,6 +19283,175 @@ Begin
     End;
 End;
 
+{ What part P of a symbol holds, as text to compare: its pin designators,    }
+{ sorted, and how many other objects it owns. Shared objects (part 0) are   }
+{ not counted. Pins gives the pin count.                                     }
+Function SymbolPartPrint(Comp : ISch_Component; P : Integer; Var Pins : Integer) : String;
+Var
+    Iter : ISch_Iterator;
+    Obj : ISch_GraphicalObject;
+    Names : TStringList;
+    Owner, Others : Integer;
+Begin
+    Pins := 0;
+    Others := 0;
+    Names := TStringList.Create;
+    Names.Sorted := True;
+    Names.Duplicates := dupIgnore;
+    Iter := Comp.SchIterator_Create;
+    Try
+        Obj := Iter.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            Owner := -1;
+            Try Owner := Obj.OwnerPartId; Except End;
+            If Owner = P Then
+            Begin
+                If Obj.ObjectId = ePin Then
+                Begin
+                    Inc(Pins);
+                    Names.Add(Obj.Designator);
+                End
+                Else
+                    Inc(Others);
+            End;
+            Obj := Iter.NextSchObject;
+        End;
+        Result := Names.CommaText + '/' + IntToStr(Others);
+    Finally
+        Comp.SchIterator_Destroy(Iter);
+        Names.Free;
+    End;
+End;
+
+{ Every part's print, in order, leaving out part Skip (0 leaves none out). }
+Function SymbolPartPrints(Comp : ISch_Component; Skip : Integer) : String;
+Var
+    P, Pins : Integer;
+Begin
+    Result := '';
+    For P := 1 To Comp.PartCount Do
+        If P <> Skip Then
+            Result := Result + '#' + SymbolPartPrint(Comp, P, Pins);
+End;
+
+{ Remove the named parts of a symbol, highest first, so the numbers still to }
+{ come do not move. Each removal goes through the library's own Remove Part  }
+{ on the part CurrentPartID names, and is checked by what every other part   }
+{ holds: the parts left must be the ones before it, less the one removed, in }
+{ order. A removal that took anything else stops the run (Undo restores it). }
+{ A part that still has pins is refused unless AllowPins.                    }
+Function RemoveSymbolParts(SchLib : ISch_Lib; Comp : ISch_Component; LibPath : String;
+    Name : String; RemoveStr : String; AllowPins : Boolean; RequestId : String) : String;
+Var
+    Rest, Item, Wanted, Held, Done, Stopped, PartsJson, Expected : String;
+    P, Before, Count, Pins, Comma : Integer;
+Begin
+    Before := Comp.PartCount;
+    Wanted := ',';
+    Rest := RemoveStr + ',';
+    Count := 0;
+    While Rest <> '' Do
+    Begin
+        Comma := Pos(',', Rest);
+        Item := Trim(Copy(Rest, 1, Comma - 1));
+        Rest := Copy(Rest, Comma + 1, Length(Rest));
+        If Item <> '' Then
+        Begin
+            P := StrToIntDef(Item, 0);
+            If (P < 1) Or (P > Before) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'INVALID_VALUE',
+                    Name + ' has parts 1 to ' + IntToStr(Before) + '; there is no part '
+                    + Item + '. Nothing was changed.');
+                Exit;
+            End;
+            If Pos(',' + IntToStr(P) + ',', Wanted) = 0 Then
+            Begin
+                Wanted := Wanted + IntToStr(P) + ',';
+                Inc(Count);
+            End;
+        End;
+    End;
+    If Count = 0 Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_VALUE',
+            'remove_parts names no part. Nothing was changed.');
+        Exit;
+    End;
+    If Count >= Before Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_VALUE',
+            'A symbol keeps at least one part; ' + Name + ' has ' + IntToStr(Before)
+            + '. Nothing was changed.');
+        Exit;
+    End;
+
+    Held := '';
+    For P := 1 To Before Do
+        If Pos(',' + IntToStr(P) + ',', Wanted) > 0 Then
+        Begin
+            SymbolPartPrint(Comp, P, Pins);
+            If Pins > 0 Then
+            Begin
+                If Held <> '' Then Held := Held + ', ';
+                Held := Held + 'part ' + IntToStr(P) + ' (' + IntToStr(Pins) + ' pins)';
+            End;
+        End;
+    If (Held <> '') And (Not AllowPins) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'PART_HAS_PINS',
+            'Still holding pins: ' + Held + '. Give allow_pins to remove them with '
+            + 'their pins, or move the pins first. Nothing was changed.');
+        Exit;
+    End;
+
+    SchLib.CurrentSchComponent := Comp;
+    Done := '';
+    Stopped := '';
+    SchBeginEdit(SchLib, '');
+    Try
+        For P := Before DownTo 1 Do
+            If (Stopped = '') And (Pos(',' + IntToStr(P) + ',', Wanted) > 0) Then
+            Begin
+                Expected := SymbolPartPrints(Comp, P);
+                Comp.CurrentPartID := P;
+                SchLib.SetState_CurrentSchComponentRemovePart;
+                If SymbolPartPrints(Comp, 0) <> Expected Then
+                    Stopped := 'removing part ' + IntToStr(P) + ' did not leave the other '
+                        + 'parts as they were; Undo in Altium restores the symbol'
+                Else
+                Begin
+                    If Done <> '' Then Done := Done + ',';
+                    Done := Done + IntToStr(P);
+                End;
+            End;
+        Comp.CurrentPartID := 1;
+    Finally
+        SchEndEdit(SchLib, 'Edit');
+    End;
+    Try SchLib.GraphicallyInvalidate; Except End;
+    If Comp.PartCount <> Before Then MarkDocDirtyByPath(LibPath);
+
+    PartsJson := '';
+    For P := 1 To Comp.PartCount Do
+    Begin
+        SymbolPartPrint(Comp, P, Pins);
+        If PartsJson <> '' Then PartsJson := PartsJson + ',';
+        PartsJson := PartsJson + '{"part":' + IntToStr(P) + ',"pins":' + IntToStr(Pins) + '}';
+    End;
+
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('library', LibPath) + ','
+        + JsonStr('name', Name) + ','
+        + JsonInt('part_count_before', Before) + ','
+        + JsonInt('part_count', Comp.PartCount) + ','
+        + JsonRaw('removed_parts', '[' + Done + ']') + ','
+        + JsonRaw('parts', '[' + PartsJson + ']') + ','
+        + JsonBool('complete', Stopped = '') + ','
+        + JsonStr('stopped', Stopped)));
+End;
+
 { Lib_SetSymbolParts - set how many parts and display modes a SchLib symbol   }
 { has, through the library's own part and mode commands                       }
 { (ISch_Lib.SetState_CurrentSchComponentAddPart / RemovePart / AddDisplayMode }
@@ -19034,7 +19463,7 @@ End;
 { (either may be empty: left as it is).                                       }
 Function Lib_SetSymbolParts(Params : String; RequestId : String) : String;
 Var
-    LibPath, Name, PartStr, ModeStr, Stopped : String;
+    LibPath, Name, PartStr, ModeStr, Stopped, RemoveStr : String;
     SchLib : ISch_Lib;
     Comp : ISch_Component;
     WantParts, WantModes, PartsBefore, ModesBefore, Was, Guard : Integer;
@@ -19044,9 +19473,16 @@ Begin
     Name := ExtractJsonValue(Params, 'name');
     PartStr := ExtractJsonValue(Params, 'part_count');
     ModeStr := ExtractJsonValue(Params, 'display_mode_count');
+    RemoveStr := ExtractJsonValue(Params, 'remove_parts');
     If Name = '' Then
     Begin
         Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'name is required');
+        Exit;
+    End;
+    If (RemoveStr <> '') And ((PartStr <> '') Or (ModeStr <> '')) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_VALUE',
+            'remove_parts goes alone: give part_count or display_mode_count in another call');
         Exit;
     End;
     WantParts := StrToIntDef(PartStr, -1);
@@ -19069,6 +19505,13 @@ Begin
     Begin
         Result := BuildErrorResponse(RequestId, 'NO_COMPONENT',
             'No symbol named ' + Name + ' in ' + LibPath);
+        Exit;
+    End;
+
+    If RemoveStr <> '' Then
+    Begin
+        Result := RemoveSymbolParts(SchLib, Comp, LibPath, Name, RemoveStr,
+            ExtractJsonValue(Params, 'allow_pins') = 'true', RequestId);
         Exit;
     End;
 
@@ -20237,6 +20680,7 @@ Begin
     { A fresh output did not exist before DoFileSave. Its creation proves
       the write, so do not leave the bridge's edit marker blocking close. }
     ForgetDocEdited(OutPath);
+    EdForget(OutPath, 'S');
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonStr('library', LibPath) + ','
         + JsonStr('footprint_name', FpWanted) + ','
@@ -20616,8 +21060,7 @@ Procedure AttachToCurrentFootprint(PcbLib : IPCB_Library;
 Begin
     Footprint.AddPCBObject(Prim);
     PcbLib.Board.AddPCBObject(Prim);
-    PCBServer.SendMessageToRobots(Footprint.I_ObjectAddress,
-        c_Broadcast, PCBM_BoardRegisteration, Prim.I_ObjectAddress);
+    { Only the board is told of it: told to the footprint, it stopped Altium on AD 26.1 and 26.10. }
     PCBServer.SendMessageToRobots(PcbLib.Board.I_ObjectAddress,
         c_Broadcast, PCBM_BoardRegisteration, Prim.I_ObjectAddress);
 End;
@@ -21783,6 +22226,29 @@ Begin
     End;
 End;
 
+{ The quote Altium wraps table NAME in, read off the query Altium builds for  }
+{ it (GetCommandString, "Select * From <schema.>NAME <Where ...>"): one side }
+{ of a real SQL pair, else '' (the name goes bare). Left picks the side.     }
+Function DbLibCommandQuote(Cmd : String; Name : String; Left : Boolean) : String;
+Var
+    P : Integer;
+    Tail, LeftQ, RightQ : String;
+Begin
+    Result := '';
+    Tail := '';
+    P := Pos(' FROM ', UpperCase(Cmd));
+    If P > 0 Then Tail := Trim(Copy(Cmd, P + 6, Length(Cmd)));
+    P := Pos(' WHERE ', UpperCase(Tail));
+    If P > 0 Then Tail := Trim(Copy(Tail, 1, P - 1));
+    If (Name <> '') And (Length(Tail) >= Length(Name) + 2)
+        And (Copy(Tail, Length(Tail) - Length(Name), Length(Name)) = Name) Then
+    Begin
+        LeftQ := Copy(Tail, Length(Tail) - Length(Name) - 1, 1);
+        RightQ := Copy(Tail, Length(Tail), 1);
+        Result := DbLibColumnQuote(LeftQ, RightQ, Left);
+    End;
+End;
+
 Function DbLibQuoteIdent(Name : String; LeftQ : String; RightQ : String) : String;
 Var
     I : Integer;
@@ -22134,6 +22600,16 @@ Begin
                         EndAt := Pos(' ', Rest);
                         If EndAt > 0 Then RightQ := Copy(Rest, 1, EndAt - 1);
                     End;
+                    { No quote in the filter text: take the pair Altium wraps   }
+                    { the first table's name in when it builds its own query.   }
+                    { None there either leaves names bare.                      }
+                    If (LeftQ = '') And (RightQ = '') Then
+                    Begin
+                        Name := Doc.GetTableNameAt(0);
+                        Cmd := Doc.GetCommandString(0, '', '');
+                        LeftQ := DbLibCommandQuote(Cmd, Name, True);
+                        RightQ := DbLibCommandQuote(Cmd, Name, False);
+                    End;
                 End;
                 Bare := False;
                 MapNo := 0;
@@ -22286,8 +22762,6 @@ Begin
             ConnStr := DbLibGlobalValue(Lines, 'ConnectionString');
             LeftQ := DbLibGlobalValue(Lines, 'LeftQuote');
             RightQ := DbLibGlobalValue(Lines, 'RightQuote');
-            If LeftQ = '' Then LeftQ := '[';
-            If RightQ = '' Then RightQ := ']';
             TableList := DbLibTableNames(Lines);
 
             Tried := WantFields And (Trim(ConnStr) <> '') And (TableList <> '');
@@ -22418,8 +22892,6 @@ Begin
             ConnStr := DbLibGlobalValue(Lines, 'ConnectionString');
             LeftQ := DbLibGlobalValue(Lines, 'LeftQuote');
             RightQ := DbLibGlobalValue(Lines, 'RightQuote');
-            If LeftQ = '' Then LeftQ := '[';
-            If RightQ = '' Then RightQ := ']';
             TableList := DbLibTableNames(Lines);
             If TableFilter <> '' Then
             Begin
@@ -22857,8 +23329,6 @@ Begin
             ConnStr := DbLibGlobalValue(Lines, 'ConnectionString');
             LeftQ := DbLibGlobalValue(Lines, 'LeftQuote');
             RightQ := DbLibGlobalValue(Lines, 'RightQuote');
-            If LeftQ = '' Then LeftQ := '[';
-            If RightQ = '' Then RightQ := ']';
             TableList := DbLibTableNames(Lines);
             Declared := DbLibFindTab(TableList, Table);
             If Declared = '' Then
@@ -23597,6 +24067,7 @@ Begin
            Or (Action = 'add_footprint_track')
            Or (Action = 'add_footprint_tracks')
            Or (Action = 'add_footprint_regions')
+           Or (Action = 'add_footprint_custom_pads')
            Or (Action = 'add_footprint_fills')
            Or (Action = 'add_footprint_arc')
            Or (Action = 'add_footprint_text')
@@ -23782,6 +24253,7 @@ Begin
         'add_footprint_track':  Result := Lib_AddFootprintTrack(Params, RequestId);
         'add_footprint_tracks': Result := Lib_AddFootprintTracks(Params, RequestId);
         'add_footprint_regions': Result := Lib_AddFootprintRegions(Params, RequestId);
+        'add_footprint_custom_pads': Result := Lib_AddFootprintCustomPads(Params, RequestId);
         'add_footprint_fills':  Result := Lib_AddFootprintFills(Params, RequestId);
         'add_footprint_vias':   Result := Lib_AddFootprintVias(Params, RequestId);
         'add_footprint_bodies': Result := Lib_AddFootprintBodies(Params, RequestId);

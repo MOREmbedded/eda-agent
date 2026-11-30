@@ -149,57 +149,13 @@ ACTIVE_TOOLSET = os.environ.get("EDA_AGENT_TOOLSET", DEFAULT_TOOLSET)
 # Deliberately short. This is prepended to a client's context on every
 # session, so it earns its place by covering the mistakes that actually
 # happened and nothing else.
-#: The schematic-engine paragraph, per backend, because the tools it
-#: names are not the same on each. The Altium surface carries the whole
-#: family; EasyEDA carries the plan-building half and emits through its
-#: own tool; KiCad carries neither, so it gets no paragraph rather than
-#: a paragraph naming tools that are not there. A preamble that names a
-#: missing tool is read first and trusted most, which is the worst place
-#: for a dead end.
-#: Altium draws from a hand template (decided 2026-10-20: the automatic
-#: layout is being retired; a planned template came out clean first time
-#: where the engine did not after many rounds).
-_ENGINE_ALTIUM = (
-    "A SCHEMATIC IS DRAWN FROM A HAND TEMPLATE. Plan the sheet the way\n"
-    "an engineer draws it, every coordinate on the 100 mil grid: the IC\n"
-    "in the middle, supply rails as straight wires with their capacitors\n"
-    "hanging straight down to ground, a feedback divider as a vertical\n"
-    "stack whose midpoint runs straight across to its pin, net labels\n"
-    "only where a signal leaves the block. Read each symbol's pins with\n"
-    "lib_get_pin_list, write the template (parts, wires through pin\n"
-    "anchors like U1.EN, power ports, labels and the expected nets),\n"
-    "check it with sch_preview_template and look at its PNG, then draw\n"
-    "it with sch_draw_template. That places the parts, works out every\n"
-    "pin end, checks the wiring against the placed pins and refuses a\n"
-    "short or a misplaced part before the first wire.\n"
-    "\n"
-    "To CHANGE a block, redraw it from a template on a fresh sheet\n"
-    "rather than moving parts one at a time. The sch_ and obj_ tools\n"
-    "are for small repairs.\n"
-    "\n"
-)
-
-_ENGINE_EASYEDA = (
-    "A SCHEMATIC IS DRAWN FROM A HAND TEMPLATE. Build the DesignPlan,\n"
-    "then plan the sheet the way an engineer draws it, every coordinate\n"
-    "on the 100 mil grid: the IC in the middle, rails as straight wires\n"
-    "with their capacitors hanging straight down to ground, a divider\n"
-    "whose midpoint runs straight across to its pin, net labels only\n"
-    "where a signal leaves the block. easyeda_emit_template returns the\n"
-    "calls that place the parts there; run them, read the pins back with\n"
-    "easyeda_get_schematic_pins, and easyeda_emit_template_connections\n"
-    "checks the template's wiring against those pins and the plan's\n"
-    "nets and returns the calls that draw it.\n"
-    "\n"
-)
-
-_ENGINE_PARAGRAPHS = {
-    "altium": _ENGINE_ALTIUM,
-    "both": _ENGINE_ALTIUM,
-    "easyeda": _ENGINE_EASYEDA,
-    "kicad": "",
-}
-
+#
+# And short enough to arrive whole: Claude Code passes on only the first
+# CLIENT_INSTRUCTIONS_LIMIT characters. At 4,683 the preamble lost its
+# end there, mid-word in the length rule, so the sentence saying a plain
+# length is in the session's unit "whatever its description says" never
+# reached a client reading descriptions that say mils (#448).
+CLIENT_INSTRUCTIONS_LIMIT = 4096
 
 # Altium only: it is the backend with tools that drive the interface. The
 # week of 2026-09-19 produced three separate sessions that fell back to
@@ -215,20 +171,17 @@ _ENGINE_PARAGRAPHS = {
 # one, otherwise the interface, without asking.
 _UI_AUTOMATION_ALTIUM = (
     "API FIRST, THEN THE INTERFACE, WITHOUT ASKING. The app_ tools that\n"
-    "press buttons, pick menus and type into Altium's dialogs\n"
-    "(app_menu, app_ui, app_press_dialog_button, app_drive_dialogs and\n"
-    "the rest) come second to an API tool. When an API tool seems to fail or be\n"
-    "missing, the cause has usually been a wrong argument or a tool that\n"
-    "was not found, and driving a dialog instead has ended with Altium\n"
-    "crashed, so first {reach} with what you are trying to do. When there\n"
-    "is no API route, drive the interface yourself and carry on: never\n"
-    "ask the user to click, pick a menu or press a button you can press.\n"
-    "Read every dialog you raise (app_list_open_dialogs, app_screenshot)\n"
-    "and answer it as the task requires; needs_a_human marks one the\n"
-    "dialog driver will not answer blindly, not one to hand to the user.\n"
-    "Ask the user only for a decision that is theirs, never for a click.\n"
-    "Say in your report which step needed the interface: a missing API\n"
-    "route is worth reporting, because it gets fixed.\n"
+    "press buttons, pick menus and type into dialogs (app_menu, app_ui,\n"
+    "app_drive_dialogs ...) come second. An API tool that seemed to fail\n"
+    "or be missing has usually had a wrong argument or was not found, and\n"
+    "driving a dialog instead has crashed Altium: first {reach} with\n"
+    "what you are trying to do. When there is no API route,\n"
+    "drive the interface yourself: never ask the user to click, pick a\n"
+    "menu or press a button you can press. Answer every dialog you raise\n"
+    "(app_screenshot, app_list_open_dialogs) as the task requires;\n"
+    "needs_a_human marks one the driver will not answer blindly, not one\n"
+    "for the user. Ask the user only for decisions. Say which step needed\n"
+    "the interface: a missing API route gets fixed.\n"
     "\n"
 )
 
@@ -242,17 +195,15 @@ _UI_AUTOMATION_PARAGRAPHS = {
 
 #: The length rule, the same on every backend (lengths.py).
 _UNITS = (
-    "LENGTHS IN MILS OR MM. Each session works in one unit, mil or mm:\n"
-    "length_units reads or sets it; a new session starts in the unit\n"
-    "chosen on the Config tab (mil unless changed). A length whose name\n"
-    "has no unit (x, width, hole_size) is in the session's unit, in\n"
-    "arguments and in replies, whatever its description says. A name with\n"
-    "a unit always means it: thickness_mils is mils, and thickness_mm may\n"
-    "be given in its place. Replies rename such keys to the session's\n"
-    "unit and say length_units. One call can use the other unit by giving\n"
-    "length_units beside its arguments.\n"
+    "LENGTHS IN MILS OR MM. Each session works in one unit, mil or mm\n"
+    "(length_units reads or sets it; mil unless set otherwise). A length\n"
+    "whose name has no unit (x, width, hole_size) is in the session's\n"
+    "unit, in arguments and replies, even where its description says\n"
+    "mils. A name with a unit means it: thickness_mils is mils,\n"
+    "thickness_mm may replace it, and replies rename such keys to the\n"
+    "session's unit and say length_units. length_units beside a call's\n"
+    "arguments sets the unit for that call alone.\n"
 )
-
 
 def build_server_instructions(
     toolset: str = DEFAULT_TOOLSET, backend: str = DEFAULT_BACKEND
@@ -265,74 +216,60 @@ def build_server_instructions(
     saying which applies is the difference between guidance and a dead
     end for the clients that most need the guidance.
 
-    The backend does the same job for the schematic paragraph: the
-    template tools differ per backend, so naming Altium's to a KiCad
-    client would send it looking for a tool that backend never registers.
+    What applies to one kind of document is not here: tool_guide gives
+    it for a document_kind (briefings.py), and the line pointing there is
+    left out for a backend that has no briefing.
     """
+    from .briefings import KINDS, briefing
     if (toolset or DEFAULT_TOOLSET).strip().lower() == "minimal":
-        reach = ('reach tool_guide through tool_invoke, since this server '
-                 'is advertising only the two meta-tools,')
+        reach = 'reach tool_guide through tool_invoke'
     else:
         reach = "call tool_guide"
-    engine = _ENGINE_PARAGRAPHS.get(
-        (backend or DEFAULT_BACKEND).strip().lower(), _ENGINE_ALTIUM)
+    kinds = [k for k in KINDS if briefing(k, backend or DEFAULT_BACKEND)]
+    briefed = (f"Before working on a document, {reach} with its\n"
+               f"document_kind and no task ({', '.join(kinds)}):\n"
+               "it gives what to know for that kind first.\n\n") if kinds else ""
     ui = _UI_AUTOMATION_PARAGRAPHS.get(
         (backend or DEFAULT_BACKEND).strip().lower(), _UI_AUTOMATION_ALTIUM)
     ui = ui.replace("{reach}", reach)
     altium = (backend or DEFAULT_BACKEND).strip().lower() in ("altium", "both")
     items = (
         "ONE CALL FOR MANY. Nearly every tool takes items: a list of its own\n"
-        "arguments, one dict per item, with arguments given beside it\n"
-        "applying to all. Twenty arcs, ten pin renames or a column of net\n"
-        + ("labels are one call and one undo step in Altium, not twenty\n"
+        "arguments, one dict per item; arguments beside it apply to all.\n"
+        "Twenty arcs or ten pin renames are one call"
+        + (" and one undo step in Altium\n"
            "(up to 200 items a request). The reply gives each item's result\n"
-           "in order and says which failed; items run before a failure stay\n"
-           "applied. A tool named in the plural (pcb_place_arcs) takes its\n"
-           "list directly.\n"
+           "in order and which failed; items before a failure stay applied.\n"
+           "A plural tool (pcb_place_arcs) takes its list directly.\n"
            if altium else
-           "labels are one call, not twenty. The reply lists each item's\n"
-           "result in order.\n")
+           ", not twenty. The reply lists\n"
+           "each item's result in order.\n")
         + "A single call works as it always has.\n"
         "\n"
         "NO SERVER OF YOUR OWN. Call these tools through this connection.\n"
-        "Never write a script that starts eda-agent as its own MCP server\n"
-        "to call tools in a loop: that server is refused. Many objects go\n"
-        "in one call's items.\n"
-        "\n"
-        + ("ON A BOARD, FILTER WHERE ALTIUM CAN LOOK IT UP. An obj_ filter\n"
-           "with an exact Net=, Component=, Layer= or BoundsLeft/BoundsBottom\n"
-           "goes straight to its objects; any other condition (X=, Y=, Name)\n"
-           "is checked on every object of the type, seconds on a busy board.\n"
-           "pcb_get_copper reads one layer's copper in bulk. tool_guide names\n"
-           "the quick route for a task.\n"
-           "\n" if altium else ""))
+        "A script that starts eda-agent as its own MCP server is refused;\n"
+        "many objects go in one call's items.\n"
+        "\n")
     return (
         "Tools are grouped by the DOCUMENT they act on, and mixing them up\n"
-        "is the most common error here: lib_ acts on a .PcbLib or .SchLib,\n"
-        "pcb_ on an open .PcbDoc, sch_ on an open .SchDoc, and obj_ on\n"
-        "either, by the object type it is given (eTrackObject acts on the\n"
-        "active board). A board tool aimed at a library does not always\n"
-        "fail. It can resolve some other open board and report success for\n"
-        "work you never asked for."
-        + (" (pcb_layer_view, pcb_pad_relief and\n"
-           "pcb_renumber_pads also act on a .PcbLib in front.)"
-           if altium else "")
-        + "\n"
+        "is the most common error: lib_ acts on a .PcbLib or .SchLib, pcb_\n"
+        "on an open .PcbDoc, sch_ on an open .SchDoc, obj_ on either by the\n"
+        "object type it is given (eTrackObject: the active board). A board\n"
+        "tool aimed at a library can resolve another open board and report\n"
+        "success for work you never asked for.\n"
         "\n"
         f"Before concluding that this server cannot do something, {reach}\n"
         "with what you are trying to do"
-        + (',\nand backend="altium" (without it the dead ends of the other EDA\n'
-           "backends come back too)"
+        + (',\nand backend="altium" (or other backends\' dead ends come too)'
            if (backend or DEFAULT_BACKEND).strip().lower() == "altium" else "")
-        + ". It answers three separate things:\n"
-        "the tool and what it needs first, the tool you were probably\n"
-        "reaching for and why it acts on a different document, and the\n"
-        "short list of things that are genuinely impossible with the\n"
-        "reason. Use tool_catalog to search the surface by name or\n"
+        + ".\nIt names the tool and what it needs first, the tool you probably\n"
+        "meant and why it acts on another document, and what is impossible,\n"
+        "with the reason. tool_catalog searches the surface by name or\n"
         "category.\n"
         "\n"
+        + briefed
         + ui
-        + engine + items
+        + items
         + _UNITS
         + "\n"
         "A reply carrying \"update\" means a newer eda-agent is out. Tell\n"
@@ -475,6 +412,52 @@ def _whole_params(server, name: str) -> set:
     return whole
 
 
+def _text_as_values(server, name: str, args):
+    """``args`` with a list, an object or a number that was given as its
+    JSON text read into the value, where ``name`` takes one.
+
+    The server's own argument check reads such text (a client often sends
+    a list as its JSON text, and "5" becomes 5.0 for a float), but only
+    after the lengths were converted. A pad list given as text in a mil
+    session reached a millimetre tool as it was, and the reply was
+    converted back: every number 39.37 times too large, and a 3D model
+    reported as "of another package". Text an argument takes as text (a
+    ``str``) is left alone.
+    """
+    import inspect
+    import json
+    import re
+    fn = _tool_fn(server, name)
+    if fn is None or not isinstance(args, dict):
+        return args
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return args
+    out = None
+    for key, value in args.items():
+        p = params.get(key)
+        if p is None or not isinstance(value, str):
+            continue
+        hint = p.annotation if isinstance(p.annotation, str) else repr(p.annotation)
+        holds = re.search(r"list|dict|tuple|Sequence|Mapping|Any", hint)
+        if re.search(r"\bstr\b", hint) and not holds:
+            continue
+        try:
+            read = json.loads(value)
+        except ValueError:
+            continue
+        if isinstance(read, bool) or read is None or isinstance(read, str):
+            continue
+        if isinstance(read, (int, float)) and (
+                holds or not re.search(r"\b(float|int)\b", hint)):
+            continue
+        if out is None:
+            out = dict(args)
+        out[key] = read
+    return args if out is None else out
+
+
 def _lengths_in(server, name: str, arguments: dict):
     """The call's arguments as the tool takes them, and how to read its
     reply: ``(arguments, plan)``. A tool run through another (tool_invoke,
@@ -482,11 +465,14 @@ def _lengths_in(server, name: str, arguments: dict):
     from . import lengths
     from .tools.folds import FOLDS, _BUILT
     arguments, unit = lengths.call_unit(arguments)
+    # tool_invoke's arguments, a family tool's args, a list of items.
+    arguments = _text_as_values(server, name, arguments)
 
     def one(tool: str, args: dict) -> dict:
         params = _tool_params(server, tool)
         if params is None or not isinstance(args, dict):
             return args
+        args = _text_as_values(server, tool, args)
         bad = lengths.unknown_unit_names(args, params)
         if bad:
             raise ValueError(f"{tool} takes no {', '.join(bad)}")
@@ -938,8 +924,9 @@ def serve_mcp(no_dashboard: bool = False) -> int:
     else:
         dash = _spawn_dashboard_background(host="127.0.0.1", port=8766)
 
+    code = 0
     try:
-        mcp.run(transport="stdio")
+        code = _run_stdio(lambda: mcp.run(transport="stdio"))
     finally:
         # Shut down the in-process Werkzeug server so the process can
         # actually exit. Werkzeug's request-handler threads aren't
@@ -957,8 +944,55 @@ def serve_mcp(no_dashboard: bool = False) -> int:
         # removed by the next server that reads the folder.
         server_registry.unregister(config.workspace_dir)
         import os as _os
-        _os._exit(0)
+        _os._exit(code)
+    return code
+
+
+def _run_stdio(run) -> int:
+    """Run the MCP loop and say what ended it: 0 when the client closed the
+    connection, 1 with the error on stderr and in the server log when the
+    loop raised.
+
+    serve_mcp leaves through os._exit, which prints no traceback. An error
+    in the loop therefore ended the server with exit code 0 and not a
+    word, and to the client a server that had died looked like one that
+    was slow to start.
+    """
+    try:
+        run()
+    except Exception:
+        logger.exception("The MCP server stopped on an error")
+        try:
+            sys.stderr.flush()
+        except Exception:  # stderr closed with the client: nothing to flush
+            pass
+        return 1
     return 0
+
+
+def _start_again(command: list[str]) -> int:
+    """Run the server again with the environment as it now is, keeping the
+    client's connection.
+
+    On Windows os.execv does not replace the process: it starts a new one
+    and ends this one. An MCP client holds the pipes of the process it
+    started, so its connection ended there, and the new server read a
+    closed input and left without a word; the client waited out its whole
+    connect limit. There the new server runs as a child on this process's
+    own stdin and stdout, and this one stays until it ends and passes its
+    exit code on. Elsewhere execv replaces the process and the pipes stay.
+    """
+    if os.name != "nt":
+        os.execv(command[0], command)
+    import subprocess
+
+    from .noconsole import no_window
+    try:
+        # No stdin, stdout or stderr given: the child reads and writes the
+        # client's own pipes.
+        return subprocess.call(command, **no_window())
+    except KeyboardInterrupt:
+        return 130
 
 
 def _run_review(args) -> int:
@@ -2264,8 +2298,8 @@ def main() -> int:
         # EDA_AGENT_PHASES is already set above, for the commands that
         # need it without a reload.
         os.environ["_EDA_AGENT_BACKEND_REEXEC"] = "1"
-        os.execv(sys.executable,
-                 [sys.executable, "-m", "eda_agent.server", *sys.argv[1:]])
+        return _start_again([sys.executable, "-m", "eda_agent.server",
+                             *sys.argv[1:]])
 
     if (args.command is None or args.command == "serve") \
             and os.environ.get("EDA_AGENT_RELOAD") == "1":

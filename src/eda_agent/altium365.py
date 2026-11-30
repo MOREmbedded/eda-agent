@@ -205,8 +205,30 @@ def refuse_changes(query: str) -> None:
                              "tools make changes")
 
 
+class GqlEnum(str):
+    """A GraphQL enum value, written bare (TEXT, not "TEXT")."""
+
+
+#: The input fields whose value is a GraphQL enum, by the field holding them.
+_ENUM_FIELDS = {"parameters": frozenset({"type"})}
+
+
+def _enums(value: Any, fields: frozenset = frozenset()) -> Any:
+    """``value`` with the enum fields' strings marked as enums."""
+    if isinstance(value, list):
+        return [_enums(v, fields) for v in value]
+    if isinstance(value, dict):
+        return {k: GqlEnum(v) if k in fields and isinstance(v, str)
+                and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", v)
+                else _enums(v, _ENUM_FIELDS.get(k, frozenset()))
+                for k, v in value.items()}
+    return value
+
+
 def gql_value(value: Any) -> str:
     """A Python value written as a GraphQL input value."""
+    if isinstance(value, GqlEnum):
+        return str(value)
     if isinstance(value, bool):
         return str(value).lower()
     if isinstance(value, (str, int, float)):
@@ -227,20 +249,25 @@ def gql_value(value: Any) -> str:
 #: publish for ``id`` is refused whole (HTTP 400) before anything is made.
 PUBLISHED_ID = {"desCreateSymbol": "id", "desCreateFootprint": "footprintId"}
 
+#: Per kind: the mutation, and the field of its payload that holds the new
+#: item's id.
+PUBLISH = {kind: (name, PUBLISHED_ID[name]) for kind, name in
+           (("symbol", "desCreateSymbol"), ("footprint", "desCreateFootprint"))}
 
-def publish_operation(kind: str) -> tuple[str, str]:
-    """(schema field, operation) creating a symbol or footprint from a file;
-    the created item's id is under PUBLISHED_ID[schema field]."""
-    name = {"symbol": "desCreateSymbol", "footprint": "desCreateFootprint"}[kind]
-    return name, (
+
+def publish_operation(kind: str) -> tuple[str, str, str]:
+    """(schema field, id field, operation) creating a symbol or footprint
+    from a file."""
+    name, id_field = PUBLISH[kind]
+    return name, id_field, (
         "mutation($fileId: String!, $relativePath: String!, $folderId: ID!, "
         "$ws: String!, $name: String) { " + name + "(input: { files: { fileId: "
         "$fileId, relativePath: $relativePath }, folderId: $folderId, name: $name, "
-        "workspaceUrl: $ws }) { errors { message } " + PUBLISHED_ID[name] + " } }")
+        "workspaceUrl: $ws }) { errors { message } " + id_field + " } }")
 
 
 def release_operation(spec: dict) -> str:
-    return ("mutation { desReleaseComponent(input: " + gql_value(spec)
+    return ("mutation { desReleaseComponent(input: " + gql_value(_enums(spec))
             + ") { errors { message } } }")
 
 

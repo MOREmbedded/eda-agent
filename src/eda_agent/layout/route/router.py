@@ -1413,6 +1413,20 @@ class Router:
             for y, x in zip(ys, xs):
                 cells.append((li, int(y + j0), int(x + i0)))
                 deep.append(bool(is_deep[y, x]))
+        # A pad its own copper already takes to a via or plated hole (a
+        # hand fanout) is reached at that barrel too, on every layer it
+        # spans: a brief that keeps the net to an inner layer routes
+        # between the fanouts instead of failing at the surface pad.
+        # pad_barrels carries each barrel's own span (a blind via reaches
+        # only its layers), so the layers come from it.
+        for bx, by, span in self.pad_barrels.get(idx, ()):
+            ci, cj = g.spec.cell(bx, by)
+            if not (0 <= ci < g.spec.nx and 0 <= cj < g.spec.ny):
+                continue
+            for li in [li for name, li in g.layer_index.items() if name in span]:
+                if (li, cj, ci) not in cells:
+                    cells.append((li, cj, ci))
+                    deep.append(False)
         neck = self._neck_width(nid, pad, width)
         if neck is not None:
             # Reached only along an axis, by a stub at the pad's width; with

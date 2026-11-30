@@ -24,6 +24,10 @@ import pytest
 
 from eda_agent.server import SERVER_INSTRUCTIONS, build_server_instructions
 
+#: The preamble's working budget, below the client's limit: what does not
+#: fit goes to a document kind's briefing.
+PREAMBLE_BUDGET = 3200
+
 _BACKENDS = ("altium", "kicad", "easyeda")
 
 
@@ -109,12 +113,13 @@ def test_every_tool_the_preamble_names_exists(backend):
 @pytest.mark.parametrize("backend", _BACKENDS)
 def test_a_backend_says_how_it_draws_a_schematic(backend):
     """The template route where the template tools exist, nothing
-    where they do not."""
-    text = build_server_instructions("full", backend)
+    where they do not. It is the schematic briefing, from tool_guide."""
+    from eda_agent.briefings import briefing
+    text = briefing("schematic", backend)
     has_template = bool({"sch_draw_template", "easyeda_emit_template"}
                         & set(_SURFACES[backend]))
     assert ("A SCHEMATIC IS DRAWN FROM A HAND TEMPLATE" in text) is has_template, (
-        f"{backend}: the preamble's schematic paragraph does not match "
+        f"{backend}: the schematic briefing does not match "
         f"its tools")
     assert "DO NOT DRAW A SCHEMATIC BY HAND" not in text
 
@@ -134,9 +139,10 @@ def test_every_namespace_it_teaches_is_real(namespace):
 
 
 def test_it_names_the_tools_that_draw_a_schematic():
-    """The preamble's whole point is sending a schematic down the
-    template route, checked before it is drawn."""
-    named = _tools_named(SERVER_INSTRUCTIONS)
+    """The schematic briefing sends a schematic down the template route,
+    checked before it is drawn."""
+    from eda_agent.briefings import briefing
+    named = _tools_named(briefing("schematic", "altium"))
     assert {"sch_preview_template", "sch_draw_template",
             "lib_get_pin_list"} <= named
 
@@ -234,3 +240,67 @@ def test_the_ui_paragraph_reaches_tool_guide_the_same_way_minimal_can():
     text = build_server_instructions("minimal", "altium")
     assert "API FIRST" in text
     assert "call tool_guide" not in text
+
+
+# --------------------------------------------------------------------------
+# The whole preamble arrives, and its length rule says what the code does
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("toolset", ["full", "minimal"])
+@pytest.mark.parametrize("backend", ["altium", "both", "kicad", "easyeda"])
+def test_every_wording_arrives_whole(toolset, backend):
+    """Claude Code hands a session only the first 4096 characters of a
+    server's instructions. At 4,683 the preamble lost its end there,
+    mid-word in the length rule, so the sentence that overrides the mils
+    in the tool descriptions never arrived, and an mm session placed
+    tracks 25.4 times too large from a description saying mils (#448).
+    What follows the limit is not shortened, it is gone. The preamble
+    keeps a working budget under it, so growth fails here while there is
+    still room to choose what moves to a briefing."""
+    from eda_agent.server import CLIENT_INSTRUCTIONS_LIMIT
+
+    assert CLIENT_INSTRUCTIONS_LIMIT == 4096, (
+        "the limit is the client's, measured, not ours to raise")
+    text = build_server_instructions(toolset, backend)
+    assert len(text) <= PREAMBLE_BUDGET < CLIENT_INSTRUCTIONS_LIMIT, (
+        f"the {toolset} {backend} preamble is {len(text)} characters; a "
+        f"client keeps {CLIENT_INSTRUCTIONS_LIMIT} and drops the rest: "
+        f"{text[CLIENT_INSTRUCTIONS_LIMIT:][:60]!r}...")
+
+
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_the_length_rule_outranks_descriptions_that_say_mils(backend):
+    """Most tool descriptions still say mils for lengths the server reads
+    in the session's unit; the preamble is where that is put right."""
+    text = " ".join(build_server_instructions("full", backend).split())
+    assert "even where its description says mils" in text
+
+
+def test_filter_and_set_text_is_said_to_stay_in_mil():
+    """A filter or set string goes to Altium as written, so an mm session
+    that writes Y1=12 in a filter matches nothing at 12 mm (#448). The
+    board and schematic briefings say so; this holds them to the
+    converter."""
+    from eda_agent import lengths
+    from eda_agent.briefings import briefing
+    from eda_agent.tools.generic import _mm_properties
+
+    for backend in ("altium", "both"):
+        for kind in ("board", "schematic"):
+            text = " ".join(briefing(kind, backend).split())
+            assert "filter and set text goes to Altium as written" in text
+            assert "mil in any session" in text
+    for backend in ("kicad", "easyeda"):
+        assert "filter and set text" not in briefing("board", backend)
+
+    for tool, args in (
+            ("obj_query", {"object_type": "eTrackObject", "filter": "Y1=472.4409",
+                           "properties": "X1"}),
+            ("obj_modify", {"object_type": "eTextObject", "filter": "Text=H",
+                            "set": "Y=37.6"}),
+            ("obj_delete", {"object_type": "eTrackObject", "filter": "X1=968.5"})):
+        assert lengths.args_in(tool, dict(args), "mm", list(args)) == args, (
+            f"{tool} now converts its filter or set text; the preamble "
+            f"says it does not")
+    assert _mm_properties("X_mm", "eTrackObject")[0] == "X", (
+        "obj_query no longer reads X_mm on a board; the preamble says it does")

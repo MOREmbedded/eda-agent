@@ -1323,6 +1323,41 @@ class AltiumSimulator:
             return _build_success_response(
                 rid, '{"added":%d,"failed":0,"total":%d}' % (added, total))
 
+        elif action == "add_footprint_custom_pads":
+            # Mirrors Lib_AddFootprintCustomPads: one pad per operation, SMD
+            # on its layer or with hole_size thru-hole on the multi-layer,
+            # its copper the outline linked as the pad's custom shape, its
+            # arc edges kept as arcs.
+            if not params.get("pads"):
+                return _build_error_response(rid, "MISSING_PARAM",
+                                             "pads is required")
+            if not self.lib_has_pcblib:
+                return _build_error_response(rid, "NO_PCBLIB",
+                                             "No PCB library is active")
+            made = []
+            for op in _iter_batch_ops(params.get("pads", "")):
+                des = _get_batch_field(op, "designator")
+                hole = float(_get_batch_field(op, "hole_size") or 0)
+                layer = "MultiLayer" if hole > 0 else _get_batch_field(op, "layer")
+                self.lib_pads.append({
+                    "designator": des,
+                    "x": _get_batch_field(op, "x"),
+                    "y": _get_batch_field(op, "y"),
+                    "shape": "custom",
+                    "hole_size": hole,
+                    "layer": layer,
+                    "layer_requested": _get_batch_field(op, "layer"),
+                })
+                arcs = _get_batch_field(op, "arcs")
+                made.append('{"designator":"%s","custom":true,"top_shape":10,'
+                            '"layer":"%s","hole":%s,"arc_edges":%d}' % (
+                                des, "Multi Layer" if hole > 0 else "Top Layer",
+                                format(hole, "g"),
+                                len(arcs.split("/")) if arcs else 0))
+            return _build_success_response(
+                rid, '{"added":%d,"failed":0,"custom":%d,"pads":[%s]}' % (
+                    len(made), len(made), ",".join(made)))
+
         elif action == "add_footprint_tracks":
             # Mirrors Lib_AddFootprintTracks. Note the per-track layer
             # default: an EMPTY layer means silkscreen (eTopOverlay), not
