@@ -42,7 +42,7 @@ def _ops(payload: str) -> list[str]:
 
 
 _SHAPE_READ = {"roundrect": "roundrectangle", "rectangular": "rectangular",
-               "round": "round", "octagonal": "octagonal"}
+               "round": "round", "octagonal": "octagonal", "custom": "custom"}
 
 
 class FakeAltium:
@@ -96,6 +96,19 @@ class FakeAltium:
             return {"added": len(ops), "failed": 0, "unknown_layers": "",
                     "slots": 0, "unplated": 0, "expansions": 0,
                     "property_failures": 0, "total": len(ops)}
+        if command == "library.add_footprint_custom_pads":
+            ops = _ops(params["pads"])
+            for op in ops:
+                self.pads.append({
+                    "designator": get_batch_field(op, "designator"),
+                    "x": get_batch_field(op, "x"), "y": get_batch_field(op, "y"),
+                    "x_size": "1", "y_size": "1", "hole_size": "", "shape": "custom",
+                    "corner_radius": "0", "rotation": "0", "layer": "TopLayer",
+                    "hole_length": "", "plated": "", "paste_expansion": "",
+                    "mask_expansion": ""})
+            return {"added": len(ops), "failed": 0, "total": len(ops)}
+        if command == "library.set_pad_properties":
+            return {"success": True, "pad": params.get("pad_name")}
         if command in ("library.add_footprint_tracks",
                        "library.add_footprint_regions"):
             key = "tracks" if command.endswith("tracks") else "regions"
@@ -815,8 +828,59 @@ def test_a_land_outline_becomes_copper_and_mask_regions():
     layers = {r: {"layer": l} for r, l in (("silk", "TopOverlay"), ("paste", "TopPaste"),
               ("copper", "TopLayer"), ("mask", "TopSolder"),
               ("assembly", "Mechanical13"), ("courtyard", "Mechanical15"))}
-    regions = altium_plan(model, layers)["regions"]
+    regions = altium_plan(model, layers, custom_lands=False)["regions"]
     assert {r["layer"] for r in regions} >= {"TopLayer", "TopSolder"}
+
+
+def _cut_plan(**pad):
+    from eda_agent.design.landpattern.emit import altium_plan, model_from_package
+    pkg = {"family": "custom", "name": "CUT", "body_x": 4, "body_y": 4,
+           "custom_pads": [{"number": "1", "x": 0.2, "y": -0.2, "width": 1.0,
+                            "height": 1.0, "outline": [[1, 1], [1, -1], [-1, -1],
+                                                       [-1, 0.2], [-0.2, 1]], **pad},
+                           {"number": "2", "x": 2.5, "y": 0, "width": 0.6,
+                            "height": 0.6}]}
+    layers = {r: {"layer": l} for r, l in (("silk", "TopOverlay"), ("paste", "TopPaste"),
+              ("copper", "TopLayer"), ("mask", "TopSolder"),
+              ("assembly", "Mechanical13"), ("courtyard", "Mechanical15"))}
+    return altium_plan(model_from_package(pkg), layers)
+
+
+def test_a_land_outline_is_one_custom_pad():
+    """QPA9903's cut-corner pad was a square pad with the cut outline laid
+    over it as copper and mask regions: two objects DRC and connectivity
+    saw apart. It is now one pad whose copper is the outline."""
+    plan = _cut_plan()
+    assert [p["designator"] for p in plan["pads"]] == ["2"]
+    (cp,) = plan["custom_pads"]
+    assert cp["designator"] == "1" and (cp["x"], cp["y"]) == (0.2, -0.2)
+    assert cp["outline"] == [[1, 1], [1, -1], [-1, -1], [-1, 0.2], [-0.2, 1]]
+    layers = [r["layer"] for r in plan["regions"]]
+    assert "TopLayer" not in layers and "TopSolder" not in layers
+    # Its paste is the rectangle that carries the number, not the outline.
+    paste = [r["points"] for r in plan["regions"] if r["layer"] == "TopPaste"]
+    assert paste == [[(-0.3, -0.7), (0.7, -0.7), (0.7, 0.3), (-0.3, 0.3)]]
+
+
+def test_a_custom_pads_payload_carries_the_outline_and_anchor():
+    from eda_agent.tools.library import _custom_pads_payload
+    payload, problems = _custom_pads_payload(_cut_plan()["custom_pads"])
+    assert not problems and payload.startswith("designator=1;layer=TopLayer;x=0.2;y=-0.2;")
+
+
+def test_a_custom_pad_reads_back_by_name_and_anchor():
+    from eda_agent.design.landpattern.emit import verify_altium_readback
+    plan = _cut_plan()
+    read = {"pads": [{"name": "1", "x_mm": 0.2, "y_mm": -0.2, "w_mm": 2, "h_mm": 2,
+                      "shape": "custom"},
+                     {"name": "2", "x_mm": 2.5, "y_mm": 0, "w_mm": 0.6, "h_mm": 0.6,
+                      "rotation": 0, "shape": "roundrectangle"}]}
+    verdict = verify_altium_readback(plan, read)
+    assert not [m for m in verdict.get("mismatches", []) if m.get("pad") == "1"
+                or m["check"] == "pad_count"], verdict
+    moved = {"pads": [dict(read["pads"][0], x_mm=0.4), read["pads"][1]]}
+    assert any(m["check"] == "x" and m["pad"] == "1"
+               for m in verify_altium_readback(plan, moved)["mismatches"])
 
 
 def test_custom_pads_build_unchecked_when_the_panel_turns_the_check_off(altium, monkeypatch):
@@ -834,3 +898,22 @@ def test_custom_pads_build_unchecked_when_the_panel_turns_the_check_off(altium, 
     assert out["ok"], out.get("reason") or out["readback"]
     assert "switched off" in out["unchecked"]["skipped"]
     assert len(box["bridge"].pads) == 2
+
+
+def test_an_outlined_land_is_drawn_as_a_custom_pad_with_its_paste_off(altium):
+    run, box = altium
+    out = run(package=_compared({
+        "family": "custom", "name": "CUT_EP", "body_x": 4, "body_y": 4,
+        "custom_pads": [
+            {"number": "1", "x": 0.2, "y": -0.2, "width": 1.0, "height": 1.0,
+             "outline": [[1, 1], [1, -1], [-1, -1], [-1, 0.2], [-0.2, 1]]},
+            {"number": "2", "x": 2.5, "y": 0, "width": 0.6, "height": 0.6}],
+        "drawing_numbers": [2.3],
+        "drawing_dims": [{"from": "1", "to": "2", "mm": 2.3, "axis": "x"}]}))
+    commands = box["bridge"].commands()
+    assert "library.add_footprint_custom_pads" in commands, out
+    props = [p for c, p in box["bridge"].calls if c == "library.set_pad_properties"]
+    assert any(p.get("pad_name") == "1" and p.get("paste_top_enabled") == "false"
+               for p in props), props
+    assert out["created"]["custom_pads"] == 1 and out["created"]["pads"] == 1
+    assert out["ok"], out.get("reason") or out["readback"]
