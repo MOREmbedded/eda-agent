@@ -16,6 +16,11 @@ maturity classification for every tool.
 
 ### Added
 
+- **Calculators tab redesign.** Full-width layout, searchable
+  navigator with group icons, grouped inputs with unit controls, large
+  primary results, and engineering drawings with dimension lines tied
+  to the inputs (cross-sections, vias, traces, plane pair, padstack,
+  BGA lands, small circuits), in light and dark.
 - **Hertzon 3D FEM as a simulation engine.** New engine `hertzon`, job
   kind `hertzon-solve`, feature `hertzon` and tools
   `sim_hertzon_describe` / `sim_hertzon_solve`: a project made in Hertzon
