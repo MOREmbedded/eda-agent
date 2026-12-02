@@ -59,7 +59,7 @@ def test_claude_desktop_profile_build_and_both_connectors(tmp_path):
 def test_a_third_party_altium_server_is_ignored_with_a_reason(tmp_path):
     _write(tmp_path / "Roaming" / "Claude" / "claude_desktop_config.json",
            {"mcpServers": {"altium-copilot": {
-               "command": r"C:\Users\x\AppData\Local\altium-copilot\altium-copilot.exe",
+               "command": str(tmp_path / "Local" / "altium-copilot" / "altium-copilot.exe"),
                "args": []}}})
     found = disc.discover(_env(tmp_path), home=tmp_path)
     assert found.connectors == []

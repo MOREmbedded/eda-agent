@@ -158,8 +158,7 @@ class _Live:
                         fut.set_result(out)
         except asyncio.CancelledError:
             raise
-        except BaseException:
-            # The failure already reached the request that met it.
+        except BaseException:  # already reported to the request that met it
             pass
         finally:
             # Anything still queued gets an answer rather than a hang.
