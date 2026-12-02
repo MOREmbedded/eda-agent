@@ -90,6 +90,9 @@ _CATEGORY_BY_PREFIX = (
     ("datasheet_", "parts"),
     # Altium 365 through its own API or Nexar; no editor involved.
     ("altium365_", "altium365"),
+    # Altium's own MCP server (the AD 26.5+ extension), run inside the
+    # application like the bridge is.
+    ("altium_mcp_", "application"),
     # Filtered bulk read / write of one object kind on any document, by
     # object type like the obj_ tools.
     ("rows_", "generic"),
@@ -373,6 +376,10 @@ INTERACTION_OVERRIDES = {
     "altium365_list_library_folders": READONLY, "altium365_list_components": READONLY,
     "altium365_get_component": READONLY, "altium365_read_object": READONLY,
     "altium365_describe_type": READONLY, "altium365_run_query": READONLY,
+    # Altium's own MCP server: status and the tool list only read. A call
+    # can write (comments, symbols), but only with confirm=True, so it
+    # keeps the SILENT default.
+    "altium_mcp_status": READONLY, "altium_mcp_tools": READONLY,
     "footprint_read_ipc_name": READONLY, "lib_verify_ipc_names": READONLY,
     "footprint_check_3d_model": READONLY,
     "footprint_compare_pinout": READONLY,

@@ -122,6 +122,7 @@ nav:
       - PDN analysis: PDN.md
       - Simulation engines: SIMULATION.md
       - Hertzon 3D FEM: HERTZON.md
+      - Altium's MCP server: ALTIUM_MCP.md
       - Transmission lines: SI_LINES.md
       - Routed nets and pairs: SI_NETS.md
       - Eyes and SPICE models: SI_TIME.md

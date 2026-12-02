@@ -16,6 +16,20 @@ maturity classification for every tool.
 
 ### Added
 
+- **Altium's own MCP server, used from eda-agent.** Altium Designer 26.5+
+  ships an MCP Server extension that answers schematic questions natively
+  from the compiled model (summary, a sandboxed query over components,
+  pins, nets, classes and pairs, ERC and its configuration, highlighting,
+  A365 history and comments, symbol creation). New tools
+  `altium_mcp_status`, `altium_mcp_tools` and `altium_mcp_call` find its
+  connectors in the AI clients' configuration files (or
+  `EDA_AGENT_ALTIUM_MCP_CONFIG`), keep one session per connector, and run
+  its tools: reads at once, writes only with `confirm=True` and never under
+  `EDA_AGENT_READONLY`. When it is absent, each answer gives the setup steps
+  and the eda-agent tools that do the same job. See
+  [Altium's MCP server](docs/ALTIUM_MCP.md). UNVERIFIED against a real
+  Altium MCP Server: tested against a stand-in bridge that follows Altium's
+  published tool reference.
 - **Hertzon 3D FEM as a simulation engine.** New engine `hertzon`, job
   kind `hertzon-solve`, feature `hertzon` and tools
   `sim_hertzon_describe` / `sim_hertzon_solve`: a project made in Hertzon
