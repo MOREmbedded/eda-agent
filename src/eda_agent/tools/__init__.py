@@ -67,6 +67,7 @@ from .profile import register_profile_tools
 from .footprint import register_footprint_tools
 from .conventions import register_convention_tools
 from .altium365 import register_altium365_tools
+from .altium_mcp import register_altium_mcp_tools
 from .requests import register_mode_prompts, register_request_prompts
 
 # Recognised backends. "altium" is the default and stays the full historical
@@ -263,6 +264,7 @@ def register_all_tools(mcp):
     register_sch_template_tools(mcp)
     register_convention_tools(mcp)
     register_altium365_tools(mcp)
+    register_altium_mcp_tools(mcp)
 
 
 def register_backend(
@@ -477,6 +479,7 @@ __all__ = [
     "register_footprint_tools",
     "register_convention_tools",
     "register_altium365_tools",
+    "register_altium_mcp_tools",
     "register_request_prompts",
     "register_mode_prompts",
     "register_project_tools",
