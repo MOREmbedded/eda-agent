@@ -356,16 +356,79 @@ def _arc_angles(start: float, sweep: float) -> tuple[float, float]:
     return round(a0, 6), round(a1, 6)
 
 
-def altium_plan(model: FootprintModel, layers: dict[str, dict]) -> dict:
+def _inside(points: list, x: float, y: float) -> bool:
+    """Even-odd test of (x, y) against a closed outline."""
+    inside = False
+    pts = [tuple(map(float, pt)) for pt in points]
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def _pad_corners(p: Pad, grow: float = 0.0) -> list[tuple[float, float]]:
+    """The pad's rectangle, grown by ``grow`` on each side and turned by
+    its rotation, as four points."""
+    a = math.radians(p.rotation or 0.0)
+    c, s = math.cos(a), math.sin(a)
+    hw, hh = p.width / 2.0 + grow, p.height / 2.0 + grow
+    return [(round(p.x + dx * c - dy * s, 6), round(p.y + dx * s + dy * c, 6))
+            for dx, dy in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))]
+
+
+def outlined_lands(model: FootprintModel) -> list[tuple[int, Polygon, Optional[Polygon]]]:
+    """Each SMD land given with an ``outline``: (index in model.pads, its
+    copper outline, its mask outline). A land is paired with the copper
+    outline of its number that holds its centre, each outline used once."""
+    copper = [g for g in model.graphics if isinstance(g, Polygon)
+              and g.layer == "copper" and g.filled and g.kind.startswith("land ")]
+    mask = [g for g in model.graphics if isinstance(g, Polygon)
+            and g.layer == "mask" and g.filled and g.kind.startswith("land ")]
+    used: set[int] = set()
+    out: list[tuple[int, Polygon, Optional[Polygon]]] = []
+    for i, p in enumerate(model.pads):
+        if p.kind != "smd":
+            continue
+        for k, g in enumerate(copper):
+            if k in used or g.kind != f"land {p.number}" or not _inside(g.points, p.x, p.y):
+                continue
+            used.add(k)
+            twin = next((m for m in mask if m.kind == g.kind and m.points == g.points), None)
+            out.append((i, g, twin))
+            break
+    return out
+
+
+def altium_plan(model: FootprintModel, layers: dict[str, dict],
+                custom_lands: bool = True) -> dict:
     """Everything the Altium library calls take, in mm.
 
     ``layers`` is :func:`resolve_altium_layers` output. Returns ``pads``
-    (dicts for the pad payload), ``tracks``, ``regions`` (paste windows
-    and any filled polygon), ``arcs``, ``texts``, ``height_mm`` and the
-    ``notes`` a caller should read.
+    (dicts for the pad payload), ``custom_pads`` (lands whose copper is an
+    outline, for library.add_footprint_custom_pads), ``tracks``,
+    ``regions`` (paste windows and any filled polygon), ``arcs``,
+    ``texts``, ``height_mm`` and the ``notes`` a caller should read.
+
+    With ``custom_lands`` (the default) an SMD land given with an
+    ``outline`` (a cut corner, a step) is ONE pad whose copper is that
+    outline: DRC, connectivity and the mask see one land. Its paste stays
+    the land's rectangle (or its windows), drawn as a paste region, and
+    the custom pad's own paste is switched off. Without it, the land is
+    the rectangle pad with the outline added as copper and mask regions.
     """
     lay = {role: info["layer"] for role, info in layers.items()}
-    pads = [_altium_pad(p) for p in model.pads]
+    lands = outlined_lands(model) if custom_lands else []
+    as_custom = {i for i, _, _ in lands}
+    drawn_as_pad = {id(g) for _, g, m in lands} | {id(m) for _, _, m in lands if m}
+    pads = [_altium_pad(p) for i, p in enumerate(model.pads) if i not in as_custom]
+    custom_pads: list[dict] = []
+    for i, g, _ in lands:
+        p = model.pads[i]
+        custom_pads.append({
+            "designator": p.number, "x": p.x, "y": p.y, "layer": "TopLayer",
+            "outline": [list(map(float, pt)) for pt in g.points],
+            "paste_window": not p.paste_apertures and p.paste,
+            "mask_expansion": p.mask_expansion or None})
     tracks: list[dict] = []
     regions: list[dict] = []
     arcs: list[dict] = []
@@ -387,6 +450,8 @@ def altium_plan(model: FootprintModel, layers: dict[str, dict]) -> dict:
                            "width": g.width, "layer": layer})
 
     for g in list(model.graphics) + [model.courtyard]:
+        if id(g) in drawn_as_pad:
+            continue
         layer = layer_of(g.layer)
         if isinstance(g, Line):
             tracks.append({"x1": g.x1, "y1": g.y1, "x2": g.x2, "y2": g.y2,
@@ -423,6 +488,20 @@ def altium_plan(model: FootprintModel, layers: dict[str, dict]) -> dict:
                 (round(a.x + hw, 6), round(a.y + hh, 6)),
                 (round(a.x - hw, 6), round(a.y + hh, 6))]})
 
+    # An outlined land's paste is its rectangle: the number-carrying part
+    # of the land, as the spec defines it. The custom pad's own paste
+    # (the whole outline) is switched off by the caller.
+    for i, _, _ in lands:
+        p = model.pads[i]
+        if not p.paste_apertures and p.paste:
+            regions.append({"layer": layer_of("paste"),
+                            "points": _pad_corners(p, p.paste_expansion or 0.0)})
+    if lands:
+        notes.append(
+            "outlined lands: pad(s) " + ", ".join(model.pads[i].number for i, _, _ in lands)
+            + " are custom pads whose copper is the outline; their paste is the "
+            "land's rectangle (or its windows) on " + layer_of("paste"))
+
     # The reference text: Altium's .Designator special string, which shows
     # the placed part's designator, on the assembly layer.
     ref = _altium_ref_text(model.ref, layer_of(model.ref.layer),
@@ -445,8 +524,9 @@ def altium_plan(model: FootprintModel, layers: dict[str, dict]) -> dict:
             "solder mask: the model asks for 1:1 openings (IPC-7351B default), "
             "so no manual expansion is written and the library's design rule "
             "decides; set mask_expansion in drafting to write one")
-    return {"pads": pads, "tracks": tracks, "regions": regions, "arcs": arcs,
-            "texts": texts, "height_mm": model.body.z1, "notes": notes}
+    return {"pads": pads, "custom_pads": custom_pads, "tracks": tracks,
+            "regions": regions, "arcs": arcs, "texts": texts,
+            "height_mm": model.body.z1, "notes": notes}
 
 
 #: Advance of one character of Altium's default stroke font, per unit of
@@ -498,9 +578,10 @@ def verify_altium_readback(plan: dict, readback: Any, *,
         return {"ok": False, "reason": "the readback carried no pad list",
                 "expected_pads": len(sent)}
     read = [p for p in readback["pads"] if isinstance(p, dict)]
+    custom = list(plan.get("custom_pads") or [])
     mismatches: list[dict] = []
-    if len(read) != len(sent):
-        mismatches.append({"check": "pad_count", "expected": len(sent),
+    if len(read) != len(sent) + len(custom):
+        mismatches.append({"check": "pad_count", "expected": len(sent) + len(custom),
                            "read": len(read)})
     unused = list(range(len(read)))
 
@@ -509,6 +590,23 @@ def verify_altium_readback(plan: dict, readback: Any, *,
             return float(d.get(key) or 0.0)
         except (TypeError, ValueError):
             return float("nan")
+
+    # A custom pad's size is its outline's, which Altium reports its own
+    # way: its name and its anchor are what was sent and are checked.
+    for c in custom:
+        cands = [i for i in unused if str(read[i].get("name")) == str(c["designator"])]
+        if not cands:
+            mismatches.append({"check": "pad_missing", "pad": c["designator"],
+                               "expected": [c["x"], c["y"]]})
+            continue
+        i = min(cands, key=lambda k: math.hypot(num(read[k], "x_mm") - c["x"],
+                                                num(read[k], "y_mm") - c["y"]))
+        unused.remove(i)
+        for axis in ("x", "y"):
+            got = num(read[i], f"{axis}_mm")
+            if not abs(c[axis] - got) <= tol:
+                mismatches.append({"check": axis, "pad": c["designator"],
+                                   "expected": c[axis], "read": got})
 
     for s in sent:
         cands = [i for i in unused if str(read[i].get("name")) == str(s["designator"])]

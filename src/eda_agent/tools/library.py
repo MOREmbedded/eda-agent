@@ -4048,6 +4048,34 @@ def register_library_tools(mcp):
         if problem:
             return failed("pads", problem, True)
 
+        if plan.get("custom_pads"):
+            custom_payload, problems = _custom_pads_payload(plan["custom_pads"])
+            if problems:
+                return failed("custom_pads", "; ".join(problems), True)
+            reply = await step("custom_pads", bridge.send_command_async(
+                "library.add_footprint_custom_pads", _with_units(
+                    {"pads": custom_payload, "footprint_name": fp_name}, "mm")))
+            problem = "the call failed" if reply is None else batch_ok(
+                reply, len(plan["custom_pads"]))
+            if problem:
+                return failed("custom_pads", problem, True)
+            # The land's paste is its rectangle, drawn as a paste region; the
+            # custom pad's own paste would cover the whole outline.
+            for cp in plan["custom_pads"]:
+                props: dict[str, Any] = {"footprint_name": fp_name,
+                                         "pad_name": cp["designator"],
+                                         "paste_top_enabled": "false"}
+                if cp.get("mask_expansion"):
+                    props["mask_expansion"] = format_length(cp["mask_expansion"])
+                    props["mask_manual"] = "true"
+                reply = await step(f"custom_pad_{cp['designator']}_paste",
+                                   bridge.send_command_async(
+                                       "library.set_pad_properties",
+                                       _with_units(props, "mm")))
+                if reply is None:
+                    return failed(f"custom_pad_{cp['designator']}_paste",
+                                  "the paste could not be switched off", True)
+
         tracks_payload, _ = _tracks_payload(plan["tracks"], "mm")
         if tracks_payload:
             reply = await step("tracks", bridge.send_command_async(
@@ -4145,6 +4173,7 @@ def register_library_tools(mcp):
             "density": model.density,
             "description": model.description,
             "created": {"pads": len(plan["pads"]),
+                        "custom_pads": len(plan.get("custom_pads") or ()),
                         "tracks": len(plan["tracks"]),
                         "regions": len(plan["regions"]),
                         "arcs": len(plan["arcs"]),
