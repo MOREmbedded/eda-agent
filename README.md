@@ -115,6 +115,7 @@ The full guide, with updates, workspaces and profiles, is in [Getting started](d
 | 🔋 **Power integrity (PDN)** | DC IR drop and current density on the real copper (`sim_pdn_ir_drop`), AC impedance against a target with a field-solved plane pair and every capacitor's mounting (`sim_pdn_impedance`). See [PDN analysis](docs/PDN.md) |
 | 🤖 **Guided design runs** | Spec to board, reference redraw, dev-kit derivative. See [Design modes](docs/DESIGN_MODES.md) and [Autonomous design](docs/AUTONOMOUS_DESIGN.md) |
 | 🚦 **NPI phase gates** | EVT, DVT and PVT checklists, answered by tools where possible. See [NPI phase gates](docs/NPI_PHASE_GATES.md) |
+| 🔌 **Altium's MCP server** | Finds and uses Altium's own MCP Server extension (AD 26.5+) for native schematic reads, ERC and symbols, with eda-agent's own tools as the fallback. See [Altium's MCP server](docs/ALTIUM_MCP.md) |
 | ☁️ **Altium 365** | Workspaces, the managed library and releases, through Nexar or directly, plus an offline copy of the managed library. See [Engineering tools](docs/ENGINEERING_TOOLS.md) |
 
 ## See it at work
@@ -168,6 +169,7 @@ The same documents, with search and navigation, are on the [website](https://mor
 | [Thermal analysis](docs/THERMAL.md) | Board temperatures, hotspots and junction margins from part powers, with the model and its validation |
 | [Simulation engines](docs/SIMULATION.md) | Engines, jobs, comparing answers, writing an engine plugin |
 | [Hertzon 3D FEM](docs/HERTZON.md) | Solving Hertzon projects full-wave from eda-agent: install, options, results |
+| [Altium's MCP server](docs/ALTIUM_MCP.md) | Using Altium's own MCP server (AD 26.5+) next to eda-agent: setup, what each covers, safety |
 | [Transmission lines](docs/SI_LINES.md) | Wideband line models (eddy-current R and L, causal dielectrics, roughness, coupled lines) and the stackup planner |
 | [Features and dependencies](docs/FEATURES_AND_DEPENDENCIES.md) | What each optional part offers and needs, the one-command installer, the Features page |
 | [PDN analysis](docs/PDN.md) | DC IR drop, current density, and AC impedance against a target impedance |

@@ -32,6 +32,11 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 | `EDA_AGENT_ALTIUM_PROCESS` | `X2.exe`, then `DXP.exe` | The Altium process name `doctor` and the bridge look for, if yours differs. |
 | `EDA_AGENT_ALTIUM_DIR` | found from the registry | Altium's install folder, used to read its translated menu and dialog captions. Set it to aim at a second Altium version. |
 | `EDA_AGENT_KEEP_BOARD_IN_VIEW` | off | `1` fits the board or sheet in view after each edit, at most every two seconds. Same as Keep board in view on the Config tab; either one turns it on. |
+| `EDA_AGENT_ALTIUM_MCP` | auto | `off` stops eda-agent using Altium's own MCP server (the AD 26.5+ MCP Server extension) even when its connectors are configured. See [Altium's MCP server](ALTIUM_MCP.md). |
+| `EDA_AGENT_ALTIUM_MCP_CONFIG` | unset | A JSON file with Altium's MCP connector entries (for example the block copied from Preferences > Data Management > MCP Server). Read before the AI clients' own configuration files. |
+| `EDA_AGENT_ALTIUM_MCP_INSTANCE` | unset | Pin eda-agent to one Altium instance: passed to Altium's bridge as `--instance-id`. |
+| `EDA_AGENT_ALTIUM_MCP_TIMEOUT_S` | 120 | Seconds one call to Altium's MCP server may take. |
+| `EDA_AGENT_ALTIUM_MCP_IDLE_S` | 600 | Seconds a session to Altium's MCP server stays open with no request before eda-agent closes it. |
 
 ### Safety and what the AI may do
 

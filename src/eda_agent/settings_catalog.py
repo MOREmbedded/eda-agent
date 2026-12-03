@@ -182,6 +182,24 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "on. `eda-agent start` sets it from `workspace.json`."),
     EnvVar("EDA_AGENT_ALTIUM365_TIMEOUT_S", "Altium 365 and Nexar", "60",
            "Seconds each Altium 365 request may take."),
+    EnvVar("EDA_AGENT_ALTIUM_MCP", "Workspace and Altium bridge", "auto",
+           "`off` stops eda-agent using Altium's own MCP server (the AD 26.5+ "
+           "MCP Server extension) even when its connectors are configured. "
+           "See [Altium's MCP server](ALTIUM_MCP.md)."),
+    EnvVar("EDA_AGENT_ALTIUM_MCP_CONFIG", "Workspace and Altium bridge",
+           "unset",
+           "A JSON file with Altium's MCP connector entries (for example the "
+           "block copied from Preferences > Data Management > MCP Server). "
+           "Read before the AI clients' own configuration files."),
+    EnvVar("EDA_AGENT_ALTIUM_MCP_INSTANCE", "Workspace and Altium bridge",
+           "unset",
+           "Pin eda-agent to one Altium instance: passed to Altium's bridge "
+           "as `--instance-id`."),
+    EnvVar("EDA_AGENT_ALTIUM_MCP_TIMEOUT_S", "Workspace and Altium bridge",
+           "120", "Seconds one call to Altium's MCP server may take."),
+    EnvVar("EDA_AGENT_ALTIUM_MCP_IDLE_S", "Workspace and Altium bridge",
+           "600", "Seconds a session to Altium's MCP server stays open with "
+                  "no request before eda-agent closes it."),
     # ---- Parts and libraries --------------------------------------------
     EnvVar("EDA_AGENT_PART_PROVIDERS", "Parts, libraries and datasheets",
            "none",

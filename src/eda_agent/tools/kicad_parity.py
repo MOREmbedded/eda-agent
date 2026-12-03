@@ -357,6 +357,9 @@ NOT_APPLICABLE: dict[str, str] = {
         "eng_ltspice_compare_schematic")},
     # A KiCad dimension's ends are plain points: nothing binds them.
     "pcb_dimension_bindings": "Altium binds a dimension's ends to pads and arcs; KiCad does not",
+    # Altium's own MCP server lives inside Altium Designer.
+    **{name: "Altium's own MCP server (AD 26.5+ extension); KiCad has none"
+       for name in ("altium_mcp_status", "altium_mcp_tools", "altium_mcp_call")},
     # Altium 365
     **{name: _A365 for name in (
         "altium365_check_setup", "altium365_describe_type", "altium365_get_component",
