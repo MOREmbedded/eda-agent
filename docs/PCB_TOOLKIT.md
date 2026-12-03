@@ -28,11 +28,19 @@ Every result names its model, its status (`exact`, `solver`,
 ## Using it
 
 **Dashboard.** Open the dashboard, press `0` or click *Calculators*.
-Pick a calculator on the left, type values (each length takes mil, mm,
-um, in or oz), and the result updates as you type, with a drawing of the
-solved cross-section. *Fill from the board* reads the layer stack of the
-board shown and fills copper thickness, dielectric height and Er for
-the layer you pick; filled fields are marked green.
+Pick a calculator on the left (press `/` to search, Enter to open the
+first match), type values (each length takes mil, mm, um, in or oz),
+and the result updates as you type. Inputs are grouped (geometry,
+material, operating point); copper roughness and the board around a hot
+trace fold away. Impedance structures show the solved cross-section as
+an engineering drawing: copper, laminate, solder mask, planes and
+dimension lines carrying your values; vias, traces, plane pairs,
+padstacks, BGA lands and small circuits get a drawing built from their
+inputs. Point at an input to light up its dimension. *Fill from the
+board* reads the layer stack of the board shown and fills copper
+thickness, dielectric height and Er for the layer you pick; filled
+fields are marked green. *Copy* puts the results and inputs on the
+clipboard as tab-separated text.
 
 **AI / MCP.** The same calculators, by name:
 

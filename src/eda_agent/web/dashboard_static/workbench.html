@@ -313,40 +313,147 @@ table.grid.usage .m { position:relative; font:12px var(--mono); overflow-wrap:an
 table.grid.usage td:first-child { min-width:180px; }
 @container (max-width: 760px) { table.grid.usage .opt { display:none; } }
 table.grid.usage td:not(:first-child), table.grid.usage th:not(:first-child) { text-align:right; white-space:nowrap; }
-/* Calculators: the list, the inputs, the result. */
-.tk { display:grid; grid-template-columns:230px minmax(300px, 400px) minmax(0, 1fr); gap:var(--s4); align-items:start; container-type:inline-size; }
+/* Calculators: a navigator of calculators, a title bar with the actions,
+   the inputs in groups and the result with its drawing. The drawings are
+   engineering cross-sections: copper, hatched laminate, solder mask and
+   dimension lines tied to the inputs (hover an input to find its line). */
+.tk { display:grid; grid-template-columns:252px minmax(0, 1fr); gap:var(--s4); align-items:start; max-width:1680px; }
 .tk > * { min-width:0; }
-.tklist { background:var(--paper); border:1px solid var(--rule); max-height:calc(100vh - 120px); overflow:auto; position:sticky; top:0; }
-.tklist input { width:calc(100% - 12px); margin:6px; }
-.tklist h3 { margin:0; padding:8px 10px 3px; font-size:11px; font-weight:600; color:var(--ink3); text-transform:uppercase; letter-spacing:.04em; }
-.tklist button { display:block; width:100%; text-align:left; border:none; border-radius:0; background:none; padding:4px 10px; }
-.tklist button:hover { background:var(--paper2); }
-.tklist button[aria-current="true"] { background:var(--sel); font-weight:600; }
-.tkform, .tkout { background:var(--paper); border:1px solid var(--rule); padding:var(--s3) var(--s4); }
-.tkform h3, .tkout h3 { margin:0 0 2px; font-size:16px; font-weight:600; display:flex; gap:var(--s2); align-items:baseline; }
-.tkform h3 .sp { flex:1; } .tkform h3 button { font-size:12px; font-weight:400; }
-.tkrow { display:grid; grid-template-columns:minmax(0, 1fr) 96px 70px; gap:4px 6px; align-items:center; padding:3px 0; border-bottom:1px solid var(--rule2); }
-.tkrow label { color:var(--ink2); overflow-wrap:anywhere; }
-.tkrow input[type=text] { width:100%; text-align:right; font-family:var(--mono); font-size:12px; }
-.tkrow select { width:100%; padding:4px 2px; }
-.tkrow .wide { grid-column:2 / span 2; } .tkrow .wide input, .tkrow .wide select { text-align:left; }
-.tkrow .u { color:var(--ink3); font-size:12px; }
-.tkrow.filled input[type=text] { border-color:var(--green); box-shadow:inset 3px 0 0 var(--green); }
-.tkboard { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:var(--s2) 0; }
-.tkfig { display:flex; flex-wrap:wrap; gap:var(--s3) var(--s5); margin:var(--s2) 0 var(--s3); }
-.tkfig div { display:flex; flex-direction:column; }
-.tkfig span { color:var(--ink3); font-size:12px; }
-.tkfig b { font-size:26px; font-weight:600; line-height:1.15; }
-.tkout table.grid td { cursor:default; } .tkout table.grid td.v { text-align:right; font-family:var(--mono); white-space:nowrap; }
-.tkout table.grid td small { color:var(--ink3); }
-.tkbadge { font-size:11px; font-weight:600; padding:1px 7px; border-radius:9px; border:1px solid var(--rule); color:var(--ink2); white-space:nowrap; }
+.tknav { position:sticky; top:0; display:flex; flex-direction:column; max-height:calc(100vh - 44px - 26px - 2 * var(--s4));
+  background:var(--paper); border:1px solid var(--rule); border-radius:6px; overflow:hidden; }
+.tksearch { position:relative; padding:10px; border-bottom:1px solid var(--rule2); }
+.tksearch svg { position:absolute; left:20px; top:50%; transform:translateY(-50%); color:var(--ink3); pointer-events:none; }
+.tksearch input { width:100%; height:30px; padding:4px 30px 4px 30px; border-radius:4px; }
+.tksearch kbd { position:absolute; right:18px; top:50%; transform:translateY(-50%); }
+#tkitems { overflow:auto; padding:4px 0 10px; flex:1; }
+.tkg { display:flex; align-items:center; gap:8px; margin:0; padding:12px 12px 4px; font-size:11px; font-weight:600;
+  color:var(--ink3); text-transform:uppercase; letter-spacing:.06em; }
+.tkg svg { color:var(--ink2); flex:0 0 auto; }
+.tkg small { margin-left:auto; font-weight:400; letter-spacing:0; color:var(--ink3); }
+#tkitems button { display:block; width:100%; text-align:left; border:none; border-radius:0; background:none;
+  padding:5px 12px 5px 34px; color:var(--ink2); line-height:1.3; position:relative; }
+#tkitems button:hover { background:var(--paper2); color:var(--ink); }
+#tkitems button[aria-current="true"] { background:var(--sel); color:var(--ink); font-weight:600; }
+#tkitems button[aria-current="true"]::before { content:""; position:absolute; left:0; top:3px; bottom:3px; width:3px; border-radius:0 2px 2px 0; background:var(--blue); }
+#tkitems mark { background:var(--hit); color:inherit; border-radius:2px; }
+#tkitems .none { padding:12px; color:var(--ink3); }
+.tkmain { display:flex; flex-direction:column; gap:var(--s3); }
+.tkhead { display:flex; gap:var(--s4); align-items:flex-start; flex-wrap:wrap; background:var(--paper); border:1px solid var(--rule);
+  border-radius:6px; padding:14px 18px; }
+.tkhead .ttl { flex:1 1 380px; min-width:0; }
+.tkcrumb { display:flex; align-items:center; gap:6px; font-size:11px; font-weight:600; color:var(--ink3); text-transform:uppercase; letter-spacing:.06em; }
+.tkhead h2 { margin:3px 0 4px; font-size:21px; font-weight:600; line-height:1.2; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.tkhead p { margin:0; color:var(--ink2); max-width:78ch; }
+.tkacts { display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:flex-end; margin-left:auto; }
+.tkacts button { display:inline-flex; align-items:center; gap:6px; height:30px; }
+.tkacts select { height:30px; max-width:220px; }
+.tkacts .hint, .tkacts .bad { flex-basis:100%; text-align:right; margin:0; font-size:12px; }
+.tkbadge { font-size:11px; font-weight:600; padding:2px 8px; border-radius:10px; border:1px solid var(--rule); color:var(--ink2); white-space:nowrap; letter-spacing:.02em; }
 .tkbadge.solver, .tkbadge.exact { border-color:var(--green); color:var(--green); } .tkbadge.estimate { border-color:var(--amber); color:var(--amber); }
-.tkout dl { display:grid; grid-template-columns:max-content 1fr; gap:3px var(--s3); margin:var(--s3) 0 0; font-size:12px; }
-.tkout dt { color:var(--ink3); } .tkout dd { margin:0; color:var(--ink2); }
-.tkout svg { display:block; width:100%; height:auto; margin:var(--s2) 0; background:var(--field); border:1px solid var(--rule2); }
-.tkout svg text { font:10px var(--mono); fill:var(--ink3); }
-.tkout.busy .tkfig b { color:var(--ink3); }
-@media (min-width: 821px) { #app[data-mode="calc"] { grid-template-columns:268px 1fr 0; } #app[data-mode="calc"] #side { display:none; } }
+.tkbody { display:grid; grid-template-columns:minmax(330px, 420px) minmax(0, 1fr); gap:var(--s3); align-items:start; }
+@media (max-width: 1280px) { .tkbody { grid-template-columns:minmax(0, 1fr); } }
+@media (max-width: 820px) { .tk { grid-template-columns:minmax(0, 1fr); } .tknav { position:static; max-height:300px; } }
+.tkform { background:var(--paper); border:1px solid var(--rule); border-radius:6px; padding:2px 0 8px; }
+.tkgrp + .tkgrp { border-top:1px solid var(--rule2); }
+.tkgrp > h4, .tkgrp > summary { display:flex; align-items:center; gap:6px; margin:0; padding:11px 16px 5px; font-size:11px; font-weight:600;
+  color:var(--ink3); text-transform:uppercase; letter-spacing:.06em; list-style:none; }
+.tkgrp > summary { cursor:pointer; padding-bottom:9px; }
+.tkgrp > summary::-webkit-details-marker { display:none; }
+.tkgrp > summary::before { content:""; width:5px; height:5px; border:solid var(--ink3); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); margin:0 3px 0 1px; transition:transform .12s; }
+.tkgrp[open] > summary::before { transform:rotate(45deg); }
+.tkgrp[open] > summary { padding-bottom:5px; }
+.tkgrp > summary small { margin-left:auto; text-transform:none; letter-spacing:0; font-weight:400; font-family:var(--mono); font-size:11px; }
+.tkgrp > summary:hover { color:var(--ink); }
+.tkrow { display:grid; grid-template-columns:minmax(0, 1fr) 176px; gap:10px; align-items:center; padding:3px 16px; min-height:34px; }
+.tkrow:hover, .tkrow.hl { background:var(--paper2); }
+.tkrow label { color:var(--ink2); display:flex; gap:8px; align-items:center; overflow-wrap:anywhere; }
+.tkrow .sym { flex:0 0 auto; min-width:26px; height:18px; padding:0 4px; border-radius:3px; display:inline-grid; place-items:center;
+  font:600 10.5px var(--mono); color:var(--blue); background:var(--sel2); border:1px solid var(--rule2); }
+.tkrow.hl .sym { background:var(--blue); border-color:var(--blue); color:var(--paper); }
+.tkin { display:flex; height:28px; border:1px solid var(--rule); border-radius:4px; background:var(--field); overflow:hidden; }
+.tkin:hover { border-color:var(--ink3); }
+.tkin:focus-within { border-color:var(--blue); box-shadow:0 0 0 2px var(--sel); }
+.tkin input { flex:1; min-width:0; border:0; border-radius:0; background:none; text-align:right; font:12.5px var(--mono); padding:0 8px; }
+.tkin input:focus-visible, .tkin select:focus-visible { outline:none; }
+.tkin select, .tkin .u { flex:0 0 66px; border:0; border-left:1px solid var(--rule2); border-radius:0; background:var(--paper2); color:var(--ink2); font-size:12px; padding:0 4px; }
+.tkin .u { display:grid; place-items:center; }
+.tkin.plain .u { display:none; }
+.tkrow > select { width:100%; height:28px; padding:2px 6px; }
+.tkrow > .chk { display:flex; justify-content:flex-end; }
+.tkrow > .chk input { width:16px; height:16px; margin:0; accent-color:var(--blue); }
+.tkrow > input[type=text] { width:100%; height:28px; font:12.5px var(--mono); }
+.tkrow.filled .tkin { border-color:var(--green); box-shadow:inset 3px 0 0 var(--green); }
+.tkout { display:flex; flex-direction:column; gap:var(--s3); min-width:0; }
+.tkcard { background:var(--paper); border:1px solid var(--rule); border-radius:6px; min-width:0; }
+.tkkpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); position:relative; overflow:hidden; border-radius:6px; }
+.tkkpi { padding:14px 18px 13px; box-shadow:1px 0 0 var(--rule2); }
+.tkkpi span { display:block; color:var(--ink3); font-size:12px; }
+.tkkpi b { display:block; font-size:30px; font-weight:600; line-height:1.15; margin-top:2px; letter-spacing:-.01em; }
+.tkkpi b em { font-style:normal; font-size:17px; font-weight:400; color:var(--ink2); margin-left:4px; }
+.tkkpi .chk { margin-top:4px; font-size:12px; color:var(--green); }
+.tkkpi .chk.off { color:var(--amber); }
+.tkbusy .tkkpi b { color:var(--ink3); }
+.tkbusy .tkkpis::after { content:""; position:absolute; left:0; top:0; height:2px; width:35%; background:var(--blue); animation:tkbar 1s ease-in-out infinite; }
+@keyframes tkbar { 0% { left:-35%; } 100% { left:100%; } }
+@media (prefers-reduced-motion: reduce) { .tkbusy .tkkpis::after { animation:none; left:0; width:100%; opacity:.5; } }
+.tkwarn { border-left:3px solid var(--amber); background:var(--hit); padding:8px 12px; border-radius:0 4px 4px 0; color:var(--ink); }
+.tkfig { padding:10px 10px 6px; }
+.tkfig figcaption { display:flex; gap:var(--s3); flex-wrap:wrap; align-items:center; padding:6px 6px 2px; color:var(--ink3); font-size:12px; }
+.tkfig figcaption .sp { flex:1; }
+.tkfig { margin:0; }
+.tkfig svg { display:block; width:100%; height:auto; }
+.tkres { width:100%; border-collapse:collapse; }
+.tkres td { padding:6px 0; border-top:1px solid var(--rule2); vertical-align:baseline; }
+.tkres tr:first-child td { border-top:0; }
+.tkres td:first-child { padding-left:16px; color:var(--ink2); }
+.tkres td small { color:var(--ink3); margin-left:4px; }
+.tkres td.v { text-align:right; font-family:var(--mono); font-size:12.5px; white-space:nowrap; color:var(--ink); padding-left:12px; }
+.tkres td.u { font-family:var(--mono); font-size:12px; color:var(--ink3); padding:6px 16px 6px 6px; white-space:nowrap; width:1%; }
+.tkres tr:hover td { background:var(--paper2); }
+.tkmeth > summary { cursor:pointer; padding:10px 16px; color:var(--ink2); display:flex; gap:8px; align-items:baseline; list-style:none; }
+.tkmeth > summary::-webkit-details-marker { display:none; }
+.tkmeth > summary b { font-weight:600; color:var(--ink); white-space:nowrap; }
+.tkmeth > summary span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.tkmeth > summary::after { content:"+"; margin-left:auto; color:var(--ink3); font-family:var(--mono); }
+.tkmeth[open] > summary::after { content:"\2212"; }
+.tkmeth dl { display:grid; grid-template-columns:max-content 1fr; gap:6px var(--s4); margin:0; padding:0 16px 14px; font-size:12px; }
+.tkmeth dt { color:var(--ink3); } .tkmeth dd { margin:0; color:var(--ink2); }
+/* The drawings. */
+.tkd { --cuA:#F0B27A; --cuB:#C9773A; --cuC:#8E4C1E; --cuE:#6E3A16; --lam:#E4E3CF; --lam2:#D8DCC4; --hatch:#A9AE8E; --sm:#2E7A4F;
+  --dim:#3C4A55; font-family:var(--f); }
+:root[data-theme="dark"] .tkd { --cuA:#F4BE8A; --cuB:#D0814A; --cuC:#9A5426; --cuE:#5E3013; --lam:#2C3328; --lam2:#333B2D; --hatch:#4A5440; --sm:#3E9A66; --dim:#B9C3CB; }
+.tkd text { font-family:var(--f); fill:var(--ink2); font-size:11px; }
+.tkd .lbl { fill:var(--ink2); font-size:11.5px; }
+.tkd .lbl tspan.m { font-family:var(--mono); fill:var(--ink); font-size:11px; }
+.tkd .cu { stroke:var(--cuE); stroke-width:.8; }
+.tkd .lam { fill:var(--lam); } .tkd .lam.b { fill:var(--lam2); }
+.tkd .sm { fill:var(--sm); opacity:.78; }
+.tkd .air { fill:none; }
+.tkd .ld { stroke:var(--ink3); stroke-width:.8; fill:none; }
+.tkd .ldot { fill:var(--ink3); }
+.tkd .dm path, .tkd .dm line { stroke:var(--dim); stroke-width:.9; fill:none; }
+.tkd .dm .ex { stroke-dasharray:3 2; opacity:.7; }
+.tkd .dm polygon { fill:var(--dim); }
+.tkd .dm rect { fill:var(--field); opacity:.92; }
+.tkd .dm text { fill:var(--ink); font-size:11.5px; font-weight:600; }
+.tkd .dm text tspan { font-family:var(--mono); font-weight:400; font-size:11px; fill:var(--ink2); }
+.tkd .dm.hl path, .tkd .dm.hl line { stroke:var(--blue); stroke-width:1.6; }
+.tkd .dm.hl polygon { fill:var(--blue); }
+.tkd .dm.hl text, .tkd .dm.hl text tspan { fill:var(--blue); }
+.tkd .dm { cursor:default; }
+.tkd .gridbg { fill:url(#tkdots); }
+.tkd .hole { fill:var(--field); }
+.tkd .heat { pointer-events:none; }
+.tkd .wire { stroke:var(--ink); stroke-width:1.4; fill:none; stroke-linecap:round; stroke-linejoin:round; }
+.tkd .part { stroke:var(--ink); stroke-width:1.4; fill:var(--field); }
+.tkd .node { fill:var(--ink); }
+.tkd .acc { stroke:var(--blue); fill:none; stroke-width:1.4; }
+.tkd .accf { fill:var(--blue); }
+.tkchart text { font:10.5px var(--mono); fill:var(--ink3); }
+.tkchart .ax { stroke:var(--rule); } .tkchart .gr { stroke:var(--rule2); } .tkchart .gr2 { stroke:var(--rule2); stroke-dasharray:2 3; opacity:.7; }
+.tkchart .ln { fill:none; stroke:var(--blue); stroke-width:1.8; stroke-linejoin:round; }
+.tkchart .ttl { font:600 11px var(--f); fill:var(--ink2); }
+@media (min-width: 821px) { #app[data-mode="calc"] { grid-template-columns:0 1fr 0; } #app[data-mode="calc"] #side, #app[data-mode="calc"] #nav { display:none; } }
 /* Features and Simulation: wide panes of cards. */
 @media (min-width: 821px) { #app[data-mode="features"], #app[data-mode="sim"] { grid-template-columns:0 1fr 300px; } #app[data-mode="features"] #nav, #app[data-mode="sim"] #nav { display:none; } }
 .ftgrid { grid-template-columns:repeat(auto-fill, minmax(400px, 1fr)); margin-bottom:var(--s4); }
@@ -2309,8 +2416,12 @@ async function openBoard(file) {
 // The PCB toolkit (eda_agent.engineering.toolkit): the server declares each
 // calculator's inputs, so the forms here are built from that and a new
 // calculator needs nothing on this page. A result is asked for as you type.
+// The drawings are engineering drawings: impedance structures are drawn
+// from the cross-section the field solver meshed, the rest from the inputs,
+// with dimension lines that name the input they come from.
 const TK = {cat: null, name: store.get("wb.tk.name", "microstrip"), vals: store.get("wb.tk.vals", {}),
-            res: null, busy: false, seq: 0, timer: 0, filter: "", board: null, layer: 0, filled: {}};
+            res: null, busy: false, seq: 0, timer: 0, filter: "", board: null, layer: 0, filled: {},
+            open: store.get("wb.tk.open", {}), hl: ""};
 function tkAll() { return TK.cat ? TK.cat.groups.flatMap(g => g.calculators) : []; }
 function tkCalc() { return tkAll().find(c => c.name === TK.name) || tkAll()[0] || null; }
 function tkVal(c, i) {
@@ -2347,95 +2458,530 @@ function calcRun(delay) {
     TK.busy = false; TK.res = r; paintCalcOut();
   }, delay);
 }
+
+/* ---- inputs: the value of an input, in metres for a length ---- */
+const TK_LEN = {m: 1, cm: 1e-2, mm: 1e-3, um: 1e-6, "µm": 1e-6, mil: 25.4e-6, in: 25.4e-3, oz: 35e-6};
+function tkIn(c, key) { return c.inputs.find(x => x.key === key && tkShown(c, x)); }
+function tkNum(c, key) {
+  const i = tkIn(c, key); if (!i) return NaN;
+  const v = tkVal(c, i), n = parseFloat(String(v.v).replace(",", "."));
+  return i.kind === "length" ? n * (TK_LEN[v.u || i.unit] || NaN) : n;
+}
+function tkOpt(c, key) { const i = tkIn(c, key); return i ? String(tkVal(c, i).v) : ""; }
+function tkTxt(c, key) { const i = tkIn(c, key); if (!i) return ""; const v = tkVal(c, i); return (String(v.v).trim() + " " + (v.u || "")).trim(); }
+
+/* The letter a drawing gives an input, shown beside the input too. */
+const TK_SYM = {w: "W", s: "S", h: "H", h1: "H1", h2: "H2", h_layer: "H2", t: "T", g: "G", cover: "C", hole: "D",
+                pad: "Dp", antipad: "Da", length: "L", pitch: "P", a: "A", b: "B", d: "d", ring: "AR",
+                clearance: "Cl", depth: "Z", plane_distance: "Hp", board_thickness: "Tb", ball: "Ø", r1: "R1", r2: "R2",
+                load: "RL", vin: "Vin", vs: "Vs", vf: "Vf"};
+function tkSym(c, key) {
+  if (c.name === "dual_stripline" && key === "h2") return "H3";
+  if (c.name === "crosstalk" && key === "h" && tkOpt(c, "structure") === "stripline") return "H1";
+  return TK_SYM[key] || "";
+}
+const TK_SEC = ["impedance", "pairs"];
+function tkFigKeys(c) {
+  if (TK_SEC.includes(c.group) || c.name === "crosstalk")
+    return c.name === "width_for_impedance" || c.name === "laminate_er" ? [] : ["w", "s", "h", "h1", "h2", "h_layer", "t", "g", "cover"];
+  return ({trace_current: ["w", "t", "depth", "plane_distance", "board_thickness"], conductor_properties: ["w", "t"], fusing_current: ["w", "t"],
+           via_properties: ["hole", "pad", "antipad", "length"], via_pair: ["hole", "pitch", "antipad", "length"],
+           plane_pair: ["a", "b", "d"], padstack: ["hole"], bga_land: ["pitch"], conductor_to_pad: ["pitch", "pad"],
+           voltage_divider: ["vin", "r1", "r2", "load"], led_resistor: ["vs", "vf"]})[c.name] || [];
+}
+
+/* Inputs fall into groups by what they describe; a calculator with one
+   group shows no headings. Roughness and the board around a hot trace
+   fold away, with the choice they hold shown when folded. */
+const TK_GRP_OF = {solve_for: "cfg", structure: "cfg", kind: "cfg", shape: "cfg", path: "cfg", fraction: "cfg", layer: "cfg",
+  fill: "cfg", grounded: "cfg", shielded: "cfg", collapsing: "cfg", solder_mask_defined: "cfg", environment: "cfg",
+  er: "mat", er2: "mat", tand: "mat", f_spec: "mat", mask_er: "mat", er_eff: "mat",
+  roughness: "rough", rq: "rough", huray_radius: "rough", huray_sr: "rough",
+  laminate: "board", k_xy: "board", k_z: "board", planes: "board", plane_distance: "board", plane_copper: "board",
+  board_width: "board", board_length: "board", orientation: "board", airflow: "board", ambient: "board", mask: "board",
+  board_thickness: "board", method: "solver"};
+const TK_GRP_ORDER = ["cfg", "geo", "mat", "op", "rough", "board", "solver"];
+const TK_FOLD = ["rough", "board"];
+function tkGroupOf(i) { return TK_GRP_OF[i.key] || (i.kind === "length" ? "geo" : "op"); }
 function tkField(c, i) {
   const v = tkVal(c, i), id = "tk_" + i.key, tip = i.help ? ` title="${esc(i.help)}"` : "";
-  const cls = "tkrow" + (TK.filled[c.name + "." + i.key] ? " filled" : "");
+  const sym = tkFigKeys(c).includes(i.key) ? tkSym(c, i.key) : "";
+  const cls = "tkrow" + (TK.filled[c.name + "." + i.key] ? " filled" : "") + (TK.hl === i.key ? " hl" : "");
   let body;
-  if (i.kind === "choice") body = `<span class="wide"><select id="${id}" data-tk="${esc(i.key)}">${i.choices.map(o => `<option value="${esc(o.value)}"${String(v.v) === o.value ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select></span>`;
-  else if (i.kind === "bool") body = `<span class="wide"><input type="checkbox" id="${id}" data-tk="${esc(i.key)}"${v.v === true || v.v === "true" ? " checked" : ""}></span>`;
-  else if (i.kind === "choice_text") body = `<span class="wide"><input type="text" id="${id}" data-tk="${esc(i.key)}" value="${esc(v.v)}" autocomplete="off"></span>`;
+  if (i.kind === "choice") body = `<select id="${id}" data-tk="${esc(i.key)}">${i.choices.map(o => `<option value="${esc(o.value)}"${String(v.v) === o.value ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
+  else if (i.kind === "bool") body = `<span class="chk"><input type="checkbox" id="${id}" data-tk="${esc(i.key)}"${v.v === true || v.v === "true" ? " checked" : ""}></span>`;
+  else if (i.kind === "choice_text") body = `<input type="text" id="${id}" data-tk="${esc(i.key)}" value="${esc(v.v)}" autocomplete="off">`;
   else {
     const units = i.units || [], un = units.length > 1
       ? `<select data-tku="${esc(i.key)}" aria-label="${esc(i.label)}">${units.map(u => `<option${u === String(v.u) ? " selected" : ""}>${esc(u)}</option>`).join("")}</select>`
       : `<span class="u">${esc(v.u || "")}</span>`;
-    body = `<input type="text" inputmode="decimal" id="${id}" data-tk="${esc(i.key)}" value="${esc(v.v)}" autocomplete="off">${un}`;
+    body = `<span class="tkin${units.length > 1 || v.u ? "" : " plain"}"><input type="text" inputmode="decimal" id="${id}" data-tk="${esc(i.key)}" value="${esc(v.v)}" autocomplete="off">${un}</span>`;
   }
-  return `<div class="${cls}"${tip}><label for="${id}">${esc(i.label)}</label>${body}</div>`;
+  return `<div class="${cls}" data-k="${esc(i.key)}"${tip}><label for="${id}">${sym ? `<span class="sym">${esc(sym)}</span>` : ""}${esc(i.label)}</label>${body}</div>`;
 }
 function tkForm() {
   const c = tkCalc(); if (!c) return "";
+  const shown = c.inputs.filter(i => tkShown(c, i)), by = {};
+  for (const i of shown) (by[tkGroupOf(i)] = by[tkGroupOf(i)] || []).push(i);
+  const keys = TK_GRP_ORDER.filter(k => by[k]), one = keys.length < 2;
+  const name = k => T({cfg: "Configuration", geo: "Geometry", mat: "Material", op: "Operating point", rough: "Copper roughness", board: "Board and surroundings", solver: "Solver"}[k]);
+  return `<form class="tkform" autocomplete="off">${keys.map(k => {
+    const rows = by[k].map(i => tkField(c, i)).join("");
+    if (one) return `<div class="tkgrp">${rows}</div>`;
+    if (!TK_FOLD.includes(k)) return `<div class="tkgrp"><h4>${esc(name(k))}</h4>${rows}</div>`;
+    const first = by[k].find(i => i.kind === "choice"), open = TK.open[k] || by[k].some(i => TK.filled[c.name + "." + i.key]);
+    const peek = first ? (first.choices.find(o => o.value === String(tkVal(c, first).v)) || {}).label || "" : "";
+    return `<details class="tkgrp"${open ? " open" : ""}><summary data-tkgrp="${k}">${esc(name(k))}<small>${esc(peek)}</small></summary>${rows}</details>`;
+  }).join("")}</form>`;
+}
+function tkHead() {
+  const c = tkCalc(); if (!c) return "";
+  const grp = TK.cat.groups.find(g => g.calculators.includes(c)) || {key: "", title: ""};
   const usesBoard = c.inputs.some(i => i.prefill && /^(stackup|board)\./.test(i.prefill));
   const B = TK.board;
-  const boardRow = !usesBoard ? "" : `<div class="tkboard"><button type="button" data-tkboard="read">${esc(T("Fill from the board"))}</button>${
+  const status = T({exact: "Exact", solver: "Field solver", published: "Published formula", estimate: "Estimate"}[c.status] || "Published formula");
+  const boardRow = !usesBoard ? "" : `<button type="button" data-tkboard="read">${TK_ICON.board}${esc(T("Fill from the board"))}</button>${
     B && B.ok ? `<select data-tklayer aria-label="${esc(T("Layer"))}">${B.layers.map((l, n) => `<option value="${n}"${n === TK.layer ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select>`
-    : B && B.reading ? `<span class="hint"><span class="spin"></span> ${esc(T("Reading the board's layer stack"))}</span>`
-    : B ? `<span class="bad">${esc(B.reason || "")}</span>` : ""}</div>`;
-  return `<form class="tkform" autocomplete="off"><h3>${esc(c.title)}<span class="sp"></span><button type="button" class="quiet" data-tkreset="1">${esc(T("Reset"))}</button></h3>
-    <p class="hint">${esc(c.summary)}</p>${boardRow}${c.inputs.filter(i => tkShown(c, i)).map(i => tkField(c, i)).join("")}</form>`;
+    : B && B.reading ? `<p class="hint"><span class="spin"></span> ${esc(T("Reading the board's layer stack"))}</p>`
+    : B ? `<p class="bad">${esc(B.reason || "")}</p>` : ""}`;
+  return `<header class="tkhead"><div class="ttl"><div class="tkcrumb">${TK_ICON[grp.key] || ""}${esc(grp.title)}</div>
+    <h2>${esc(c.title)}<span class="tkbadge ${esc(c.status)}">${esc(status)}</span></h2><p>${esc(c.summary)}</p></div>
+    <div class="tkacts">${boardRow}<button type="button" data-tkcopy="1" title="${esc(T("Copy results"))}">${TK_ICON.copy}${esc(T("Copy"))}</button><button type="button" data-tkreset="1">${TK_ICON.reset}${esc(T("Reset"))}</button></div></header>`;
 }
-function tkSection(sec) {
-  // The solved cross-section, to scale across and exaggerated in height
-  // where the copper would otherwise be a hairline.
-  const sig = sec.metals.filter(m => m.net >= 0); if (!sig.length) return "";
-  const ys = sec.dielectrics.flatMap(d => [d.y0, d.y1]).concat(sec.metals.flatMap(m => [m.y0, m.y1]));
-  const y0 = sec.ground_bottom != null ? sec.ground_bottom : Math.min(...ys), y1 = sec.ground_top != null ? sec.ground_top : Math.max(...ys);
-  const H = (y1 - y0) || 1, cx0 = Math.min(...sig.map(m => m.x0)), cx1 = Math.max(...sig.map(m => m.x1));
-  const span = Math.max((cx1 - cx0) * 1.5 + 3 * H, 5 * H), mid = (cx0 + cx1) / 2, xa = mid - span / 2;
-  const W = 520, pad = 14, k = (W - 2 * pad) / span, plane = 5, air = sec.ground_top == null ? 22 : 0;
-  const hh = Math.max(H * k, 70), ky = hh / H, top = pad + air + (sec.ground_top != null ? plane : 0);
-  const X = x => pad + (x - xa) * k, Y = y => top + (y1 - y) * ky;
-  const clip = (a, b) => [Math.max(a, xa), Math.min(b, xa + span)];
-  let g = "";
-  for (const d of sec.dielectrics) g += `<rect x="${pad}" y="${Y(d.y1)}" width="${W - 2 * pad}" height="${(d.y1 - d.y0) * ky}" fill="var(--mask)" opacity="${d.er > 1 ? .22 : 0}"/><text x="${W - pad - 4}" y="${Y(d.y1) + 11}" text-anchor="end">Er ${d.er.toFixed(2)}</text>`;
-  if (sec.ground_bottom != null) g += `<rect x="${pad}" y="${Y(y0)}" width="${W - 2 * pad}" height="${plane}" fill="var(--amber)"/>`;
-  if (sec.ground_top != null) g += `<rect x="${pad}" y="${Y(y1) - plane}" width="${W - 2 * pad}" height="${plane}" fill="var(--amber)"/>`;
-  for (const m of sec.metals) {
-    const [a, b] = clip(m.x0, m.x1), [ta, tb] = clip(m.xt0, m.xt1); if (b <= a) continue;
-    const yb = Y(m.y0), yt = Math.min(Y(m.y1), yb - 2);
-    g += `<polygon points="${X(a)},${yb} ${X(b)},${yb} ${X(tb)},${yt} ${X(ta)},${yt}" fill="${m.net >= 0 ? "var(--red)" : "var(--amber)"}"/>`;
+
+/* ---- drawing primitives: pixels, arrows, dimension lines, labels ---- */
+const TK_ICON = (() => {
+  const s = d => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  return {
+    conductor: s('<rect x="1.5" y="6" width="13" height="4" rx=".5"/><path d="M4.5 8h6M9 6.6 10.5 8 9 9.4"/>'),
+    impedance: s('<path d="M1.5 13.5h13M1.5 2.5h13"/><rect x="5.5" y="6.5" width="5" height="2.5" rx=".3"/>'),
+    pairs: s('<path d="M1.5 13.5h13"/><rect x="2.5" y="8" width="4" height="2.5" rx=".3"/><rect x="9.5" y="8" width="4" height="2.5" rx=".3"/>'),
+    via: s('<path d="M1.5 4h4M10.5 4h4M1.5 12h4M10.5 12h4M6 3v10M10 3v10M1.5 8h3M11.5 8h3"/>'),
+    plane: s('<path d="M2 5.5 6 3h8l-4 2.5zM2 11 6 8.5h8L10 11z"/>'),
+    crosstalk: s('<path d="M1.5 4.5h13M1.5 11.5h13"/><path d="M6 6.5 7 8l1-1.5L9 8l1-1.5" stroke-width="1"/>'),
+    signal: s('<path d="M1 11.5h3v-7h4v7h4v-7h3"/>'),
+    thermal: s('<path d="M6.5 9.6V3a1.5 1.5 0 0 1 3 0v6.6a3 3 0 1 1-3 0z"/><path d="M8 7v4.5"/>'),
+    passives: s('<path d="M1 8h3M12 8h3"/><rect x="4" y="5.5" width="8" height="5" rx=".5"/>'),
+    layout: s('<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/>'),
+    reference: s('<rect x="1.5" y="5" width="13" height="6" rx=".8"/><path d="M4.5 5v2.5M7.5 5v3.5M10.5 5v2.5"/>'),
+    search: s('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/>'),
+    copy: s('<rect x="5" y="5" width="9" height="9" rx="1"/><path d="M11 5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h2"/>'),
+    reset: s('<path d="M2.5 8a5.5 5.5 0 1 0 1.7-4"/><path d="M2.5 2.5v3h3"/>'),
+    board: s('<path d="M1.5 5h13M1.5 8h13M1.5 11h13"/><path d="M5 2.5v2.5M11 11v2.5"/>')};
+})();
+const tkF = v => Math.round(v * 10) / 10;
+function tkArrow(x, y, dir) {
+  const s = 7, w = 2.6;
+  const p = {r: [[x, y], [x - s, y - w], [x - s, y + w]], l: [[x, y], [x + s, y - w], [x + s, y + w]],
+             d: [[x, y], [x - w, y - s], [x + w, y - s]], u: [[x, y], [x - w, y + s], [x + w, y + s]]}[dir];
+  return `<polygon points="${p.map(q => q.map(tkF).join(",")).join(" ")}"/>`;
+}
+function tkTW(sym, val) { return sym.length * 7.2 + (val ? val.length * 6.7 + 6 : 0) + 8; }
+function tkTag(x, y, sym, val, anchor) {
+  // A dimension's text: the letter bold, the value in the input's unit.
+  const w = tkTW(sym, val), x0 = anchor === "end" ? x - w : anchor === "start" ? x : x - w / 2;
+  return `<rect x="${tkF(x0)}" y="${tkF(y - 11)}" width="${tkF(w)}" height="15" rx="2"/><text x="${tkF(x0 + 4)}" y="${tkF(y)}">${esc(sym)}${val ? `<tspan dx="5">${esc(val)}</tspan>` : ""}</text>`;
+}
+function tkDimH(x0, x1, y, ext, sym, val, key, row) {
+  let g = ext.map(([x, yo]) => `<line class="ex" x1="${tkF(x)}" x2="${tkF(x)}" y1="${tkF(yo)}" y2="${tkF(yo > y ? y - 4 : y + 4)}"/>`).join("");
+  const w = tkTW(sym, val), fits = x1 - x0 >= 18;
+  g += fits ? `<line x1="${tkF(x0)}" x2="${tkF(x1)}" y1="${y}" y2="${y}"/>${tkArrow(x0, y, "l")}${tkArrow(x1, y, "r")}`
+            : `<line x1="${tkF(x0 - 12)}" x2="${tkF(x1 + 12)}" y1="${y}" y2="${y}"/>${tkArrow(x0, y, "r")}${tkArrow(x1, y, "l")}`;
+  const r = row != null ? row : x1 - x0 >= w + 4 ? 0 : 1, cx = (x0 + x1) / 2;
+  if (r) g += `<line x1="${tkF(cx)}" x2="${tkF(cx)}" y1="${tkF(y - 15 * r - 2)}" y2="${tkF(y - 3)}" style="stroke-dasharray:1 2"/>`;
+  g += tkTag(cx, y - 5 - 15 * r, sym, val, "middle");
+  return `<g class="dm" data-k="${esc(key)}">${g}</g>`;
+}
+function tkDimV(x, y0, y1, ext, sym, val, key, side) {
+  // y0 above y1 (pixels). The text sits left of the line unless side is "r".
+  let g = ext.map(([xo, yy]) => `<line class="ex" x1="${tkF(xo)}" x2="${tkF(xo > x ? x - 4 : x + 4)}" y1="${tkF(yy)}" y2="${tkF(yy)}"/>`).join("");
+  g += y1 - y0 >= 18 ? `<line x1="${x}" x2="${x}" y1="${tkF(y0)}" y2="${tkF(y1)}"/>${tkArrow(x, y0, "u")}${tkArrow(x, y1, "d")}`
+                     : `<line x1="${x}" x2="${x}" y1="${tkF(y0 - 12)}" y2="${tkF(y1 + 12)}"/>${tkArrow(x, y0, "d")}${tkArrow(x, y1, "u")}`;
+  g += side === "r" ? tkTag(x + 7, (y0 + y1) / 2 + 4, sym, val, "start") : tkTag(x - 7, (y0 + y1) / 2 + 4, sym, val, "end");
+  return `<g class="dm" data-k="${esc(key)}">${g}</g>`;
+}
+function tkDim(c, key) { return [tkSym(c, key) || key, tkTxt(c, key), key]; }
+function tkDefs() {
+  return `<defs><linearGradient id="tkcu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--cuA)"/><stop offset=".45" style="stop-color:var(--cuB)"/><stop offset="1" style="stop-color:var(--cuC)"/></linearGradient>
+    <linearGradient id="tkcuh" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--cuC)"/><stop offset=".5" style="stop-color:var(--cuA)"/><stop offset="1" style="stop-color:var(--cuC)"/></linearGradient>
+    <pattern id="tkhatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" style="stroke:var(--hatch)" stroke-width="1"/></pattern>
+    <pattern id="tkdots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".9" style="fill:var(--rule)"/></pattern>
+    <linearGradient id="tkfadeg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".06" stop-color="#fff"/><stop offset=".94" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <mask id="tkfade" maskContentUnits="objectBoundingBox"><rect width="1" height="1" fill="url(#tkfadeg)"/></mask>
+    <radialGradient id="tkheat"><stop offset="0" style="stop-color:var(--red)" stop-opacity=".55"/><stop offset=".55" style="stop-color:var(--amber)" stop-opacity=".22"/><stop offset="1" style="stop-color:var(--amber)" stop-opacity="0"/></radialGradient></defs>`;
+}
+function tkSvg(w, h, body, label) {
+  return `<svg class="tkd" viewBox="0 0 ${tkF(w)} ${tkF(h)}" role="img" aria-label="${esc(label)}">${tkDefs()}<rect class="gridbg" width="100%" height="100%" opacity=".55"/>${body}</svg>`;
+}
+function tkSlab(x0, y0, x1, y1, alt) {
+  return `<rect class="lam${alt ? " b" : ""}" x="${tkF(x0)}" y="${tkF(y0)}" width="${tkF(x1 - x0)}" height="${tkF(y1 - y0)}"/><rect x="${tkF(x0)}" y="${tkF(y0)}" width="${tkF(x1 - x0)}" height="${tkF(y1 - y0)}" fill="url(#tkhatch)" opacity=".6"/>`;
+}
+function tkCu(x0, y0, x1, y1, grad) { return `<rect class="cu" x="${tkF(x0)}" y="${tkF(y0)}" width="${tkF(x1 - x0)}" height="${tkF(y1 - y0)}" fill="url(#${grad || "tkcu"})"/>`; }
+function tkCallouts(items, xLead, xText, yMin, yMax) {
+  // Labels in a column to the right, each with a leader to its layer,
+  // pushed apart so that thin layers do not stack their text.
+  const L = items.slice().sort((a, b) => a.y - b.y), gap = 17;
+  for (let n = 0; n < L.length; n++) L[n].ty = Math.max(L[n].y, n ? L[n - 1].ty + gap : yMin);
+  for (let n = L.length - 1; n >= 0; n--) L[n].ty = Math.min(L[n].ty, n < L.length - 1 ? L[n + 1].ty - gap : yMax);
+  return L.map(it => `<circle class="ldot" cx="${tkF(it.x || xLead)}" cy="${tkF(it.y)}" r="2"/><path class="ld" d="M${tkF(it.x || xLead)} ${tkF(it.y)}H${tkF(xText - 14)}L${tkF(xText - 6)} ${tkF(it.ty)}H${tkF(xText - 2)}"/><text class="lbl" x="${tkF(xText)}" y="${tkF(it.ty + 4)}">${esc(it.t)}${it.m ? `<tspan class="m" dx="6">${esc(it.m)}</tspan>` : ""}</text>`).join("");
+}
+const tkEr = er => "εr " + er.toFixed(2);
+
+/* ---- the cross-section the solver meshed, drawn and dimensioned ---- */
+function tkSection(sec, c) {
+  const M = sec.metals, sig = M.filter(m => m.net >= 0); if (!sig.length) return null;
+  const D = sec.dielectrics, coats = sec.coatings || [], gb = sec.ground_bottom, gt = sec.ground_top, tol = 1e-9;
+  const yb = gb != null ? gb : Math.min(...D.map(d => d.y0));
+  const dTop = Math.max(...D.map(d => d.y1));
+  let ytop = Math.max(dTop, ...M.map(m => m.y1));
+  for (const k of coats) ytop = Math.max(ytop, k.y + k.t, ...M.filter(m => Math.abs(m.y0 - k.y) < tol).map(m => m.y1 + k.t));
+  if (gt != null) ytop = gt;
+  const Hs = (ytop - yb) || 1e-4;
+  const sx0 = Math.min(...sig.map(m => m.x0)), sx1 = Math.max(...sig.map(m => m.x1)), sw = sx1 - sx0;
+  const span = sw + 2 * Math.max(1.5 * Hs, 0.38 * sw), xa = (sx0 + sx1) / 2 - span / 2, xb = xa + span;
+  const VW = 780, L0 = 24, R0 = VW - 168, kx = (R0 - L0) / span;
+  const ky = Math.min(Math.max(kx, 160 / Hs), 240 / Hs), plane = 9;
+  const top = 78 + (gt != null ? plane : 12);
+  const X = x => L0 + (x - xa) * kx, Y = y => top + (ytop - y) * ky;
+  const yBot = Y(yb), VH = yBot + (gb != null ? plane : 0) + 22;
+  const ghost = c.name === "dual_stripline" ? {y0: sig[0].y1 + tkNum(c, "h_layer"), t: sig[0].y1 - sig[0].y0} : null;
+  let lay = "", call = [];
+  // Laminate, one tone per dielectric so that a change of Er shows.
+  D.forEach((d, n) => {
+    lay += tkSlab(X(xa), Y(d.y1), X(xb), Y(d.y0), n % 2);
+    call.push({y: (Y(d.y1) + Y(d.y0)) / 2, t: T("Dielectric"), m: tkEr(d.er)});
+  });
+  if (gb != null) { lay += tkCu(X(xa), yBot, X(xb), yBot + plane); call.push({y: yBot + plane / 2, t: T("Reference plane")}); }
+  if (gt != null) { lay += tkCu(X(xa), Y(gt) - plane, X(xb), Y(gt)); call.push({y: Y(gt) - plane / 2, t: T("Reference plane")}); }
+  // Solder mask follows the copper it covers.
+  for (const k of coats) {
+    const tp = Math.max(k.t * ky, 3), tx = Math.max(k.t * kx, 3);
+    lay += `<rect class="sm" x="${tkF(X(xa))}" y="${tkF(Y(k.y) - tp)}" width="${tkF(X(xb) - X(xa))}" height="${tkF(tp)}"/>`;
+    for (const m of M.filter(m => Math.abs(m.y0 - k.y) < tol)) {
+      const yb0 = Y(m.y0), yt0 = Math.min(Y(m.y1), yb0 - 5) - tp;
+      lay += `<polygon class="sm" points="${tkF(X(m.x0) - tx)},${tkF(yb0)} ${tkF(X(m.x1) + tx)},${tkF(yb0)} ${tkF(X(m.xt1) + tx)},${tkF(yt0)} ${tkF(X(m.xt0) - tx)},${tkF(yt0)}"/>`;
+    }
+    call.push({y: Y(k.y) - tp / 2, t: T("Solder mask"), m: tkEr(k.er)});
   }
-  return `<svg viewBox="0 0 ${W} ${top + hh + plane + pad}" role="img" aria-label="${esc(T("Cross-section"))}">${g}</svg>`;
+  if (ghost && isFinite(ghost.y0)) {
+    const g0 = Y(ghost.y0), g1 = Math.min(Y(ghost.y0 + ghost.t), g0 - 5);
+    lay += `<rect x="${tkF(X(sig[0].x0))}" y="${tkF(g1)}" width="${tkF(X(sig[0].x1) - X(sig[0].x0))}" height="${tkF(g0 - g1)}" fill="none" style="stroke:var(--cuB)" stroke-dasharray="4 3"/>`;
+    call.push({y: (g0 + g1) / 2, x: X(sig[0].x1) - 2, t: T("Other signal layer")});
+  }
+  for (const m of M) {
+    const a = Math.max(m.x0, xa), b = Math.min(m.x1, xb), ta = Math.max(m.xt0, xa), tb = Math.min(m.xt1, xb); if (b <= a) continue;
+    const y0 = Y(m.y0), y1 = Math.min(Y(m.y1), y0 - 5);
+    lay += `<polygon class="cu" fill="url(#tkcu)" points="${tkF(X(a))},${tkF(y0)} ${tkF(X(b))},${tkF(y0)} ${tkF(X(tb))},${tkF(y1)} ${tkF(X(ta))},${tkF(y1)}"/>`;
+  }
+  const gnds = M.filter(m => m.net < 0 && (gb == null || m.y0 > yb + tol));
+  if (gnds.length) { const m = gnds.find(m => m.x0 > sx1) || gnds[0]; call.push({y: (Y(m.y0) + Y(m.y1)) / 2, x: Math.min(X(m.x1), X(xb)) - 34, t: T("Coplanar ground")}); }
+  if (gt == null) call.push({y: top - 12, x: X(xb) - 34, t: T("Air"), m: tkEr(1)});
+  // Dimensions: widths and gaps in one chain above, heights in one chain
+  // on the left, the copper thickness on the right of the last trace.
+  let dims = "";
+  const row = sig.slice().sort((p, q) => p.x0 - q.x0);
+  const stacked = row.length > 1 && row[1].x0 < row[0].x1;
+  const lineUp = stacked ? [row.slice().sort((p, q) => q.y1 - p.y1)[0]] : row;
+  const chainY = (gt != null ? Y(gt) - plane : top - 14) - 22;
+  const seg = [];
+  const lg = gnds.filter(m => m.x1 <= lineUp[0].x0 + tol && Math.abs(m.y0 - lineUp[0].y0) < tol).sort((p, q) => q.x1 - p.x1)[0];
+  const rg = gnds.filter(m => m.x0 >= lineUp[lineUp.length - 1].x1 - tol && Math.abs(m.y0 - lineUp[0].y0) < tol).sort((p, q) => p.x0 - q.x0)[0];
+  if (lg && tkIn(c, "g")) seg.push([lg.x1, lineUp[0].x0, "g", lg]);
+  lineUp.forEach((m, n) => { if (n) seg.push([lineUp[n - 1].x1, m.x0, "s", m]); seg.push([m.x0, m.x1, "w", m, n > 0]); });
+  if (rg && tkIn(c, "g")) seg.push([lineUp[lineUp.length - 1].x1, rg.x0, "g", rg, true]);
+  const rows = [[], [], [], []];
+  for (const [a, b, key, m, quiet] of seg) {
+    const [sym, val] = tkDim(c, key), v = quiet ? "" : val, w = tkTW(sym, v), cx = (X(a) + X(b)) / 2;
+    const ext = [[X(a), Math.min(Y(m.y1), Y(m.y0) - 5) - 2], [X(b), Math.min(Y(m.y1), Y(m.y0) - 5) - 2]];
+    // Each label takes the lowest row where it neither leaves its gap
+    // (row 0 only) nor overlaps a label already placed.
+    let r = X(b) - X(a) >= w + 4 ? 0 : 1;
+    while (r < 3 && rows[r].some(([p, q]) => cx - w / 2 < q + 4 && cx + w / 2 > p - 4)) r++;
+    rows[r].push([cx - w / 2, cx + w / 2]);
+    dims += tkDimH(X(a), X(b), chainY, ext, sym, v, key, r);
+  }
+  // The height chain.
+  const vx = X(sx0) - 30, levels = [];
+  const layers = sig.slice().sort((p, q) => p.y0 - q.y0).filter((m, n, A) => !n || Math.abs(m.y0 - A[n - 1].y0) > tol);
+  if (ghost && isFinite(ghost.y0)) layers.push({y0: ghost.y0, y1: ghost.y0 + ghost.t});
+  const vkeys = {embedded_microstrip: ["h"], edge_coupled_embedded: ["h"], stripline: ["h1", "h2"], edge_coupled_stripline: ["h1", "h2"],
+                 broadside_coupled_stripline: ["h1", "s", "h2"], dual_stripline: ["h1", "h_layer", "h2"],
+                 crosstalk: gt != null ? ["h", "h2"] : ["h"]}[c.name] || ["h"];
+  let prev = yb;
+  layers.forEach((m, n) => { levels.push([prev, m.y0, vkeys[n]]); prev = m.y1; });
+  if (gt != null) levels.push([prev, gt, vkeys[layers.length]]);
+  for (const [a, b, key] of levels) {
+    if (!key || b - a <= tol) continue;
+    const [sym, val] = tkDim(c, key);
+    dims += tkDimV(vx, Y(b), Y(a), [[X(sx0) - 2, Y(b)], [X(sx0) - 2, Y(a)]].filter(([, yy]) => yy !== yBot), sym, val, key);
+  }
+  if (tkIn(c, "cover")) {
+    const m = layers[0], [sym, val] = tkDim(c, "cover");
+    dims += tkDimV(vx - 0, Y(dTop), Y(m.y0), [[X(sx0) - 2, Y(m.y0)]], sym, val, "cover").replace('data-k="cover"', 'data-k="cover" transform="translate(-' + tkF(tkTW(sym, val) + 22) + ' 0)"');
+  }
+  const last = lineUp[lineUp.length - 1], tY0 = Y(last.y0), tY1 = Math.min(Y(last.y1), tY0 - 5);
+  if (tkIn(c, "t")) { const [sym, val] = tkDim(c, "t"); dims += tkDimV(X(last.x1) + 14 + (rg ? 0 : 0), tY1, tY0, [[X(last.x1) + 2, tY0], [X(last.xt1) + 2, tY1]], sym, val, "t", "r"); }
+  const body = `<g mask="url(#tkfade)">${lay}</g>${tkCallouts(call, X(xb) - 34, R0 + 26, 14, VH - 8)}${dims}`;
+  const ratio = ky / kx;
+  return {svg: tkSvg(VW, VH, body, T("Cross-section")), cap: T("Cross-section") + " · " + (ratio > 1.15 ? T("vertical scale {0}:1", ratio.toFixed(ratio < 10 ? 1 : 0)) : T("drawn to scale"))};
 }
-function tkCurve(cv) {
-  const W = 520, Hh = 190, l = 46, b = 22, lx = v => cv.log_x ? Math.log10(v) : v, ly = v => cv.log_y ? Math.log10(Math.max(v, 1e-12)) : v;
-  const xs = cv.x.map(lx), ys = cv.y.map(ly), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.floor(Math.min(...ys)), y1 = Math.ceil(Math.max(...ys));
-  const X = v => l + (v - x0) / ((x1 - x0) || 1) * (W - l - 8), Y = v => 8 + (y1 - v) / ((y1 - y0) || 1) * (Hh - b - 8);
+/* A cross-section built from the inputs, for calculators that do not
+   solve one: crosstalk and the effective Er. */
+function tkSynth(c) {
+  const w = tkNum(c, "w"), h = tkNum(c, "h"), t = tkNum(c, "t"); if (![w, h, t].every(v => v > 0)) return null;
+  const er = tkNum(c, "er") || 4.2, metal = (x0, y0, net) => ({x0, x1: x0 + w, xt0: x0, xt1: x0 + w, y0, y1: y0 + t, net});
+  if (c.name === "crosstalk") {
+    const s = tkNum(c, "s"); if (!(s > 0)) return null;
+    if (tkOpt(c, "structure") === "stripline") {
+      const h2 = tkNum(c, "h2") || h;
+      return {metals: [metal(-s / 2 - w, h, 0), metal(s / 2, h, 1)], dielectrics: [{y0: 0, y1: h + t + h2, er}], coatings: [], ground_bottom: 0, ground_top: h + t + h2};
+    }
+    return {metals: [metal(-s / 2 - w, h, 0), metal(s / 2, h, 1)], dielectrics: [{y0: 0, y1: h, er}], coatings: [], ground_bottom: 0, ground_top: null};
+  }
+  return {metals: [metal(-w / 2, h, 0)], dielectrics: [{y0: 0, y1: h, er}], coatings: [], ground_bottom: 0, ground_top: null};
+}
+
+/* ---- drawings from the inputs, for the other calculators ---- */
+function tkFigTrace(c) {
+  // The trace in its board, outer or inner layer, with its planes.
+  const VW = 780, L0 = 120, R0 = VW - 190, cx = (L0 + R0) / 2, inner = tkOpt(c, "layer") === "internal";
+  const hasBoard = !!tkIn(c, "board_thickness"), bT = hasBoard ? 150 : 84, top = 70, yb = top + bT;
+  const tw = 170, th = 12, x0 = cx - tw / 2, x1 = cx + tw / 2;
+  const ty1 = inner ? top + 42 : top - th, ty0 = ty1 + th;
+  const planes = tkOpt(c, "planes"), pd = 30;
+  let g = tkSlab(L0, top, R0, yb), call = [{y: (top + yb) / 2 + 20, x: R0 - 34, t: T("Laminate")}], dims = "";
+  if (tkOpt(c, "mask") === "true" || tkOpt(c, "mask") === "") {
+    if (tkIn(c, "mask")) { g += `<rect class="sm" x="${L0}" y="${top - 4}" width="${R0 - L0}" height="4"/><rect class="sm" x="${L0}" y="${yb}" width="${R0 - L0}" height="4"/>`; call.push({y: yb + 2, x: R0 - 34, t: T("Solder mask")}); }
+  }
+  const pl = [];
+  if (planes === "one" || planes === "two") pl.push(ty0 + pd);
+  if (planes === "two") pl.push(inner ? ty1 - pd : ty0 + pd * 2.4);
+  for (const y of pl) { g += tkCu(L0, y, R0, y + 6); }
+  if (pl.length) call.push({y: pl[0] + 3, x: R0 - 34, t: T("Copper plane")});
+  if (c.name === "trace_current") g += `<ellipse class="heat" cx="${cx}" cy="${(ty0 + ty1) / 2}" rx="${tw * .95}" ry="62" fill="url(#tkheat)"/>`;
+  g += tkCu(x0, ty1, x1, ty0);
+  call.push({y: (ty0 + ty1) / 2, x: x1 - 10, t: T("Trace")});
+  let d = tkDim(c, "w"); dims += tkDimH(x0, x1, top - th - 28, [[x0, ty1 - 2], [x1, ty1 - 2]], ...d);
+  d = tkDim(c, "t"); dims += tkDimV(x1 + 16, ty1, ty0, [[x1 + 2, ty1], [x1 + 2, ty0]], ...d, "r");
+  if (inner && tkIn(c, "depth")) { d = tkDim(c, "depth"); dims += tkDimV(x0 - 26, top, ty1, [[x0 - 2, ty1]], ...d); }
+  if (pl.length && tkIn(c, "plane_distance")) { d = tkDim(c, "plane_distance"); dims += tkDimV(x0 - 26, ty0, pl[0], [[x0 - 2, ty0], [x0 - 2, pl[0]]], ...d); }
+  if (hasBoard) { d = tkDim(c, "board_thickness"); dims += tkDimV(L0 - 14, top, yb, [], ...d); }
+  const VH = yb + 34;
+  return {svg: tkSvg(VW, VH, `<g mask="url(#tkfade)">${g}</g>${tkCallouts(call, 0, R0 + 26, 14, VH - 8)}${dims}`, T("Cross-section")),
+          cap: T("Cross-section") + " · " + T("schematic, not to scale")};
+}
+function tkViaAt(cx, top, yb, k, hole, plat, pad, anti, fill, planesY) {
+  // One plated via: pads, barrel, its fill, and its clearance in each plane.
+  // The finished hole is inside the plating; the pads start at the barrel.
+  const hr = Math.max(hole * k / 2, 9), wp = Math.max(plat * k, 3), br = hr + wp;
+  const pr = Math.max(pad * k / 2, br + 8), ar = Math.max(anti * k / 2, pr + 6);
   let g = "";
-  for (let d = y0; d <= y1; d++) g += `<line x1="${l}" x2="${W - 8}" y1="${Y(d)}" y2="${Y(d)}" stroke="var(--rule2)"/><text x="${l - 4}" y="${Y(d) + 3}" text-anchor="end">${esc(tkEng(cv.log_y ? 10 ** d : d))}Ω</text>`;
-  for (let d = Math.ceil(x0); d <= Math.floor(x1); d++) g += `<line y1="8" y2="${Hh - b}" x1="${X(d)}" x2="${X(d)}" stroke="var(--rule2)"/><text x="${X(d)}" y="${Hh - 8}" text-anchor="middle">${esc(tkEng(10 ** d))}Hz</text>`;
-  return `<svg viewBox="0 0 ${W} ${Hh}" role="img" aria-label="${esc(cv.label || "")}">${g}<polyline fill="none" stroke="var(--blue)" stroke-width="1.5" points="${xs.map((x, n) => X(x).toFixed(1) + "," + Y(ys[n]).toFixed(1)).join(" ")}"/></svg>`;
+  for (const y of planesY) g += `<rect x="${tkF(cx - ar)}" y="${tkF(y)}" width="${tkF(2 * ar)}" height="7" class="lam"/>`;
+  g += `<rect class="hole" x="${tkF(cx - hr)}" y="${tkF(top - 7)}" width="${tkF(2 * hr)}" height="${tkF(yb - top + 14)}"/>`;
+  const fc = {epoxy: "var(--rule)", conductive: "var(--ink3)", silver: "#B8BEC4", copper: "var(--cuB)"}[fill];
+  if (fc) g += `<rect x="${tkF(cx - hr)}" y="${tkF(top - 7)}" width="${tkF(2 * hr)}" height="${tkF(yb - top + 14)}" style="fill:${fc}" opacity=".85"/>`;
+  g += tkCu(cx - pr, top - 7, cx - br, top) + tkCu(cx + br, top - 7, cx + pr, top) + tkCu(cx - pr, yb, cx - br, yb + 7) + tkCu(cx + br, yb, cx + pr, yb + 7);
+  g += tkCu(cx - br, top - 7, cx - hr, yb + 7, "tkcuh") + tkCu(cx + hr, top - 7, cx + br, yb + 7, "tkcuh");
+  return {g, hr, pr, ar, br};
+}
+function tkFigVia(c) {
+  const pair = c.name === "via_pair", VW = 780, L0 = 30, R0 = VW - 190, top = 100, yb = top + 190;
+  const hole = tkNum(c, "hole"), plat = tkNum(c, "plating"), pitch = tkNum(c, "pitch"), anti = tkNum(c, "antipad");
+  const pad = pair ? anti * .66 : tkNum(c, "pad"); if (![hole, anti].every(v => v > 0)) return null;
+  const width = pair ? pitch + anti : Math.max(anti, pad);
+  const k = (R0 - L0) * (pair ? .62 : .42) / width, cx = (L0 + R0) / 2, planesY = [top + 60, yb - 67];
+  const xs = pair ? [cx - pitch * k / 2, cx + pitch * k / 2] : [cx];
+  let g = tkSlab(L0, top, R0, yb) + planesY.map(y => tkCu(L0, y, R0, y + 7)).join(""), parts = [];
+  for (const x of xs) { const v = tkViaAt(x, top, yb, k, hole, plat || 25e-6, pad, anti, tkOpt(c, "fill"), planesY); g += v.g; parts.push(v); }
+  const v = parts[0], x = xs[0];
+  const call = [{y: (top + planesY[0]) / 2, x: R0 - 34, t: T("Laminate")}, {y: planesY[1] + 3, x: R0 - 34, t: T("Reference plane")},
+                {y: top - 3, x: x + v.pr - 4, t: T("Pad")}, {y: (planesY[0] + planesY[1]) / 2, x: x + (v.hr + v.br) / 2, t: T("Plated barrel")}];
+  let dims = "", d;
+  if (!pair && tkIn(c, "pad")) { d = tkDim(c, "pad"); dims += tkDimH(x - v.pr, x + v.pr, top - 52, [[x - v.pr, top - 9], [x + v.pr, top - 9]], ...d); }
+  if (pair) { d = tkDim(c, "pitch"); dims += tkDimH(xs[0], xs[1], top - 60, [[xs[0], top - 40], [xs[1], top - 9]], ...d); }
+  d = tkDim(c, "hole"); dims += tkDimH(x - v.hr, x + v.hr, top - 24, [[x - v.hr, top - 9], [x + v.hr, top - 9]], ...d);
+  d = tkDim(c, "antipad"); dims += tkDimH(x - v.ar, x + v.ar, yb + 34, [[x - v.ar, planesY[1] + 8], [x + v.ar, planesY[1] + 8]], ...d);
+  d = tkDim(c, "length"); dims += tkDimV(L0 + 22, top, yb, [], ...d, "r");
+  const n = tkNum(c, "count"), VH = yb + 52;
+  return {svg: tkSvg(VW, VH, `<g mask="url(#tkfade)">${g}</g>${tkCallouts(call, 0, R0 + 26, 14, VH - 8)}${dims}`, T("Cross-section")),
+          cap: T("Cross-section") + " · " + T("schematic, not to scale") + (n > 1 ? " · " + T("{0} vias in parallel", n) : "")};
+}
+function tkFigPlanes(c) {
+  // The plane pair in an oblique view, with the port where it is.
+  const a = tkNum(c, "a"), b = tkNum(c, "b"), px = tkNum(c, "px"), py = tkNum(c, "py"); if (!(a > 0 && b > 0)) return null;
+  const VW = 780, L0 = 70, k = Math.min(400 / a, 300 / b), A = a * k, Bx = b * k * .5, By = b * k * .34, th = 16;
+  const x0 = L0 + 20, yF = 70 + By + 40;
+  const P = (u, v, z) => [x0 + u + v * .5, yF - v * .34 - z];
+  const quad = (pts, cls, fill) => `<polygon class="${cls}"${fill ? ` fill="${fill}"` : ""} points="${pts.map(p => p.map(tkF).join(",")).join(" ")}"/>`;
+  const bk = b * k;
+  let g = "";
+  g += quad([P(0, 0, 0), P(A, 0, 0), P(A, 0, -6), P(0, 0, -6)], "cu", "url(#tkcu)");
+  g += quad([P(0, 0, 0), P(A, 0, 0), P(A, 0, th), P(0, 0, th)], "lam") + quad([P(0, 0, 0), P(A, 0, 0), P(A, 0, th), P(0, 0, th)], "", "url(#tkhatch)");
+  g += quad([P(A, 0, 0), P(A, bk, 0), P(A, bk, th), P(A, 0, th)], "lam b") + quad([P(A, 0, 0), P(A, bk, 0), P(A, bk, th), P(A, 0, th)], "", "url(#tkhatch)");
+  g += quad([P(0, 0, th), P(A, 0, th), P(A, bk, th), P(0, bk, th)], "cu", "url(#tkcu)");
+  g += quad([P(0, 0, th), P(A, 0, th), P(A, 0, th - 5), P(0, 0, th - 5)], "cu", "url(#tkcuh)");
+  const pp = isFinite(px) && isFinite(py) ? P(px * k, py * k, th) : null;
+  if (pp) g += `<g class="acc"><line x1="${tkF(pp[0])}" y1="${tkF(pp[1] - 26)}" x2="${tkF(pp[0])}" y2="${tkF(pp[1])}"/></g><circle class="accf" cx="${tkF(pp[0])}" cy="${tkF(pp[1])}" r="4.5"/><text class="lbl" x="${tkF(pp[0] + 8)}" y="${tkF(pp[1] - 18)}">${esc(T("Port"))}</text>`;
+  let dims = "", d;
+  const f0 = P(0, 0, -6), f1 = P(A, 0, -6);
+  d = tkDim(c, "a"); dims += tkDimH(f0[0], f1[0], f0[1] + 26, [[f0[0], f0[1] + 2], [f1[0], f1[1] + 2]], ...d);
+  const s0 = P(A, 0, 0), s1 = P(A, bk, 0);
+  d = tkDim(c, "b");
+  dims += `<g class="dm" data-k="b"><line class="ex" x1="${tkF(s0[0] + 2)}" y1="${tkF(s0[1])}" x2="${tkF(s0[0] + 26)}" y2="${tkF(s0[1])}"/><line class="ex" x1="${tkF(s1[0] + 2)}" y1="${tkF(s1[1])}" x2="${tkF(s1[0] + 26)}" y2="${tkF(s1[1])}"/><line x1="${tkF(s0[0] + 22)}" y1="${tkF(s0[1])}" x2="${tkF(s1[0] + 22)}" y2="${tkF(s1[1])}"/>${tkTag((s0[0] + s1[0]) / 2 + 30, (s0[1] + s1[1]) / 2 + 4, d[0], d[1], "start")}</g>`;
+  const z0 = P(0, 0, 0), z1 = P(0, 0, th);
+  d = tkDim(c, "d"); dims += tkDimV(z0[0] - 16, z1[1], z0[1], [[z0[0] - 2, z1[1]], [z0[0] - 2, z0[1]]], ...d);
+  const VH = f0[1] + 46;
+  return {svg: tkSvg(VW, VH, g + dims, T("Plane pair")), cap: T("Plane pair") + " · " + T("dielectric drawn thicker")};
+}
+function tkOutVal(r, key) { const o = (r.outputs || []).find(o => o.key === key); return o ? o.value : NaN; }
+function tkFigPads(c, r) {
+  // Top view: two lands with the traces that pass between them.
+  const bga = c.name === "bga_land", pitch = tkNum(c, "pitch");
+  const land = bga ? tkOutVal(r, "land") : tkNum(c, "pad"), tw = bga ? tkOutVal(r, "trace_max") : tkOutVal(r, "w_max");
+  const n = Math.max(1, Math.round(tkNum(c, "traces")) || 1); if (!(pitch > 0 && land > 0)) return null;
+  const VW = 780, cx = 300, k = 360 / (pitch + land), x0 = cx - pitch * k / 2, x1 = cx + pitch * k / 2, cy = 150, rr = land * k / 2;
+  let g = "";
+  for (const x of [x0, x1]) g += `<circle class="cu" cx="${tkF(x)}" cy="${cy}" r="${tkF(rr)}" fill="url(#tkcu)"/>`;
+  if (tw > 0) {
+    const gap = (x1 - x0 - 2 * rr), pw = Math.max(tw * k, 3), sp = (gap - n * pw) / (n + 1);
+    for (let j = 0; j < n; j++) { const xa = x0 + rr + sp * (j + 1) + pw * j; g += tkCu(xa, 30, xa + pw, 270, "tkcuh"); }
+  }
+  let dims = "", d = tkDim(c, "pitch");
+  dims += tkDimH(x0, x1, 300, [[x0, cy + rr + 4], [x1, cy + rr + 4]], ...d);
+  if (!bga) { d = tkDim(c, "pad"); dims += tkDimH(x0 - rr, x0 + rr, 22, [[x0 - rr, cy - 2], [x0 + rr, cy - 2]], ...d); }
+  const call = [{y: cy - rr * .4, x: x1 + rr * .7, t: bga ? T("Land") : T("Pad")}];
+  if (tw > 0) call.push({y: 60, x: cx + 2, t: T("Widest trace between"), m: tkSplit(((r.outputs || []).find(o => o.key === (bga ? "trace_max" : "w_max")) || {}).display).slice(0, 2).join(" ")});
+  return {svg: tkSvg(VW, 330, g + tkCallouts(call, 0, 560, 14, 320) + dims, T("Top view")), cap: T("Top view") + " · " + T("drawn to scale")};
+}
+function tkFigPadstack(c, r) {
+  // Top view of the padstack: drill, pad and the clearance in a plane.
+  const pad = tkOutVal(r, "pad_outer"), drill = tkOutVal(r, "drill"), anti = tkOutVal(r, "antipad"); if (!(pad > 0 && drill > 0 && anti > 0)) return null;
+  const VW = 780, cx = 260, cy = 150, k = 230 / anti, ra = anti * k / 2, rp = pad * k / 2, rd = drill * k / 2;
+  let g = `<clipPath id="tkpl"><rect x="40" y="20" width="440" height="260"/></clipPath><g clip-path="url(#tkpl)" mask="url(#tkfade)"><rect x="40" y="20" width="440" height="260" style="fill:var(--cuB)" opacity=".3"/></g>`;
+  g += `<circle class="hole" cx="${cx}" cy="${cy}" r="${tkF(ra)}"/><circle cx="${cx}" cy="${cy}" r="${tkF(ra)}" fill="url(#tkhatch)" opacity=".7"/>`;
+  g += `<circle class="cu" cx="${cx}" cy="${cy}" r="${tkF(rp)}" fill="url(#tkcu)"/><circle class="hole" cx="${cx}" cy="${cy}" r="${tkF(rd)}" style="stroke:var(--ink3)" stroke-dasharray="3 2"/>`;
+  g += `<path class="ld" d="M${cx - 8} ${cy}h16M${cx} ${cy - 8}v16"/>`;
+  const disp = key => ((r.outputs || []).find(o => o.key === key) || {}).display || "";
+  const call = [{y: cy - rp * .7, x: cx + rp * .7, t: T("Pad"), m: disp("pad_outer")}, {y: cy + ra * .75, x: cx + ra * .66, t: T("Plane clearance"), m: disp("antipad")},
+                {y: cy, x: cx + rd, t: T("Drill"), m: disp("drill")}, {y: 40, x: 470, t: T("Reference plane")}];
+  return {svg: tkSvg(VW, 300, g + tkCallouts(call, 0, 540, 14, 290), T("Top view")), cap: T("Top view") + " · " + T("drawn to scale")};
+}
+function tkResistor(x, y, vertical, key, c, label) {
+  const [sym, val] = label || tkDim(c, key), w = 12, h = 34;
+  const box = vertical ? `<rect class="part" x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="1"/>` : `<rect class="part" x="${x - h / 2}" y="${y - w / 2}" width="${h}" height="${w}" rx="1"/>`;
+  const tag = vertical ? tkTag(x + 14, y + 4, sym, val, "start") : tkTag(x, y - 14, sym, val, "middle");
+  return `<g class="dm" data-k="${esc(key)}">${box}${tag}</g>`;
+}
+function tkFigCircuit(c, r) {
+  const VW = 780; let g = "";
+  if (c.name === "voltage_divider") {
+    const xL = 160, xR = 470, yT = 50, yB = 270, xm = 330;
+    g += `<path class="wire" d="M${xL} ${yT}H${xm}V${yT + 30}M${xm} ${yT + 64}V${yT + 140}M${xm} ${yT + 174}V${yB}H${xL}M${xm} ${yT + 107}H${xR}"/>`;
+    g += tkResistor(xm, yT + 47, true, "r1", c) + tkResistor(xm, yT + 157, true, "r2", c);
+    if (tkNum(c, "load") > 0) g += `<path class="wire" d="M${xR} ${yT + 107}V${yT + 140}M${xR} ${yT + 174}V${yB}H${xm}"/>` + tkResistor(xR, yT + 157, true, "load", c);
+    g += `<circle class="node" cx="${xm}" cy="${yT + 107}" r="3"/><circle class="part" cx="${xL}" cy="${yT}" r="4"/><circle class="part" cx="${xL}" cy="${yB}" r="4"/>`;
+    const [s, v] = tkDim(c, "vin");
+    g += `<g class="dm" data-k="vin"><path d="M${xL - 30} ${yB - 8}V${yT + 8}"/>${tkArrow(xL - 30, yT + 8, "u")}${tkTag(xL - 38, (yT + yB) / 2 + 4, s, v, "end")}</g>`;
+    g += `<text class="lbl" x="${xm + 12}" y="${yT + 103}">${esc(T("Output"))}</text>`;
+    return {svg: tkSvg(VW, 300, g, T("Schematic")), cap: T("Schematic")};
+  }
+  if (c.name === "led_resistor") {
+    const n = Math.max(1, Math.min(4, Math.round(tkNum(c, "count")) || 1)), x0 = 140, y0 = 60, y1 = 250, xr = 360;
+    g += `<path class="wire" d="M${x0} ${y0}H${xr - 17}M${xr + 17} ${y0}H${xr + 160}V${y0 + 20}"/>` + tkResistor(xr, y0, false, "r", c, ["R", tkSplit(((r.outputs || []).find(o => o.primary) || {}).display).slice(0, 2).join(" ")]);
+    let y = y0 + 20; const step = Math.min(44, (y1 - y0 - 40) / n);
+    for (let j = 0; j < n; j++) {
+      const yt = y + (step - 22) / 2, xx = xr + 160;
+      g += `<path class="wire" d="M${xx} ${y}V${yt}M${xx} ${yt + 22}V${y + step}"/><polygon class="part" points="${xx - 10},${yt} ${xx + 10},${yt} ${xx},${yt + 18}"/><path class="wire" d="M${xx - 10} ${yt + 18}h20"/><path class="acc" d="M${xx + 14} ${yt + 6}l9 -6m-4 0h4v4M${xx + 14} ${yt + 13}l9 -6m-4 0h4v4"/>`;
+      y += step;
+    }
+    g += `<path class="wire" d="M${xr + 160} ${y}V${y1}H${x0}"/><circle class="part" cx="${x0}" cy="${y0}" r="4"/><circle class="part" cx="${x0}" cy="${y1}" r="4"/>`;
+    const [s, v] = tkDim(c, "vs");
+    g += `<g class="dm" data-k="vs"><path d="M${x0 - 30} ${y1 - 8}V${y0 + 8}"/>${tkArrow(x0 - 30, y0 + 8, "u")}${tkTag(x0 - 38, (y0 + y1) / 2 + 4, s, v, "end")}</g>`;
+    const [s2, v2] = tkDim(c, "vf");
+    g += `<g class="dm" data-k="vf">${tkTag(xr + 196, y0 + 20 + step / 2 + 4, s2, v2 + (n > 1 ? " × " + n : ""), "start")}</g>`;
+    return {svg: tkSvg(VW, 290, g, T("Schematic")), cap: T("Schematic")};
+  }
+  return null;
+}
+function tkFigure(c, r) {
+  if (r.section) return tkSection(r.section, c);
+  if (c.name === "crosstalk" || c.name === "er_effective") { const s = tkSynth(c); return s ? tkSection(s, c) : null; }
+  if (["trace_current", "conductor_properties", "fusing_current"].includes(c.name)) return tkFigTrace(c);
+  if (c.name === "via_properties" || c.name === "via_pair") return tkFigVia(c);
+  if (c.name === "plane_pair") return tkFigPlanes(c);
+  if (c.name === "bga_land" || c.name === "conductor_to_pad") return tkFigPads(c, r);
+  if (c.name === "padstack") return tkFigPadstack(c, r);
+  return tkFigCircuit(c, r);
+}
+
+/* ---- the frequency curve (plane pair impedance) ---- */
+function tkCurve(cv) {
+  const W = 780, Hh = 250, l = 58, b = 34, t = 14, rgt = 14, lx = v => cv.log_x ? Math.log10(v) : v, ly = v => cv.log_y ? Math.log10(Math.max(v, 1e-12)) : v;
+  const xs = cv.x.map(lx), ys = cv.y.map(ly), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.floor(Math.min(...ys)), y1 = Math.ceil(Math.max(...ys));
+  const X = v => l + (v - x0) / ((x1 - x0) || 1) * (W - l - rgt), Y = v => t + (y1 - v) / ((y1 - y0) || 1) * (Hh - b - t);
+  let g = `<rect x="${l}" y="${t}" width="${W - l - rgt}" height="${Hh - b - t}" fill="var(--field)" class="ax"/>`;
+  for (let d = y0; d <= y1; d++) {
+    if (cv.log_y && d < y1) for (let m = 2; m < 10; m++) g += `<line class="gr2" x1="${l}" x2="${W - rgt}" y1="${tkF(Y(d + Math.log10(m)))}" y2="${tkF(Y(d + Math.log10(m)))}"/>`;
+    g += `<line class="gr" x1="${l}" x2="${W - rgt}" y1="${tkF(Y(d))}" y2="${tkF(Y(d))}"/><text x="${l - 6}" y="${tkF(Y(d) + 3.5)}" text-anchor="end">${esc(tkEng(cv.log_y ? 10 ** d : d))}Ω</text>`;
+  }
+  for (let d = Math.floor(x0); d <= Math.ceil(x1); d++) {
+    if (cv.log_x) for (let m = 2; m < 10; m++) { const v = d + Math.log10(m); if (v > x0 && v < x1) g += `<line class="gr2" y1="${t}" y2="${Hh - b}" x1="${tkF(X(v))}" x2="${tkF(X(v))}"/>`; }
+    if (d < x0 || d > x1) continue;
+    g += `<line class="gr" y1="${t}" y2="${Hh - b}" x1="${tkF(X(d))}" x2="${tkF(X(d))}"/><text x="${tkF(X(d))}" y="${Hh - b + 15}" text-anchor="middle">${esc(tkEng(10 ** d))}Hz</text>`;
+  }
+  const pts = xs.map((x, n) => tkF(X(x)) + "," + tkF(Y(ys[n]))).join(" ");
+  g += `<polygon points="${tkF(X(xs[0]))},${Hh - b} ${pts} ${tkF(X(xs[xs.length - 1]))},${Hh - b}" style="fill:var(--blue)" opacity=".08"/><polyline class="ln" points="${pts}"/>`;
+  g += `<text class="ttl" x="${l}" y="${Hh - 4}">${esc(T("Frequency"))}</text>`;
+  return `<figure class="tkcard tkfig"><svg class="tkchart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="${esc(cv.label || "")}">${g}</svg><figcaption>${esc(cv.label || "")}</figcaption></figure>`;
 }
 function tkEng(v) { const p = [[1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "µ"]]; for (const [f, s] of p) if (v >= f * .999) return +(v / f).toPrecision(3) + " " + s; return v.toExponential(0) + " "; }
+
+/* ---- the result ---- */
+function tkSplit(s) {
+  // "73.22 Ω" -> number, unit, and a second unit in brackets if any.
+  const m = /^([−\-+]?[\d.,]+(?:e[−\-+]?\d+)?)\s+(\S+)\s*(.*)$/i.exec(String(s || ""));
+  return m ? m.slice(1) : [String(s || ""), "", ""];
+}
 function tkOut() {
   const r = TK.res, c = tkCalc();
-  if (!r) return `<div class="tkout"><p class="hint"><span class="spin"></span> ${esc(T("Calculating"))}</p></div>`;
-  if (!r.ok) return `<div class="tkout"><h3>${esc(c ? c.title : "")}</h3><div class="result fail">${esc(r.reason || "")}</div></div>`;
-  const prim = r.outputs.filter(o => o.primary), rest = r.outputs.filter(o => !o.primary);
-  const status = T({exact: "Exact", solver: "Field solver", published: "Published formula", estimate: "Estimate"}[r.status] || "Published formula");
-  return `<div class="tkout${TK.busy ? " busy" : ""}"><h3>${esc(r.title || "")}<span class="tkbadge ${esc(r.status)}">${esc(status)}</span>${TK.busy ? '<span class="spin"></span>' : ""}</h3>
-    <div class="tkfig">${prim.map(o => `<div><span>${esc(o.label)}</span><b>${esc(o.display)}</b></div>`).join("")}</div>
-    ${(r.warnings || []).map(w => `<div class="result fail">${esc(w)}</div>`).join("")}
-    ${r.section ? tkSection(r.section) : ""}${r.curve ? tkCurve(r.curve) : ""}
-    ${rest.length ? `<table class="grid"><tbody>${rest.map(o => `<tr><td>${esc(o.label)}${o.note ? ` <small>${esc(o.note)}</small>` : ""}</td><td class="v">${esc(o.display)}</td></tr>`).join("")}</tbody></table>` : ""}
-    <dl><dt>${esc(T("Model"))}</dt><dd>${esc(r.model || "")}</dd>
+  if (!r) return `<div class="tkout"><div class="tkcard tkkpis"><div class="tkkpi"><span>${esc(T("Calculating"))}</span><b><span class="spin"></span></b></div></div></div>`;
+  if (!r.ok) return `<div class="tkout"><div class="result fail">${esc(r.reason || "")}</div></div>`;
+  const prim = r.outputs.filter(o => o.primary), rest = r.outputs.filter(o => !o.primary), ck = (r.cross_checks || [])[0];
+  const kpi = o => { const [n, u, x] = tkSplit(o.display); return `<div class="tkkpi"><span>${esc(o.label)}</span><b>${esc(n)}${u ? `<em>${esc(u)}${x ? " " + esc(x) : ""}</em>` : ""}</b></div>`; };
+  const chk = !ck ? "" : `<div class="tkkpi" style="grid-column:1/-1;padding-top:0;box-shadow:none"><div class="chk${Math.abs(ck.difference_percent) > 2 ? " off" : ""}">${esc(T("Checked against"))} ${esc(ck.model)}: ${esc(T("difference {0} %", (ck.difference_percent > 0 ? "+" : "") + ck.difference_percent.toFixed(2)))}</div></div>`;
+  let fig = null;
+  try { fig = c ? tkFigure(c, r) : null; } catch (x) { fig = null; console.warn("calculator drawing", x); }
+  const figHtml = fig ? `<figure class="tkcard tkfig">${fig.svg}<figcaption><span>${esc(fig.cap)}</span><span class="sp"></span>${tkFigKeys(c).length ? `<span>${esc(T("Point at an input to find its dimension"))}</span>` : ""}</figcaption></figure>` : "";
+  return `<div class="tkout${TK.busy ? " tkbusy" : ""}"><div class="tkcard tkkpis">${prim.map(kpi).join("")}${chk}</div>
+    ${(r.warnings || []).map(w => `<div class="tkwarn">${esc(w)}</div>`).join("")}
+    ${figHtml}${r.curve ? tkCurve(r.curve) : ""}
+    ${rest.length ? `<div class="tkcard"><table class="tkres"><tbody>${rest.map(o => { const [n, u, x] = tkSplit(o.display); return `<tr><td>${esc(o.label)}${o.note ? `<small>${esc(o.note)}</small>` : ""}</td><td class="v">${esc(n)}</td><td class="u">${esc(u)}${x ? " " + esc(x) : ""}</td></tr>`; }).join("")}</tbody></table></div>` : ""}
+    <details class="tkcard tkmeth"><summary><b>${esc(T("Method and accuracy"))}</b><span>${esc(r.model || "")}</span></summary><dl><dt>${esc(T("Model"))}</dt><dd>${esc(r.model || "")}</dd>
     ${r.accuracy ? `<dt>${esc(T("Accuracy"))}</dt><dd>${esc(r.accuracy)}</dd>` : ""}
     ${(r.cross_checks || []).map(k => `<dt>${esc(T("Checked against"))}</dt><dd>${esc(k.model)}: ${esc(k.label)} ${esc(k.display)}, ${esc(T("difference {0} %", (k.difference_percent > 0 ? "+" : "") + k.difference_percent.toFixed(2)))}${k.note ? " (" + esc(k.note) + ")" : ""}</dd>`).join("")}
-    ${(r.references || []).length ? `<dt>${esc(T("Sources"))}</dt><dd>${r.references.map(esc).join("<br>")}</dd>` : ""}</dl></div>`;
+    ${(r.references || []).length ? `<dt>${esc(T("Sources"))}</dt><dd>${r.references.map(esc).join("<br>")}</dd>` : ""}</dl></details></div>`;
 }
-function paintCalcOut() { const el = document.querySelector("#pane .tkout"); if (el) el.outerHTML = tkOut(); }
+function paintCalcOut() { const el = document.querySelector("#pane .tkout"); if (el) { el.outerHTML = tkOut(); tkHl(TK.hl); } }
+function tkMark(s, f) {
+  const n = f ? s.toLowerCase().indexOf(f) : -1;
+  return n < 0 ? esc(s) : esc(s.slice(0, n)) + "<mark>" + esc(s.slice(n, n + f.length)) + "</mark>" + esc(s.slice(n + f.length));
+}
 function tkListHtml() {
   const f = TK.filter.trim().toLowerCase();
-  return TK.cat.groups.map(g => {
+  const html = TK.cat.groups.map(g => {
     const rows = g.calculators.filter(c => !f || (c.title + " " + c.summary + " " + g.title).toLowerCase().includes(f));
-    return rows.length ? `<h3>${esc(g.title)}</h3>${rows.map(c => `<button type="button" data-tkname="${esc(c.name)}"${c.name === TK.name ? ' aria-current="true"' : ""} title="${esc(c.summary)}">${esc(c.title)}</button>`).join("")}` : "";
+    return rows.length ? `<h3 class="tkg">${TK_ICON[g.key] || ""}${esc(g.title)}<small>${rows.length}</small></h3>${rows.map(c => `<button type="button" data-tkname="${esc(c.name)}"${c.name === TK.name ? ' aria-current="true"' : ""} title="${esc(c.summary)}">${tkMark(c.title, f)}</button>`).join("")}` : "";
   }).join("");
+  return html || `<p class="none">${esc(T("No calculator matches"))}</p>`;
 }
 function paintCalcPane() {
   const pane = $("#pane"); pane.hidden = false;
   if (!TK.cat) { pane.innerHTML = `<p class="hint" style="padding:30px"><span class="spin"></span></p>`; return; }
   if (!TK.cat.ok) { pane.innerHTML = `<div class="result fail">${esc(T("The dashboard did not answer."))}</div>`; return; }
   if (!tkAll().some(c => c.name === TK.name)) TK.name = tkAll()[0].name;
-  pane.innerHTML = `<div class="tk"><div class="tklist"><input id="tkq" placeholder="${esc(T("Filter calculators"))}" value="${esc(TK.filter)}" autocomplete="off" aria-label="${esc(T("Filter calculators"))}"><div id="tkitems">${tkListHtml()}</div></div>${tkForm()}${tkOut()}</div>`;
+  pane.innerHTML = `<div class="tk"><nav class="tknav"><div class="tksearch">${TK_ICON.search}<input id="tkq" placeholder="${esc(T("Filter calculators"))}" value="${esc(TK.filter)}" autocomplete="off" aria-label="${esc(T("Filter calculators"))}"><kbd>/</kbd></div><div id="tkitems">${tkListHtml()}</div></nav>
+    <div class="tkmain">${tkHead()}<div class="tkbody">${tkForm()}${tkOut()}</div></div></div>`;
+  const cur = document.querySelector('#tkitems [aria-current="true"]'); if (cur) cur.scrollIntoView({block: "nearest"});
 }
 function tkSet(key, patch) {
   const c = tkCalc(), i = c.inputs.find(x => x.key === key); if (!i) return;
@@ -2443,7 +2989,23 @@ function tkSet(key, patch) {
   all[key] = Object.assign({}, tkVal(c, i), patch); delete TK.filled[c.name + "." + key];
   store.set("wb.tk.vals", TK.vals);
 }
-function tkRepaintForm() { const el = document.querySelector("#pane .tkform"); if (el) el.outerHTML = tkForm(); }
+function tkRepaintForm() {
+  const el = document.querySelector("#pane .tkform"); if (el) el.outerHTML = tkForm();
+  const hd = document.querySelector("#pane .tkhead"); if (hd) hd.outerHTML = tkHead();
+}
+function tkHl(key) {
+  // An input and its dimension line light up together.
+  TK.hl = key || "";
+  for (const el of document.querySelectorAll("#pane .tkrow.hl, #pane .dm.hl")) el.classList.remove("hl");
+  if (!key) return;
+  for (const el of document.querySelectorAll(`#pane .tkrow[data-k="${CSS.escape(key)}"], #pane .dm[data-k="${CSS.escape(key)}"]`)) el.classList.add("hl");
+}
+function tkPick(name) { TK.name = name; store.set("wb.tk.name", TK.name); TK.res = null; TK.hl = ""; paintPane(); calcRun(0); }
+function tkStep(d) {
+  const f = TK.filter.trim().toLowerCase();
+  const L = tkAll().filter(c => !f || (c.title + " " + c.summary).toLowerCase().includes(f)), n = L.findIndex(c => c.name === TK.name);
+  const nx = L[Math.max(0, Math.min(L.length - 1, n + d))]; if (nx && nx.name !== TK.name) tkPick(nx.name);
+}
 function calcInput(e) {
   const t = e.target;
   if (t.id === "tkq") { TK.filter = t.value; $("#tkitems").innerHTML = tkListHtml(); return; }
@@ -2467,9 +3029,19 @@ function tkFill() {
   const note = (B.notes || []).join(" ");
   say((n ? T("Filled {0} values from {1}.", n, L.name) : T("Nothing on this calculator comes from the layer stack.")) + (note ? " " + note : ""), !n || !!note);
 }
+function tkCopy() {
+  const r = TK.res, c = tkCalc(); if (!r || !r.ok || !c) return;
+  const lines = [c.title].concat(r.outputs.map(o => o.label + "\t" + o.display));
+  for (const i of c.inputs.filter(i => tkShown(c, i))) { const v = tkVal(c, i); lines.push(i.label + "\t" + (String(v.v) + " " + (v.u || "")).trim()); }
+  tkClip(lines.join("\n"));
+  say(T("Copied the results and the inputs."));
+}
 async function calcClick(e) {
+  const sm = e.target.closest("summary[data-tkgrp]");
+  if (sm) { const k = sm.dataset.tkgrp; setTimeout(() => { TK.open[k] = sm.parentElement.open; store.set("wb.tk.open", TK.open); }, 0); return; }
   const t = e.target.closest("button"); if (!t) return;
-  if (t.dataset.tkname) { TK.name = t.dataset.tkname; store.set("wb.tk.name", TK.name); TK.res = null; paintPane(); return calcRun(0); }
+  if (t.dataset.tkname) return tkPick(t.dataset.tkname);
+  if (t.dataset.tkcopy) return tkCopy();
   if (t.dataset.tkreset) { const c = tkCalc(); delete TK.vals[c.name]; for (const k of Object.keys(TK.filled)) if (k.startsWith(c.name + ".")) delete TK.filled[k]; store.set("wb.tk.vals", TK.vals); tkRepaintForm(); return calcRun(0); }
   if (t.dataset.tkboard) {
     TK.board = {reading: true}; tkRepaintForm();
@@ -2477,6 +3049,29 @@ async function calcClick(e) {
     if (TK.board.ok) { const c = tkCalc(), want = /stripline/.test(c.name) ? "inner" : "outer"; TK.layer = Math.max(0, TK.board.layers.findIndex(l => l.kind === want)); tkFill(); }
     else tkRepaintForm();
   }
+}
+function tkClip(text) {
+  try { if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text); } catch (x) {}
+  const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (x) {} ta.remove();
+}
+function calcKey(e) {
+  // In the filter, Enter opens the first match and the arrows walk the list.
+  const t = e.target;
+  if (t.id === "tkq" && (e.key === "Enter" || e.key === "ArrowDown")) {
+    e.preventDefault(); const b = document.querySelector("#tkitems button"); if (!b) return;
+    if (e.key === "Enter") tkPick(b.dataset.tkname); else b.focus();
+    return;
+  }
+  if (t.dataset && t.dataset.tkname && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault(); const L = [...document.querySelectorAll("#tkitems button")], n = L.indexOf(t);
+    const nx = L[n + (e.key === "ArrowDown" ? 1 : -1)]; if (nx) nx.focus(); else if (e.key === "ArrowUp") $("#tkq").focus();
+  }
+}
+function calcHover(e) {
+  const el = e.target.closest && e.target.closest(".tkrow[data-k], .dm[data-k]");
+  const key = el ? el.dataset.k : (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.tk) || "";
+  if (key !== TK.hl) tkHl(key);
 }
 function calcSideBlock() {
   return `<section class="block"><h2>${esc(T("Calculators"))}</h2><p class="hint">${esc(T("Impedance and crosstalk come from a 2D field solver, trace and via current from a thermal model of the board. Each result names its model, its accuracy and what it was checked against."))}</p><p class="hint">${esc(T("The AI runs the same calculators with the pcb_calc_toolkit tool."))}</p></section>`;
@@ -3011,6 +3606,9 @@ $("#pane").addEventListener("input", e => {
   if (e.target.id === "stgpath") S.stgDraft.path = e.target.value;
   if (e.target.dataset && e.target.dataset.stgdetail != null && S.stgChecks) S.stgDraft[S.stgChecks.product + "|" + e.target.dataset.stgdetail] = e.target.value;
 });
+$("#pane").addEventListener("keydown", e => { if (S.mode === "calc") calcKey(e); });
+$("#pane").addEventListener("mouseover", e => { if (S.mode === "calc") calcHover(e); });
+$("#pane").addEventListener("focusin", e => { if (S.mode === "calc") calcHover(e); });
 $("#pane").addEventListener("submit", e => { e.preventDefault(); if (S.mode === "calc") return calcRun(0); if (S.mode === "sim") return simSubmit(e.target); runTool(e.target); });
 $("#pane").addEventListener("change", e => {
   if (S.mode === "calc") return calcChange(e);
@@ -3057,7 +3655,8 @@ window.addEventListener("keydown", e => {
   const k = e.key;
   if (/^[1-9]$/.test(k)) setMode(MODES[+k - 1]);
   else if (k === "0") setMode("calc");
-  else if (k === "/") { e.preventDefault(); $("#q").focus(); }
+  else if (k === "/") { e.preventDefault(); (S.mode === "calc" && $("#tkq") ? $("#tkq") : $("#q")).focus(); }
+  else if (S.mode === "calc" && (k === "ArrowDown" || k === "ArrowUp") && !e.target.closest("#pane")) { e.preventDefault(); tkStep(k === "ArrowDown" ? 1 : -1); }
   else if (k === "f" || k === "F") fit();
   else if (k === "n") nextProblem(1); else if (k === "N") nextProblem(-1);
   else if (k === "s" || k === "S") showInAltium();

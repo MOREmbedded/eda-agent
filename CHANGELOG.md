@@ -16,6 +16,11 @@ maturity classification for every tool.
 
 ### Added
 
+- **Calculators tab redesign.** Full-width layout, searchable
+  navigator with group icons, grouped inputs with unit controls, large
+  primary results, and engineering drawings with dimension lines tied
+  to the inputs (cross-sections, vias, traces, plane pair, padstack,
+  BGA lands, small circuits), in light and dark.
 - **Altium's own MCP server, used from eda-agent.** Altium Designer 26.5+
   ships an MCP Server extension that answers schematic questions natively
   from the compiled model (summary, a sandboxed query over components,
