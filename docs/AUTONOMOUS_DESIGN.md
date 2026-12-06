@@ -21,8 +21,8 @@ next, do it, log the result.
 ## Entry points by client
 
 - **Claude Code**: the `/autodesign` skill loads the protocol when the task
-  matches, once copied from `skills/autodesign/` into `.claude/skills/`
-  (see [skills/README.md](../skills/README.md)).
+  matches, once `skills/autodesign/` is linked into the workspace's
+  `.claude/skills/` (see [skills/README.md](../skills/README.md)).
 - **Prompt-capable clients (e.g. Codex)**: invoke the `autonomous_design`
   MCP prompt, optionally with a `requirement` argument.
 - **Any client**: call the `design_autonomy_guide` tool. It returns the

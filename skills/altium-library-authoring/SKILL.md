@@ -1,0 +1,68 @@
+---
+name: altium-library-authoring
+description: Generic, client-independent lessons for building Altium library parts (SchLib symbols, PcbLib footprints, 3D models, A365 components) with the eda-agent MCP tools - tool gotchas, working recipes and checks. Read before creating or editing any symbol, footprint, 3D body or managed component, in ANY workspace; the workspace's own skill (under <workspace>\.eda-agent\skills) then adds that client's house rules.
+---
+
+# Altium library authoring with eda-agent (generic)
+
+Scope: how the tools and Altium behave. No client conventions here; those live in the
+workspace skill at `<workspace>\.eda-agent\skills\`. Where the two differ, the workspace rule wins.
+
+## Where things live (same in every workspace)
+- Generic skills: the eda-agent checkout's `skills` folder (one source, linked into every workspace, never copied).
+- Client skills: `<workspace>\.eda-agent\skills`. Working data: `<workspace>\.eda`.
+- Nothing goes on the system drive. The Altium tool `lib_generate_ipc_batch` leaves a STEP copy in the user's Temp folder: delete it.
+
+## Before creating anything in Altium
+- Check the library first (the workspace's library database / A365 search): MPN, family, package. Reuse, never duplicate.
+- A365 opens every item with its own defaults: set document options first (units, grids, visibility), then draw.
+- A new A365 footprint item has only Mechanical1: define the layer set (`lib_set_mech_layers`, library focused) before drawing.
+
+## Altium SchLib
+- Pin `Orientation` is an enum 0..3 (0 right, 1 up, 2 left, 3 down), NOT degrees. Writing 270 corrupts the symbol.
+- Pin `Location` is the body-side root; `ConnectionX/Y` is the electrical end. `PinLength=300` via obj_modify.
+- `obj_modify`/`obj_query`/`obj_delete` with scope `lib_component:NAME@N` reach objects of ALL parts: always filter by
+  `OwnerPartId`, `Location`, `Orientation` or `Name~pattern`. `@1` can fail ("part 1 cannot be reached"): use another N.
+- `obj_modify ePin` with `set` as a dict handles '=' inside texts (Description, DefinedFunctions "A;B").
+- `lib_add_symbol_rectangle` draws opaque bodies; set `Transparent=true` afterwards if the house style wants it. Unfilled
+  group boxes: `fill_color -1, is_solid false`, `owner_part_id`, `grid` 50.
+- `lib_add_symbol_text`: per-text `font_name`, `font_size`, `rotation` (0/90/180/270), `owner_part_id`; colour afterwards with
+  obj_modify eLabel `Color=`. Rotated text (270) reads top-down from its Location; a second line goes 100 mil to the LEFT.
+- Images: `obj_create object_type=image, container=component`, properties
+  `Location.X|Location.Y|Corner.X|Corner.Y|FileName|EmbedImage=true|KeepAspect=true|OwnerPartId=n`. PNG alpha is rendered:
+  prepare a transparent PNG, never a white box.
+- `lib_set_active_part` does not redraw. To look at a part: click its row in the SCH Library panel twice (app_ui canvas),
+  then `obj_zoom point` + `app_screenshot`. Look at every part after editing.
+- `lib_create_symbol_in_parts` on an Explorer-created symbol makes NAME_1 beside the empty NAME: save, delete the empty one
+  (by index), rename NAME_1.
+- `obj_set_grid` writes the grids, but the status bar updates only on the next redraw. Tools|Document Options checkboxes:
+  click the label, verify by screenshot.
+
+## Altium PcbLib
+- `.Designator` text: Text type STRING, never Frame. A Frame's Location is its lower-left corner, so it never reads 0,0.
+  `lib_add_footprint_text(justification="center", frame_width=...)` makes a Frame: convert it and read it back.
+- Two texts on the same spot: a click picks only the top one; move one aside, fix, move back.
+- `pcb_get_mech_layer_names` does not work on a PcbLib; `lib_count_layer_objects` shows occupied layers.
+- Component Rule Check: `lib_check_pcblib` (or `obj_run_process PCB:ComponentRuleCheck`). "duplicate primitives/pads" on a
+  segmented EPAD or paste-window grid is a false positive.
+- Passing a `library_path` that no longer exists (VaultEditCache folders change after a server save) can leave a phantom
+  empty document. Get the path from `app_list_documents` first; never save a phantom.
+- Board tools aimed at a library can act on another open board: `app_set_active_document` on the library first.
+
+## Altium 3D models
+- Order: ready model (A365, existing footprint, maker's STEP) -> Altium IPC wizard STEP via `lib_generate_ipc_batch`
+  (`lib_ipc_batch_template` gives the CSV columns) -> never hand-built boxes.
+- Link with `lib_link_3d_model` + `lib_set_3d_body`; Override Color off so STEP colours show; check in 3D.
+
+## Altium 365 component editor (UI, no API route)
+- Type combo: click the combo body, not "..." (opens Preferences).
+- Template transition None -> any template (answer No) -> None unlocks Id/Folder and leaves the component unbound.
+- Add Symbol/Footprint dropdown: Existing... is the 3rd row; the search field drops characters, type in pieces.
+- Delete a parameter: click the row icon, then trash. Batched clicks get lost: screenshot after each step.
+- Never type an Item ID; never Save to Server unless the user says so.
+
+## Working discipline
+- After every edit that matters: read it back or screenshot it, and say plainly what was not looked at.
+- A refused tool check (Config tab) is never bypassed by another route; only the user switches checks.
+- Never move or resize the user's Altium panels or windows.
+- Google Sheets typing: "\t" inside typed text does not change cell; send a Tab key per cell. Numeric MPNs need a leading apostrophe.
