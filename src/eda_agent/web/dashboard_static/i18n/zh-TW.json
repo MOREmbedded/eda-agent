@@ -1090,5 +1090,18 @@
  "drawn to scale": "按比例繪製",
  "schematic, not to scale": "示意圖，未按比例",
  "vertical scale {0}:1": "垂直比例 {0}:1",
- "{0} vias in parallel": "{0} 個導通孔並聯"
+ "{0} vias in parallel": "{0} 個導通孔並聯",
+ "Board, via and part sizes": "電路板、導通孔與元件尺寸",
+ "Calculator's own": "計算器本身",
+ "Copper thickness": "銅厚",
+ "Default units": "預設單位",
+ "Default units for each kind of quantity": "各類物理量的預設單位",
+ "Length unit for every calculator": "所有計算器的長度單位",
+ "Plating and roughness": "電鍍與粗糙度",
+ "Quantity": "物理量",
+ "Restore defaults": "還原預設",
+ "Temperature": "溫度",
+ "Trace and stackup dimensions": "走線與疊層尺寸",
+ "Used by every calculator. An input can still take its own unit from its list; the next switch converts it back.": "所有計算器皆使用。每個輸入仍可從其清單選擇自己的單位；下次切換時會換算回來。",
+ "When set to {0}": "設為 {0} 時"
 }

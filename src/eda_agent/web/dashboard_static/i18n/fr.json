@@ -1090,5 +1090,18 @@
  "drawn to scale": "à l’échelle",
  "schematic, not to scale": "schématique, pas à l’échelle",
  "vertical scale {0}:1": "échelle verticale {0}:1",
- "{0} vias in parallel": "{0} vias en parallèle"
+ "{0} vias in parallel": "{0} vias en parallèle",
+ "Board, via and part sizes": "Dimensions de carte, de via et de composant",
+ "Calculator's own": "Celle du calculateur",
+ "Copper thickness": "Épaisseur de cuivre",
+ "Default units": "Unités par défaut",
+ "Default units for each kind of quantity": "Unités par défaut pour chaque type de grandeur",
+ "Length unit for every calculator": "Unité de longueur pour tous les calculateurs",
+ "Plating and roughness": "Métallisation et rugosité",
+ "Quantity": "Grandeur",
+ "Restore defaults": "Rétablir les valeurs par défaut",
+ "Temperature": "Température",
+ "Trace and stackup dimensions": "Dimensions de piste et d'empilement",
+ "Used by every calculator. An input can still take its own unit from its list; the next switch converts it back.": "Utilisées par tous les calculateurs. Un champ peut toujours prendre sa propre unité dans sa liste ; le prochain basculement le reconvertit.",
+ "When set to {0}": "En {0}"
 }

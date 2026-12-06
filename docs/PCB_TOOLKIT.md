@@ -42,6 +42,26 @@ thickness, dielectric height and Er for the layer you pick; filled
 fields are marked green. *Copy* puts the results and inputs on the
 clipboard as tab-separated text.
 
+**Units.** The *mil / mm* switch in the title bar (the same setting as
+*Settings > Units*) converts every calculator at once: inputs, the
+dimensions in the drawings and length results. *Units* opens the default
+unit of each kind of quantity for either switch position, kept in the
+browser:
+
+| Quantity | mil | mm |
+|---|---|---|
+| Trace and stackup dimensions (width, gap, height) | mil | mm |
+| Board, via and part sizes (thickness, via length, pitch) | mil | mm |
+| Copper thickness | oz | um |
+| Plating and roughness | um | um |
+| Frequency | the calculator's own (GHz for RF, MHz otherwise) | same |
+| Temperature | °C | °C |
+
+Each input keeps its own unit list as an override; picking a unit there
+converts its value (5 mil becomes 0.127 mm). The next switch, or a change
+of the defaults, converts every input to the defaults again. Length
+results show the chosen unit first and the other system in brackets.
+
 **AI / MCP.** The same calculators, by name:
 
 ```text
