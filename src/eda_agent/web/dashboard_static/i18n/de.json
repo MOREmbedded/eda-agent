@@ -1090,5 +1090,18 @@
  "drawn to scale": "maßstäblich",
  "schematic, not to scale": "schematisch, nicht maßstäblich",
  "vertical scale {0}:1": "vertikaler Maßstab {0}:1",
- "{0} vias in parallel": "{0} Vias parallel"
+ "{0} vias in parallel": "{0} Vias parallel",
+ "Board, via and part sizes": "Platinen-, Via- und Bauteilmaße",
+ "Calculator's own": "Wie im Rechner",
+ "Copper thickness": "Kupferdicke",
+ "Default units": "Standardeinheiten",
+ "Default units for each kind of quantity": "Standardeinheiten für jede Art von Größe",
+ "Length unit for every calculator": "Längeneinheit für alle Rechner",
+ "Plating and roughness": "Galvanik und Rauheit",
+ "Quantity": "Größe",
+ "Restore defaults": "Standard wiederherstellen",
+ "Temperature": "Temperatur",
+ "Trace and stackup dimensions": "Leiterbahn- und Lagenaufbaumaße",
+ "Used by every calculator. An input can still take its own unit from its list; the next switch converts it back.": "Gilt für alle Rechner. Ein Eingabefeld kann weiterhin eine eigene Einheit aus seiner Liste wählen; die nächste Umschaltung rechnet es zurück.",
+ "When set to {0}": "Bei {0}"
 }

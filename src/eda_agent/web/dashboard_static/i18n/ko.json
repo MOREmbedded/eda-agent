@@ -1090,5 +1090,18 @@
  "drawn to scale": "실제 비율",
  "schematic, not to scale": "개략도, 비율 무시",
  "vertical scale {0}:1": "세로 배율 {0}:1",
- "{0} vias in parallel": "비아 {0}개 병렬"
+ "{0} vias in parallel": "비아 {0}개 병렬",
+ "Board, via and part sizes": "기판, 비아 및 부품 치수",
+ "Calculator's own": "계산기 기본값",
+ "Copper thickness": "동박 두께",
+ "Default units": "기본 단위",
+ "Default units for each kind of quantity": "물리량 종류별 기본 단위",
+ "Length unit for every calculator": "모든 계산기의 길이 단위",
+ "Plating and roughness": "도금 및 거칠기",
+ "Quantity": "물리량",
+ "Restore defaults": "기본값 복원",
+ "Temperature": "온도",
+ "Trace and stackup dimensions": "배선 및 적층 치수",
+ "Used by every calculator. An input can still take its own unit from its list; the next switch converts it back.": "모든 계산기에 적용됩니다. 각 입력은 목록에서 자체 단위를 선택할 수 있으며, 다음 전환 시 다시 변환됩니다.",
+ "When set to {0}": "{0}일 때"
 }

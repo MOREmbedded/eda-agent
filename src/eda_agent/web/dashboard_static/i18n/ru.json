@@ -1090,5 +1090,18 @@
  "drawn to scale": "в масштабе",
  "schematic, not to scale": "схематично, не в масштабе",
  "vertical scale {0}:1": "вертикальный масштаб {0}:1",
- "{0} vias in parallel": "{0} переходных отверстий параллельно"
+ "{0} vias in parallel": "{0} переходных отверстий параллельно",
+ "Board, via and part sizes": "Размеры платы, переходных и компонентов",
+ "Calculator's own": "Как в калькуляторе",
+ "Copper thickness": "Толщина меди",
+ "Default units": "Единицы по умолчанию",
+ "Default units for each kind of quantity": "Единицы по умолчанию для каждого вида величин",
+ "Length unit for every calculator": "Единица длины для всех калькуляторов",
+ "Plating and roughness": "Металлизация и шероховатость",
+ "Quantity": "Величина",
+ "Restore defaults": "Восстановить по умолчанию",
+ "Temperature": "Температура",
+ "Trace and stackup dimensions": "Размеры проводников и стека слоёв",
+ "Used by every calculator. An input can still take its own unit from its list; the next switch converts it back.": "Применяются во всех калькуляторах. Поле по-прежнему может взять свою единицу из списка; следующее переключение пересчитает его обратно.",
+ "When set to {0}": "При {0}"
 }

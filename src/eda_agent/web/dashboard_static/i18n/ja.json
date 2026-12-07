@@ -1090,5 +1090,18 @@
  "drawn to scale": "実寸比",
  "schematic, not to scale": "模式図、縮尺は不正確",
  "vertical scale {0}:1": "縦方向の縮尺 {0}:1",
- "{0} vias in parallel": "{0} 個のビアを並列"
+ "{0} vias in parallel": "{0} 個のビアを並列",
+ "Board, via and part sizes": "基板・ビア・部品の寸法",
+ "Calculator's own": "計算機の既定",
+ "Copper thickness": "銅箔厚",
+ "Default units": "既定の単位",
+ "Default units for each kind of quantity": "量の種類ごとの既定の単位",
+ "Length unit for every calculator": "すべての計算機の長さの単位",
+ "Plating and roughness": "めっきと粗さ",
+ "Quantity": "量",
+ "Restore defaults": "既定に戻す",
+ "Temperature": "温度",
+ "Trace and stackup dimensions": "配線と積層の寸法",
+ "Used by every calculator. An input can still take its own unit from its list; the next switch converts it back.": "すべての計算機で使われます。各入力は一覧から独自の単位を選べます。次の切り替えで再び変換されます。",
+ "When set to {0}": "{0} のとき"
 }

@@ -1093,5 +1093,18 @@
 "drawn to scale",
 "schematic, not to scale",
 "vertical scale {0}:1",
-"{0} vias in parallel"
+"{0} vias in parallel",
+"Board, via and part sizes",
+"Calculator's own",
+"Copper thickness",
+"Default units",
+"Default units for each kind of quantity",
+"Length unit for every calculator",
+"Plating and roughness",
+"Quantity",
+"Restore defaults",
+"Temperature",
+"Trace and stackup dimensions",
+"Used by every calculator. An input can still take its own unit from its list; the next switch converts it back.",
+"When set to {0}"
 ]
