@@ -49,6 +49,16 @@ Var
     N, Raw : String;
 Begin
     Result := -1;
+    { A bare number is taken as the ObjectId itself. The harness editors
+      (.WirDoc, .LdrDoc) are served by SchServer but hold object kinds with
+      no named constant here (harness wire, splice, bundle...), and this is
+      the only way to reach them until they are named. }
+    Raw := Trim(TypeStr);
+    If (Raw <> '') And (StrToIntDef(Raw, -1) >= 0) Then
+    Begin
+        Result := StrToIntDef(Raw, -1);
+        Exit;
+    End;
     { NormalizeTypeName drops a leading 'e', so 'ellipse' arrived as
       'llipse' and matched nothing (issue #76). These two are read from the
       name before that drop; the Altium spellings 'eEllipse' and
@@ -369,6 +379,11 @@ Begin
         Or (Obj.ObjectId = eArc) Or (Obj.ObjectId = eEllipticalArc)
         Or (Obj.ObjectId = eBezier) Then
         Result := False;
+    { The harness editors' objects (ObjectId 81 and up on AD 26: wires,
+      splices, bundles, harness pins, connection points) are reachable by
+      number, and reading Text on one raised an undeclared-identifier modal
+      that stopped the bridge. Every named text type is below 80. }
+    If Obj.ObjectId > 80 Then Result := False;
 End;
 
 { Pin text settings (issue #77): the name and designator labels' visibility,
@@ -2238,6 +2253,40 @@ Begin
                 SS.SheetFileName.Text := Value;
                 Result := (SS.SheetFileName.Text = Value);
             End;
+        End
+        { Label positions. A symbol placed by script keeps both labels at the
+          origin unless they are moved, which stacks every name in one corner. }
+        Else If PropName = 'SheetName.Location.X' Then
+        Begin
+            If SS.SheetName <> Nil Then
+            Begin
+                SS.SheetName.Location := Point(MilsToCoordF(StrToFloatDef(Value, 0)), SS.SheetName.Location.Y);
+                Result := True;
+            End;
+        End
+        Else If PropName = 'SheetName.Location.Y' Then
+        Begin
+            If SS.SheetName <> Nil Then
+            Begin
+                SS.SheetName.Location := Point(SS.SheetName.Location.X, MilsToCoordF(StrToFloatDef(Value, 0)));
+                Result := True;
+            End;
+        End
+        Else If PropName = 'SheetFileName.Location.X' Then
+        Begin
+            If SS.SheetFileName <> Nil Then
+            Begin
+                SS.SheetFileName.Location := Point(MilsToCoordF(StrToFloatDef(Value, 0)), SS.SheetFileName.Location.Y);
+                Result := True;
+            End;
+        End
+        Else If PropName = 'SheetFileName.Location.Y' Then
+        Begin
+            If SS.SheetFileName <> Nil Then
+            Begin
+                SS.SheetFileName.Location := Point(SS.SheetFileName.Location.X, MilsToCoordF(StrToFloatDef(Value, 0)));
+                Result := True;
+            End;
         End;
     Except
         RecordCastError('SetSheetSymbolText:' + PropName);
@@ -3983,6 +4032,9 @@ Begin
             Else
                 WroteOK := SetSheetSymbolText(Obj, 'Filename', Value);
         End
+        Else If (PropName = 'SheetName.Location.X') Or (PropName = 'SheetName.Location.Y')
+             Or (PropName = 'SheetFileName.Location.X') Or (PropName = 'SheetFileName.Location.Y') Then
+            WroteOK := SetSheetSymbolText(Obj, PropName, Value)
         Else If (PropName = 'Comment') Or (PropName = 'Comment.Text') Then
             SetSchComponentSubText(Obj, 'Comment', Value)
         { A placed part's designator must be visible on the schematic even
