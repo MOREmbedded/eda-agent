@@ -519,6 +519,13 @@ _PORT_FIELDS_DO_NOT_SAVE = (
     "not survive saving and reopening the sheet (AD 26.11). AutoSize does.")
 
 #: Measured 2026-11-06 on a SchLib symbol and on a sheet.
+_HARNESS_WIRE_NAME_FOLLOWS_BREAK = (
+    "On a harness wiring diagram a wire that ends on a wire break takes its "
+    "name from the break's text when the diagram is saved, so a wire "
+    "designator changed alone goes back at the next save, and a break "
+    "renamed alone renames its wire. Rename both together with "
+    "sch_rename_harness_wires.")
+
 _PARAMETER_LOCK_DOES_NOT_SAVE = (
     "GraphicallyLocked reads back on the parameter now, but does not survive "
     "saving and reopening the document (AD 26.11). ShowName and Autoposition "
@@ -1224,6 +1231,10 @@ def register_generic_tools(mcp):
         refused = member_refusals(object_type, [a.split("=", 1)[0] for a in set.split("|")])
         if refused and isinstance(result, dict):
             result["not_on_this_type"] = refused
+        if (isinstance(result, dict) and object_type in ("eDesignator", "eHarnessWireBreak")
+                and ".wirdoc" in scope.lower()
+                and re.search(r"(^|\|)\s*Text\s*=", set)):
+            result["warning"] = _HARNESS_WIRE_NAME_FOLLOWS_BREAK
         return result
 
     @mcp.tool()
@@ -4813,6 +4824,61 @@ def register_generic_tools(mcp):
         if out["reload"].get("ok"):
             out["harness"] = await bridge.send_command_async(
                 "generic.get_harness", {"path": path})
+        return out
+
+    @mcp.tool()
+    async def sch_rename_harness_wires(
+        document_path: str, wires: list[dict[str, Any]], save: bool = True,
+    ) -> dict[str, Any]:
+        """Rename harness wires on a wiring diagram, with the wire breaks on their ends.
+
+        A wire that ends on a wire break takes its name from the break's
+        text when the diagram is saved, so renaming the wire's designator
+        alone (obj_modify on eDesignator) is undone by the next save. This
+        renames the wire and every break on it together. Stubs are paired
+        across diagrams by this name, so renaming one stub re-pairs it.
+
+        Args:
+            document_path: The open .WirDoc.
+            wires: [{name (the wire's current name, every wire of that
+                name on the diagram, or its unique id), new_name}].
+            save: Save, close and reopen the diagram, then read each
+                renamed wire back (default True). False leaves the
+                change unsaved.
+
+        Returns:
+            ``renamed``, ``failed``, ``total`` and ``wires`` [{name,
+            new_name, wires, wire_breaks, renamed, problem}]; with
+            ``save``, ``reload`` and ``kept`` [{new_name, wires_found}]:
+            how many wires carry each new name after the reopen.
+        """
+        path = document_path.strip()
+        if not path.lower().endswith(".wirdoc"):
+            return {"ok": False, "reason": "document_path is a .WirDoc"}
+        ops: list[str] = []
+        for w in wires or []:
+            name = str(w.get("name", "") or "").strip()
+            new = str(w.get("new_name", "") or "").strip()
+            if not name or not new:
+                return {"ok": False, "reason": "each wire needs name and new_name"}
+            for value in (name, new):
+                if ";" in value or "~~" in value:
+                    return {"ok": False, "reason": "names cannot hold ';' or '~~'"}
+            ops.append(f"name={name};new_name={new}")
+        if not ops:
+            return {"ok": False, "reason": "wires is empty"}
+        bridge = get_bridge()
+        out = await bridge.send_command_async(
+            "generic.rename_harness_wires", {"path": path, "wires": "~~".join(ops)})
+        if not save or not isinstance(out, dict) or not out.get("renamed"):
+            return out
+        out["reload"] = await _reload_sheet(path, True)
+        if out["reload"].get("ok"):
+            harness = await bridge.send_command_async("generic.get_harness", {"path": path})
+            names = [w.get("name", "") for w in (harness or {}).get("wires", [])]
+            out["kept"] = [{"new_name": r.get("new_name", ""),
+                            "wires_found": names.count(r.get("new_name", ""))}
+                           for r in out.get("wires", []) if r.get("renamed")]
         return out
 
     @mcp.tool()

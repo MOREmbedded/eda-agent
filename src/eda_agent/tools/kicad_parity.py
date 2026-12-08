@@ -542,6 +542,7 @@ NOT_APPLICABLE: dict[str, str] = {
     "sch_place_harness_connectors": "Altium harness wiring diagrams; KiCad has no harness documents",
     "sch_place_harness_wires": "Altium harness wiring diagrams; KiCad has no harness documents",
     "sch_place_harness_objects": "Altium harness wiring diagrams; KiCad has no harness documents",
+    "sch_rename_harness_wires": "Altium harness wiring diagrams; KiCad has no harness documents",
     "sch_get_harness_layout": "Altium harness layout drawings; KiCad has no harness documents",
     "sch_place_harness_layout": "Altium harness layout drawings; KiCad has no harness documents",
     "sch_set_harness_bundle_lengths": "Altium harness layout drawings; KiCad has no harness documents",

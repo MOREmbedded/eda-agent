@@ -1704,3 +1704,35 @@ def test_harness_layout_tools_check_the_document_kind_in_pascal():
     body = _body("Generic.pas", "Gen_SetHarnessBundleLengths")
     assert body.index("SetState_Length(MilsToCoordF(Len))") < body.index(
         "SetState_IsLengthSetManually(True)")
+
+
+def test_harness_wire_rename_sends_and_refuses(monkeypatch):
+    _, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                    "sch_rename_harness_wires", document_path="C:/h/W.WirDoc",
+                    wires=[{"name": "CAN+", "new_name": "F-CAN+"}], save=False)
+    assert sent == [("generic.rename_harness_wires", {
+        "path": "C:/h/W.WirDoc", "wires": "name=CAN+;new_name=F-CAN+"})]
+    for kwargs in ({"document_path": "C:/h/L.LdrDoc", "wires": [{"name": "a", "new_name": "b"}]},
+                   {"document_path": "C:/h/W.WirDoc", "wires": []},
+                   {"document_path": "C:/h/W.WirDoc", "wires": [{"name": "a"}]},
+                   {"document_path": "C:/h/W.WirDoc", "wires": [{"name": "a", "new_name": "b;c"}]}):
+        result, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                             "sch_rename_harness_wires", **kwargs)
+        assert sent == [] and result["ok"] is False, kwargs
+
+
+def test_harness_wire_rename_renames_the_breaks_too():
+    body = _body("Generic.pas", "Gen_RenameHarnessWires")
+    # The wire's name follows its breaks on save, so both are written.
+    assert "Obj.GetState_SchDesignator.Text := NewName;" in body
+    assert "Brk.Text := NewName;" in body
+    assert "GetState_ConnectedWireUniqueId = WireUid" in body
+    assert "'HARNESSWIRINGDIAGRAM'" in body
+
+
+def test_a_modify_failure_always_says_why():
+    body = _body("Generic.pas", "ModifyFailReason")
+    assert "'the handler gave no reason'" in body
+    # Another unit's globals stop the polling loop when named here.
+    assert "_PropertyDiagStr" not in body.split("{")[0] or "RenderPropertyDiagJson(0)" in body
+    assert "RenderPropertyDiagJson(0)" in body

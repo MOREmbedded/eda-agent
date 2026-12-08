@@ -398,6 +398,13 @@ Begin
       number, and reading Text on one raised an undeclared-identifier modal
       that stopped the bridge. Every named text type is below 80. }
     If Obj.ObjectId > 80 Then Result := False;
+    { The harness objects built on ISch_Label do carry Text. A wire break's }
+    { Text is the name of the wire it continues: Altium sets the wire's    }
+    { designator from it when the diagram is saved.                         }
+    If (Obj.ObjectId = eHarnessWireBreak) Or (Obj.ObjectId = eHarnessNoConnect)
+        Or (Obj.ObjectId = eHarnessWireLabel) Or (Obj.ObjectId = eHarnessLayoutConnectionPoint)
+        Or (Obj.ObjectId = eHarnessLayoutLabel) Then
+        Result := True;
 End;
 
 { Pin text settings (issue #77): the name and designator labels' visibility,
@@ -1781,6 +1788,26 @@ End;
 
 { Preflight only the known unsupported property/type pairs. Preserve the
   existing treatment of other names; do not guess a complete capability map. }
+{ Why a modify step failed, never empty: the handler's code, else its   }
+{ message, else the properties it refused, else that it gave no reason. }
+Function ModifyFailReason(OpResult : String) : String;
+Begin
+    Result := JsonValueAnywhere(OpResult, 'code');
+    If Result = '' Then Result := JsonValueAnywhere(OpResult, 'message');
+    If Result = '' Then Result := JsonValueAnywhere(OpResult, 'error');
+    { The refused properties, through Utils' accessor: a unit's globals }
+    { are not visible from another unit, and naming one stops the loop. }
+    If Result = '' Then
+    Begin
+        Result := RenderPropertyDiagJson(0);
+        If (Result <> '') And (Result <> '{}') And (Result <> '[]') Then
+            Result := 'property not written: ' + Result
+        Else
+            Result := '';
+    End;
+    If Result = '' Then Result := 'the handler gave no reason';
+End;
+
 Function UnsupportedSchProperty(Obj : ISch_GraphicalObject; SetStr : String) : String;
 Var
     Remaining, Assignment, PropName : String;
@@ -7589,7 +7616,7 @@ Begin
             TotalMatched := TotalMatched + OpMatched;
             If Pos('"success":false', OpResult) > 0 Then
             Begin
-                Note := 'failed: ' + JsonValueAnywhere(OpResult, 'code');
+                Note := 'failed: ' + ModifyFailReason(OpResult);
             End
             Else
             Begin
@@ -11637,6 +11664,118 @@ Begin
         + JsonInt('failed', Failed) + ','
         + JsonInt('total', Total) + ','
         + JsonRaw('bundles', '[' + Rows + ']')));
+End;
+
+{..............................................................................}
+{ Gen_RenameHarnessWires - rename harness wires on a wiring diagram, and the  }
+{ wire breaks on their ends with them. A wire that ends on a break takes its }
+{ name from the break's text when the diagram is saved, so renaming the wire }
+{ alone is undone by the next save. A wire is found by its name (every wire  }
+{ of that name on the diagram) or by its unique id.                          }
+{ Params: path, wires = 'name=..;new_name=..~~..'.                            }
+{..............................................................................}
+Function Gen_RenameHarnessWires(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    It, Bt : ISch_Iterator;
+    Obj, Brk : ISch_GraphicalObject;
+    Why, Rows, Remaining, Op, Want, NewName, Uid, Problem, WireUid, Ends : String;
+    Done, Failed, Total, Wires, Breaks : Integer;
+Begin
+    SchDoc := HarnessDocOfKind(Trim(ExtractJsonValue(Params, 'path')), 'HARNESSWIRINGDIAGRAM', Why);
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_WIRING_DIAGRAM', Why);
+        Exit;
+    End;
+    Rows := '';
+    Done := 0; Failed := 0; Total := 0;
+    Remaining := ExtractJsonValue(Params, 'wires');
+    SchBeginEdit(SchDoc, '');
+    Try
+        While True Do
+        Begin
+            Op := NextBatchOp(Remaining);
+            If Op = '' Then Break;
+            Inc(Total);
+            Want := GetBatchField(Op, 'name');
+            NewName := GetBatchField(Op, 'new_name');
+            Problem := '';
+            Wires := 0; Breaks := 0;
+            If (Want = '') Or (NewName = '') Then Problem := 'give name and new_name';
+            If Problem = '' Then
+            Begin
+                It := SchDoc.SchIterator_Create;
+                Try
+                    It.AddFilter_ObjectSet(MkSet(eHarnessWire));
+                    Obj := It.FirstSchObject;
+                    While Obj <> Nil Do
+                    Begin
+                        Uid := '';
+                        Try Uid := Obj.UniqueId; Except End;
+                        If (Uid = Want) Or (HarnessObjName(Obj) = Want) Then
+                        Begin
+                            WireUid := Uid;
+                            Ends := '|';
+                            Try Ends := Ends + Obj.GetState_EndVertex1ConnectedObjectUniqueId + '|'; Except End;
+                            Try Ends := Ends + Obj.GetState_EndVertex2ConnectedObjectUniqueId + '|'; Except End;
+                            SchBeginModify(Obj);
+                            Try
+                                Obj.GetState_SchDesignator.Text := NewName;
+                                Inc(Wires);
+                            Except Problem := 'Altium refused the wire name'; End;
+                            SchEndModify(Obj);
+                            { The breaks on this wire: found from either side, }
+                            { the wire's ends or the break's own wire.          }
+                            Bt := SchDoc.SchIterator_Create;
+                            Try
+                                Bt.AddFilter_ObjectSet(MkSet(eHarnessWireBreak));
+                                Brk := Bt.FirstSchObject;
+                                While Brk <> Nil Do
+                                Begin
+                                    Uid := '';
+                                    Try Uid := Brk.UniqueId; Except End;
+                                    If (Pos('|' + Uid + '|', Ends) > 0)
+                                        Or (Brk.GetState_ConnectedWireUniqueId = WireUid) Then
+                                    Begin
+                                        SchBeginModify(Brk);
+                                        Try
+                                            If Brk.ObjectId = eHarnessWireBreak Then
+                                                Brk.Text := NewName;
+                                            Inc(Breaks);
+                                        Except Problem := 'Altium refused the wire break text'; End;
+                                        SchEndModify(Brk);
+                                    End;
+                                    Brk := Bt.NextSchObject;
+                                End;
+                            Finally
+                                SchDoc.SchIterator_Destroy(Bt);
+                            End;
+                        End;
+                        Obj := It.NextSchObject;
+                    End;
+                Finally
+                    SchDoc.SchIterator_Destroy(It);
+                End;
+                If (Problem = '') And (Wires = 0) Then Problem := 'no wire ' + Want;
+            End;
+            If Problem = '' Then Inc(Done) Else Inc(Failed);
+            If Rows <> '' Then Rows := Rows + ',';
+            Rows := Rows + JsonObj(JsonStr('name', Want) + ',' + JsonStr('new_name', NewName) + ','
+                + JsonInt('wires', Wires) + ',' + JsonInt('wire_breaks', Breaks) + ','
+                + JsonBool('renamed', Problem = '') + ',' + JsonStr('problem', Problem));
+        End;
+    Finally
+        SchEndEdit(SchDoc, 'Edit');
+    End;
+    Try SchDoc.GraphicallyInvalidate; Except End;
+    If (Done > 0) And (SchDoc <> Nil) Then MarkDocDirtyByPath(SchDoc.DocumentName);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', SchDoc.DocumentName) + ','
+        + JsonInt('renamed', Done) + ','
+        + JsonInt('failed', Failed) + ','
+        + JsonInt('total', Total) + ','
+        + JsonRaw('wires', '[' + Rows + ']')));
 End;
 
 Function Gen_PlaceBusEntry(Params : String; RequestId : String) : String;
@@ -19932,7 +20071,7 @@ Begin
             End
             Else If Pos('"success":false', OpResult) > 0 Then
             Begin
-                Note := 'failed: ' + JsonValueAnywhere(OpResult, 'code');
+                Note := 'failed: ' + ModifyFailReason(OpResult);
             End
             Else
             Begin
@@ -24591,6 +24730,7 @@ Begin
         'place_harness_objects': Result := Gen_PlaceHarnessObjects(Params, RequestId);
         'place_harness_layout': Result := Gen_PlaceHarnessLayout(Params, RequestId);
         'set_harness_bundle_lengths': Result := Gen_SetHarnessBundleLengths(Params, RequestId);
+        'rename_harness_wires': Result := Gen_RenameHarnessWires(Params, RequestId);
         'set_sheet_size':    Result := Gen_SetSheetSize(Params, RequestId);
         'sheet_options':     Result := Gen_SheetOptions(Params, RequestId);
         'sheet_template':    Result := Gen_SheetTemplate(Params, RequestId);
