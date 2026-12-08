@@ -1620,3 +1620,87 @@ def test_an_unreadable_via_middle_is_null_not_zero():
     body = _body("Library.pas", "LibViaDetailJson")
     assert "If (MidSize = 0) And (ModeName = 'top-middle-bottom') Then" in body
     assert "MidJson := 'null,\"mid_unreadable\":true'" in body
+
+
+def test_harness_objects_send_and_refuse(monkeypatch):
+    _, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                    "sch_place_harness_objects", document_path="C:/h/W.WirDoc",
+                    twists=[{"x1": 100, "y1": 200, "x2": 300, "y2": 400}],
+                    cables=[{"x1": 0, "y1": 0, "x2": 50, "y2": 60, "name": "CBL1"}],
+                    no_connects=[{"x": 10, "y": 20}],
+                    wire_breaks=[{"x": 5, "y": 6}],
+                    wire_labels=[{"x": 7, "y": 8, "text": "CAN_H"}], connect=False)
+    assert sent == [("generic.place_harness_objects", {
+        "path": "C:/h/W.WirDoc",
+        "twists": "x1=100;y1=200;x2=300;y2=400",
+        "cables": "x1=0;y1=0;x2=50;y2=60;name=CBL1",
+        "no_connects": "x=10;y=20",
+        "wire_breaks": "x=5;y=6",
+        "wire_labels": "x=7;y=8;text=CAN_H"})]
+    for kwargs in ({"document_path": "C:/h/L.LdrDoc", "wire_breaks": [{"x": 1, "y": 1}]},
+                   {"document_path": "C:/h/W.WirDoc"},
+                   {"document_path": "C:/h/W.WirDoc", "twists": [{"x1": "a"}]},
+                   {"document_path": "C:/h/W.WirDoc",
+                    "wire_labels": [{"x": 1, "y": 1, "text": "A;B"}]}):
+        result, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                             "sch_place_harness_objects", **kwargs)
+        assert sent == [] and result["ok"] is False, kwargs
+
+
+def test_harness_layout_read_sends_and_refuses(monkeypatch):
+    _, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                    "sch_get_harness_layout", document_path="C:/h/L.LdrDoc", limit=20)
+    assert sent == [("generic.get_harness_layout", {"limit": "20", "path": "C:/h/L.LdrDoc"})]
+    result, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                         "sch_get_harness_layout", limit=0)
+    assert sent == [] and result["ok"] is False
+
+
+def test_harness_layout_place_sends_and_refuses(monkeypatch):
+    _, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                    "sch_place_harness_layout", document_path="C:/h/L.LdrDoc",
+                    connection_points=[{"x": 0, "y": 0, "text": "CP1"}],
+                    bundles=[{"points": [[0, 0], [1000, 0]], "name": "B1", "length": 12000}],
+                    labels=[{"x": 5, "y": 5, "text": "NOTE"}], connect=False)
+    assert sent == [("generic.place_harness_layout", {
+        "path": "C:/h/L.LdrDoc",
+        "connection_points": "x=0;y=0;text=CP1",
+        "labels": "x=5;y=5;text=NOTE",
+        "bundles": "points=0,0,1000,0;name=B1;length=12000"})]
+    for kwargs in ({"document_path": "C:/h/W.WirDoc", "labels": [{"x": 1, "y": 1}]},
+                   {"document_path": "C:/h/L.LdrDoc"},
+                   {"document_path": "C:/h/L.LdrDoc", "bundles": [{"points": [[1, 2]]}]},
+                   {"document_path": "C:/h/L.LdrDoc",
+                    "bundles": [{"points": [[1, 2], [3, 4]], "length": 0}]}):
+        result, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                             "sch_place_harness_layout", **kwargs)
+        assert sent == [] and result["ok"] is False, kwargs
+
+
+def test_harness_bundle_lengths_send_and_refuse(monkeypatch):
+    _, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                    "sch_set_harness_bundle_lengths", document_path="C:/h/L.LdrDoc",
+                    bundles=[{"name": "B1", "length": 2500.5},
+                             {"name": "B2", "manual": False}])
+    assert sent == [("generic.set_harness_bundle_lengths", {
+        "path": "C:/h/L.LdrDoc", "bundles": "name=B1;length=2500.5~~name=B2;manual=false"})]
+    for bundles in ([], [{"length": 5}], [{"name": "B1"}], [{"name": "B1", "length": -1}],
+                    [{"name": "B;1", "length": 5}]):
+        result, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                             "sch_set_harness_bundle_lengths",
+                             document_path="C:/h/L.LdrDoc", bundles=bundles)
+        assert sent == [] and result["ok"] is False, bundles
+
+
+def test_harness_layout_tools_check_the_document_kind_in_pascal():
+    where = _body("Generic.pas", "HarnessDocOfKind")
+    assert "UpperCase(SrvDoc.Kind) <> Kind" in where
+    for fn, kind in (("Gen_GetHarnessLayout", "HARNESSLAYOUTDRAWING"),
+                     ("Gen_PlaceHarnessLayout", "HARNESSLAYOUTDRAWING"),
+                     ("Gen_SetHarnessBundleLengths", "HARNESSLAYOUTDRAWING"),
+                     ("Gen_PlaceHarnessObjects", "HARNESSWIRINGDIAGRAM")):
+        assert f"'{kind}'" in _body("Generic.pas", fn), fn
+    # A manual length is set together with its flag.
+    body = _body("Generic.pas", "Gen_SetHarnessBundleLengths")
+    assert body.index("SetState_Length(MilsToCoordF(Len))") < body.index(
+        "SetState_IsLengthSetManually(True)")

@@ -1607,7 +1607,7 @@ def register_generic_tools(mcp):
         to pins and splices only when it loads, so it takes the same step.
 
         Args:
-            file_path: The open .SchDoc or .WirDoc.
+            file_path: The open .SchDoc, .WirDoc or .LdrDoc.
             save: Write it first; ``saved`` is measured on disk. False
                 closes without writing, and a sheet Altium reads as
                 modified is refused untouched; an edit Altium did not flag
@@ -1625,8 +1625,8 @@ def register_generic_tools(mcp):
         from ..bridge.reopen import save_close_reopen
 
         path = file_path.strip()
-        if not path.lower().endswith((".schdoc", ".wirdoc")):
-            return {"ok": False, "reason": "file_path is a .SchDoc or .WirDoc"}
+        if not path.lower().endswith((".schdoc", ".wirdoc", ".ldrdoc")):
+            return {"ok": False, "reason": "file_path is a .SchDoc, .WirDoc or .LdrDoc"}
         bridge = get_bridge()
         out = await save_close_reopen(bridge, path, save)
         if not out["ok"]:
@@ -4729,6 +4729,245 @@ def register_generic_tools(mcp):
         if document_path.strip():
             params["path"] = document_path.strip()
         return await get_bridge().send_command_async("generic.get_harness", params)
+
+    def _harness_ops(rows: Optional[list[dict[str, Any]]], numbers: tuple[str, ...],
+                     texts: tuple[str, ...]) -> tuple[list[str], str]:
+        """Batch ops 'k=v;k=v' for one kind of harness object, or a reason."""
+        ops: list[str] = []
+        for row in rows or []:
+            if not isinstance(row, dict):
+                return [], "each item is an object"
+            fields: list[str] = []
+            for key in numbers:
+                try:
+                    fields.append(f"{key}={float(row.get(key, 0)):g}")
+                except (TypeError, ValueError):
+                    return [], f"{key} is a number"
+            for key in texts:
+                value = str(row.get(key, "") or "").strip()
+                if ";" in value or "~~" in value:
+                    return [], f"{key} cannot hold ';' or '~~'"
+                if value:
+                    fields.append(f"{key}={value}")
+            ops.append(";".join(fields))
+        return ops, ""
+
+    @mcp.tool()
+    async def sch_place_harness_objects(
+        document_path: str,
+        twists: Optional[list[dict[str, Any]]] = None,
+        shields: Optional[list[dict[str, Any]]] = None,
+        cables: Optional[list[dict[str, Any]]] = None,
+        no_connects: Optional[list[dict[str, Any]]] = None,
+        wire_breaks: Optional[list[dict[str, Any]]] = None,
+        wire_labels: Optional[list[dict[str, Any]]] = None,
+        connect: bool = True,
+    ) -> dict[str, Any]:
+        """Place twists, shields, cables, no-connects, wire breaks and wire
+        labels on a harness wiring diagram.
+
+        A twist, shield or cable is a box drawn across the wires it
+        groups. A no-connect or wire break sits on a wire's end, a wire
+        label on the wire. Altium works out what each one holds or sits on
+        only when the diagram loads, so with ``connect`` the diagram is
+        saved, closed and reopened and read back with sch_get_harness.
+
+        Args:
+            document_path: The open .WirDoc.
+            twists, shields: [{x1, y1, x2, y2}] (mils), the box's corners.
+            cables: [{x1, y1, x2, y2, name ("CBL1")}].
+            no_connects: [{x, y, text}].
+            wire_breaks: [{x, y}].
+            wire_labels: [{x, y, text}].
+            connect: Save and reopen the diagram and read it back (default
+                True).
+
+        Returns:
+            ``placed``, ``failed``, ``total``, ``items`` [{kind, name,
+            placed, problem}] and, with ``connect``, ``reload`` and
+            ``harness`` (what sch_get_harness returns).
+        """
+        path = document_path.strip()
+        if not path.lower().endswith(".wirdoc"):
+            return {"ok": False, "reason": "document_path is a .WirDoc"}
+        box, mark = ("x1", "y1", "x2", "y2"), ("x", "y")
+        params: dict[str, str] = {"path": path}
+        for key, rows, numbers, texts in (
+                ("twists", twists, box, ()), ("shields", shields, box, ()),
+                ("cables", cables, box, ("name",)),
+                ("no_connects", no_connects, mark, ("text",)),
+                ("wire_breaks", wire_breaks, mark, ()),
+                ("wire_labels", wire_labels, mark, ("text",))):
+            ops, why = _harness_ops(rows, numbers, texts)
+            if why:
+                return {"ok": False, "reason": f"{key}: {why}"}
+            if ops:
+                params[key] = "~~".join(ops)
+        if len(params) == 1:
+            return {"ok": False, "reason": "give something to place"}
+        bridge = get_bridge()
+        out = await bridge.send_command_async("generic.place_harness_objects", params)
+        if not connect or not isinstance(out, dict) or not out.get("placed"):
+            return out
+        out["reload"] = await _reload_sheet(path, True)
+        if out["reload"].get("ok"):
+            out["harness"] = await bridge.send_command_async(
+                "generic.get_harness", {"path": path})
+        return out
+
+    @mcp.tool()
+    async def sch_get_harness_layout(document_path: str = "", limit: int = 500) -> dict[str, Any]:
+        """Read a harness layout drawing (.LdrDoc): connectors, connection
+        points, bundles and their lengths, coverings, labels and wires.
+
+        Args:
+            document_path: The open .LdrDoc. Empty reads the document in
+                front.
+            limit: The most wires to list (default 500).
+
+        Returns:
+            ``document``, ``length_unit`` (Altium's unit code),
+            ``components`` [{name, lib_reference, x, y}],
+            ``connection_points`` [{name, x, y, bundles, connectors}],
+            ``bundles`` [{name, points, length, drawn_length,
+            length_set_manually, end1, end2 ("connection_point:..")}],
+            ``coverings`` [{name, items, comment}], ``labels`` [{name,
+            text, x, y}], ``wire_count``, ``wires_listed``, ``truncated``,
+            ``wires`` [{name, colour, colour_rgb, length, end1, end2,
+            splices, shields, twists, cables}] and ``objects`` [{kind,
+            name}] for the rest. Lengths and points are in mils.
+        """
+        if limit < 1:
+            return {"ok": False, "reason": "limit is 1 or more"}
+        params = {"limit": str(int(limit))}
+        if document_path.strip():
+            params["path"] = document_path.strip()
+        return await get_bridge().send_command_async("generic.get_harness_layout", params)
+
+    @mcp.tool()
+    async def sch_place_harness_layout(
+        document_path: str,
+        connection_points: Optional[list[dict[str, Any]]] = None,
+        bundles: Optional[list[dict[str, Any]]] = None,
+        labels: Optional[list[dict[str, Any]]] = None,
+        connect: bool = True,
+    ) -> dict[str, Any]:
+        """Place connection points, bundles and labels on a harness layout drawing.
+
+        A bundle runs through its points from one connection point to
+        another. Altium links a bundle's ends only when the drawing loads,
+        so with ``connect`` the drawing is saved, closed, reopened and read
+        back with sch_get_harness_layout.
+
+        Args:
+            document_path: The open .LdrDoc.
+            connection_points: [{x, y, text}].
+            bundles: [{points [[x, y], ...] (mils, two or more), name,
+                length (mils; set by hand in place of the drawn length)}].
+            labels: [{x, y, text}].
+            connect: Save and reopen the drawing and read it back
+                (default True).
+
+        Returns:
+            ``placed``, ``failed``, ``total``, ``items`` [{kind, name,
+            placed, problem}] and, with ``connect``, ``reload`` and
+            ``layout`` (what sch_get_harness_layout returns).
+        """
+        path = document_path.strip()
+        if not path.lower().endswith(".ldrdoc"):
+            return {"ok": False, "reason": "document_path is a .LdrDoc"}
+        params: dict[str, str] = {"path": path}
+        for key, rows in (("connection_points", connection_points), ("labels", labels)):
+            ops, why = _harness_ops(rows, ("x", "y"), ("text",))
+            if why:
+                return {"ok": False, "reason": f"{key}: {why}"}
+            if ops:
+                params[key] = "~~".join(ops)
+        bundle_ops: list[str] = []
+        for b in bundles or []:
+            points = b.get("points") or []
+            try:
+                flat = ",".join(f"{float(x):g},{float(y):g}" for x, y in points)
+            except (TypeError, ValueError):
+                return {"ok": False, "reason": "bundles: points are [x, y] pairs"}
+            if len(points) < 2:
+                return {"ok": False, "reason": "bundles: a bundle needs two points or more"}
+            fields = [f"points={flat}"]
+            name = str(b.get("name", "") or "").strip()
+            if ";" in name or "~~" in name:
+                return {"ok": False, "reason": "bundles: name cannot hold ';' or '~~'"}
+            if name:
+                fields.append(f"name={name}")
+            if b.get("length") is not None:
+                try:
+                    length = float(b["length"])
+                except (TypeError, ValueError):
+                    return {"ok": False, "reason": "bundles: length is a number"}
+                if length <= 0:
+                    return {"ok": False, "reason": "bundles: length is above 0"}
+                fields.append(f"length={length:g}")
+            bundle_ops.append(";".join(fields))
+        if bundle_ops:
+            params["bundles"] = "~~".join(bundle_ops)
+        if len(params) == 1:
+            return {"ok": False, "reason": "give something to place"}
+        bridge = get_bridge()
+        out = await bridge.send_command_async("generic.place_harness_layout", params)
+        if not connect or not isinstance(out, dict) or not out.get("placed"):
+            return out
+        out["reload"] = await _reload_sheet(path, True)
+        if out["reload"].get("ok"):
+            out["layout"] = await bridge.send_command_async(
+                "generic.get_harness_layout", {"path": path})
+        return out
+
+    @mcp.tool()
+    async def sch_set_harness_bundle_lengths(
+        document_path: str, bundles: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Set bundle lengths on a harness layout drawing.
+
+        A length given is set by hand and replaces the drawn length;
+        ``manual: false`` with no length hands a bundle back to its drawn
+        length. Each bundle's length is read back after the write.
+
+        Args:
+            document_path: The open .LdrDoc.
+            bundles: [{name (the bundle's designator or unique id),
+                length (mils), manual (bool)}].
+
+        Returns:
+            ``set``, ``failed``, ``total`` and ``bundles`` [{name, set,
+            length, length_set_manually, problem}].
+        """
+        path = document_path.strip()
+        if not path.lower().endswith(".ldrdoc"):
+            return {"ok": False, "reason": "document_path is a .LdrDoc"}
+        ops: list[str] = []
+        for b in bundles or []:
+            name = str(b.get("name", "") or "").strip()
+            if not name:
+                return {"ok": False, "reason": "each bundle needs a name"}
+            if ";" in name or "~~" in name:
+                return {"ok": False, "reason": "name cannot hold ';' or '~~'"}
+            fields = [f"name={name}"]
+            if b.get("length") is not None:
+                try:
+                    length = float(b["length"])
+                except (TypeError, ValueError):
+                    return {"ok": False, "reason": "length is a number"}
+                if length <= 0:
+                    return {"ok": False, "reason": "length is above 0"}
+                fields.append(f"length={length:g}")
+            elif b.get("manual", True) is not False:
+                return {"ok": False, "reason": f"{name}: give a length, or manual false"}
+            if "manual" in b:
+                fields.append(f"manual={'true' if b['manual'] else 'false'}")
+            ops.append(";".join(fields))
+        if not ops:
+            return {"ok": False, "reason": "bundles is empty"}
+        return await get_bridge().send_command_async(
+            "generic.set_harness_bundle_lengths", {"path": path, "bundles": "~~".join(ops)})
 
     @mcp.tool()
     async def sch_get_active_net(document_path: str = "", route: str = "auto",
