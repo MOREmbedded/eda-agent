@@ -310,7 +310,8 @@ def _save_scene(path, scene, arrays, materials, textures):
     try:
         with tmp:
             np.savez_compressed(tmp, **data)
-        os.replace(tmp.name, target)
+        from ..atomicfile import replace_with_retry
+        replace_with_retry(tmp.name, target)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
 
