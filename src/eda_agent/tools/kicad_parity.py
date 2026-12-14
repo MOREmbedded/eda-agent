@@ -665,6 +665,7 @@ GAPS: dict[str, str] = {
     "sch_replicate_component": "placing copies by offset not written",
     "sch_audit_outside_sheet": "not ported",
     "lib_audit_footprint_policies": "not ported",
+    "lib_verify_item": "not ported",
     "lib_audit_footprint_vs_datasheet": "not ported",
     "lib_audit_footprint_vs_package": "not ported",
     "lib_audit_styles": "not ported",

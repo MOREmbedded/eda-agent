@@ -16,6 +16,10 @@ maturity classification for every tool.
 
 ### Added
 
+- **One gate for library items.** `lib_verify_item` runs every automatic
+  house-rule check on a footprint or symbol in one read-only call, keyed by
+  rule id with values from the skills rules files, and hands the verdicts
+  to the rules gate. UNVERIFIED live.
 - **Calculators tab redesign.** Full-width layout, searchable
   navigator with group icons, grouped inputs with unit controls, large
   primary results, and engineering drawings with dimension lines tied
