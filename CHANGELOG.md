@@ -16,6 +16,17 @@ maturity classification for every tool.
 
 ### Added
 
+- **One-call finishing recipes.** `lib_finish_footprint` copies the
+  pin-1 assembly triangle and circle, the silk pin-1 dot and the
+  `.Designator` style from a reviewed reference footprint onto a new one
+  (placed at its own pin-1 corner, mirrored where needed, the dot refused
+  near copper), and `lib_finish_symbol` fills empty pin descriptions and
+  functions from a pin table and sets the pin colour; both re-run the
+  library gate and never save. `lib_add_footprint_text` gains
+  `single_line` (a justified String rather than a Frame) and
+  `lib_delete_footprint_primitives` gains `text` (delete only the texts
+  with that string). UNVERIFIED live: whether Altium keeps a String's
+  centre justification with Location reading 0, 0.
 - **One gate for library items.** `lib_verify_item` runs every automatic
   house-rule check on a footprint or symbol in one read-only call, keyed by
   rule id with values from the skills rules files, and hands the verdicts

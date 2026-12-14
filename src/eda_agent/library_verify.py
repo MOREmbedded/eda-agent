@@ -250,6 +250,15 @@ def check_designator(rule: Rule, snap: dict) -> dict:
         if abs(cx - float(p["x_mm"])) > tol or abs(cy - float(p["y_mm"])) > tol:
             problems.append(f"text centre at ({cx:.3f}, {cy:.3f}) mm, wanted "
                             f"({p['x_mm']}, {p['y_mm']}) +- {tol}")
+    else:
+        # No box (AD 26.12 gives none): the Location the Properties panel
+        # shows, which the house rule wants to read exactly x_mm / y_mm.
+        x, y = _f(target.get("x")), _f(target.get("y"))
+        tol = float(p["tol_mm"])
+        if x is not None and y is not None and (
+                abs(x - float(p["x_mm"])) > tol or abs(y - float(p["y_mm"])) > tol):
+            problems.append(f"Location ({x:.3f}, {y:.3f}) mm, wanted "
+                            f"({p['x_mm']}, {p['y_mm']}) +- {tol}")
     multiline = None
     for row in snap.get("text_rows") or []:
         if str(row.get("text", "")).strip().lower() == ".designator" and \

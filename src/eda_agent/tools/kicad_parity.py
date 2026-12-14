@@ -666,6 +666,8 @@ GAPS: dict[str, str] = {
     "sch_audit_outside_sheet": "not ported",
     "lib_audit_footprint_policies": "not ported",
     "lib_verify_item": "not ported",
+    "lib_finish_footprint": "not ported",
+    "lib_finish_symbol": "not ported",
     "lib_audit_footprint_vs_datasheet": "not ported",
     "lib_audit_footprint_vs_package": "not ported",
     "lib_audit_styles": "not ported",
