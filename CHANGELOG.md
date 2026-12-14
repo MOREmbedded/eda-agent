@@ -16,6 +16,10 @@ maturity classification for every tool.
 
 ### Added
 
+- **Pinouts from machine-readable sources.** `part_get_pinout` gives a
+  part's pin list from ST's open pin data for STM32 MPNs (cached), or from
+  an AMD/Xilinx package file, a BSDL file, a CubeMX XML or a CSV, instead
+  of a datasheet table.
 - **One-call finishing recipes.** `lib_finish_footprint` copies the
   pin-1 assembly triangle and circle, the silk pin-1 dot and the
   `.Designator` style from a reviewed reference footprint onto a new one
