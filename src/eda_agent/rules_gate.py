@@ -40,7 +40,7 @@ _WRITE_VERBS = {
     "add", "create", "set", "delete", "move", "rename", "copy", "rotate",
     "fix", "convert", "link", "remove", "normalize", "split", "update",
     "redraw", "batch", "write", "generate", "auto", "clear", "save",
-    "restore",
+    "restore", "finish",
 }
 #: lib_ tools that read only although their verb sounds like a write.
 _READ_ONLY = {"lib_set_active_part", "lib_set_current_component",

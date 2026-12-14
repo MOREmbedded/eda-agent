@@ -29,6 +29,8 @@ def ws(tmp_path, monkeypatch):
     ("lib_link_3d_model", "model3d"),
     ("lib_create_3d_model", "model3d"),
     ("altium365_create_draft_item", "a365-item"),
+    ("lib_finish_footprint", "footprint"),
+    ("lib_finish_symbol", "symbol"),
     ("lib_get_pin_list", None),
     ("lib_check_pcblib", None),
     ("lib_render_footprint", None),
