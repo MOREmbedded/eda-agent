@@ -69,6 +69,7 @@ from .conventions import register_convention_tools
 from .altium365 import register_altium365_tools
 from .library_verify import register_library_verify_tools
 from .library_finish import register_library_finish_tools
+from .library_patterns import register_library_pattern_tools
 from .altium_mcp import register_altium_mcp_tools
 from .requests import register_mode_prompts, register_request_prompts
 
@@ -268,6 +269,7 @@ def register_all_tools(mcp):
     register_altium365_tools(mcp)
     register_library_verify_tools(mcp)
     register_library_finish_tools(mcp)
+    register_library_pattern_tools(mcp)
     register_altium_mcp_tools(mcp)
 
 
@@ -485,6 +487,7 @@ __all__ = [
     "register_altium365_tools",
     "register_library_verify_tools",
     "register_library_finish_tools",
+    "register_library_pattern_tools",
     "register_altium_mcp_tools",
     "register_request_prompts",
     "register_mode_prompts",

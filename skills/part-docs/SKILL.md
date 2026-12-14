@@ -1,12 +1,25 @@
 ---
 name: part-docs
 description: Download a component's official documents (datasheet, package drawing and land pattern, application notes, STEP 3D model) from the manufacturer's own site, unattended, into the design workspace's .eda folder. Apply whenever a datasheet, package drawing, footprint source, app note or 3D model is needed for a part number, before building a symbol, footprint or 3D body, checking a land pattern, or citing a value. Never ask the person to download or click anything.
+metadata:
+  category: research
+  scope: generic
+  applies_to: datasheet, model3d
+  backends: altium, easyeda, kicad
+  tags: datasheet, documents
 ---
 
 # Part documents from the manufacturer (eda-agent)
 
 Get the paperwork for a part number yourself. The person does not
 download, click, or save anything, and is never asked to.
+
+## Rules
+
+The binding rules for this skill are in [RULES.md](RULES.md), generated from
+`rules.yaml`. Read them before starting. A workspace's own rules (under
+`<workspace>\.eda-agent\skills`) replace a generic rule with the same id;
+`eda-agent skills rules --workspace <ws> --category <c>` lists the merged set.
 
 ## Do this
 

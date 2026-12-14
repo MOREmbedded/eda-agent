@@ -38,6 +38,10 @@ from unittest.mock import patch
 # asserts it stays empty, which a fresh override would make vacuous. A
 # workspace inherited WITHOUT the marker is not trusted, because that is a
 # user's own EDA_AGENT_WORKSPACE, which is their real one.
+# The library rule gate (rules_gate.py) refuses a first library edit until
+# rules are loaded; tests drive those tools against stubs, so they run with
+# it off. tests/test_rules_gate.py switches it back on where it is tested.
+os.environ["EDA_AGENT_RULE_GATE"] = "off"
 _NESTED_MARKER = "EDA_AGENT_TEST_WORKSPACE_ISOLATED"
 if os.environ.get("EDA_AGENT_INTEGRATION") != "1":
     if os.environ.get(_NESTED_MARKER) != "1":

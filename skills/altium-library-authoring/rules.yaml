@@ -1,0 +1,258 @@
+# Generic rules for library work. Client house rules (fonts, pin lengths,
+# layer numbers, naming) live in <workspace>/.eda-agent/skills/*/rules.yaml
+# and replace a rule here when they use the same id.
+schema: eda-agent/skill-rules/v1
+defaults:
+  backends: altium
+
+rules:
+  # ---- symbols ----------------------------------------------------------
+  - id: symbol.pin-orientation-enum
+    category: library
+    applies_to: symbol
+    severity: must
+    rule: Pin Orientation is an enum 0..3 (0 right, 1 up, 2 left, 3 down), not degrees.
+    why: Writing 270 corrupts the symbol.
+
+  - id: symbol.filter-by-part
+    category: library
+    applies_to: symbol
+    severity: must
+    rule: >
+      Object edits scoped to a library component reach the objects of ALL its parts;
+      always filter by OwnerPartId, Location, Orientation or a name pattern.
+
+  - id: symbol.nc-pin-not-logic
+    category: library
+    applies_to: symbol
+    severity: must
+    rule: Every NC pin gets Symbols > Outside = "Not Logic Connection".
+    since: 2026-12-06
+
+  - id: symbol.pin-description
+    category: library
+    applies_to: symbol
+    severity: should
+    rule: Every pin carries its full datasheet description, not only its name.
+
+  - id: symbol.consistent-primitives
+    category: library
+    applies_to: symbol
+    severity: must
+    rule: >
+      Drawn primitives such as amplifier triangles and capacitors have the same size in
+      every symbol; layout and spacing are symmetric; a pin lead extends one grid step
+      beyond a drawn capacitor. Never resize the whole symbol body to achieve this.
+    why: Symbols must match each other; a resized body breaks every sheet that uses it.
+    since: 2026-12-08
+
+  - id: symbol.images-embedded-transparent
+    category: library
+    applies_to: symbol
+    severity: should
+    rule: Images on symbols (logos) are transparent PNGs, always embedded; never a white box.
+
+  - id: symbol.multipart-equal-width
+    category: library
+    applies_to: symbol
+    severity: should
+    rule: All parts of a multi-part symbol have the same body width.
+
+  - id: symbol.pins-on-grid
+    category: library
+    applies_to: symbol
+    severity: must
+    rule: Every pin's electrical end lies on the schematic snap grid.
+    why: An off-grid pin end does not connect to wires drawn on grid.
+    params: {grid_mil: 100}
+
+  - id: symbol.pins-match-table
+    category: review
+    applies_to: symbol
+    severity: must
+    rule: Pin numbers, names and electrical types match the datasheet pin table (or ball map) one for one; no pin missing or extra.
+
+  # ---- footprints -------------------------------------------------------
+  - id: footprint.designator-string
+    category: library
+    applies_to: footprint
+    severity: must
+    rule: >
+      The .Designator text is of type String, never Frame, centred on the footprint
+      origin, and its Location reads exactly 0,0. Read it back after creating it.
+    why: A Frame's Location is its lower-left corner, so it never reads 0,0; the
+      footprint text tool has created Frames before.
+    check: {how: read back Text type and Location, automated: "no"}
+    params: {text_kind: string, x_mm: 0, y_mm: 0, justification: center}
+    since: 2026-12-07
+
+  - id: footprint.silk-not-on-pads
+    category: library
+    applies_to: footprint
+    severity: must
+    rule: >
+      Silkscreen never overlaps pads. On BGA packages use only the pin-1 dot, no
+      outline over the ball field.
+    since: 2026-12-07
+
+  - id: footprint.peg-variants-separate
+    category: library
+    applies_to: footprint
+    severity: must
+    rule: >
+      Variants with and without mounting or locating pegs always get separate footprints;
+      a footprint never carries holes the part does not use.
+    since: 2026-12-06
+
+  - id: footprint.mm-on-grid
+    category: library
+    applies_to: footprint
+    severity: should
+    rule: Footprints are drawn in millimetres with every object on grid.
+
+  - id: footprint.layer-set-first
+    category: library
+    applies_to: footprint, a365-item
+    severity: must
+    rule: A new Altium 365 footprint item has only Mechanical 1; define the layer set before drawing.
+
+  - id: footprint.rule-check
+    category: review
+    applies_to: footprint
+    severity: should
+    rule: >
+      Run the Component Rule Check after every footprint edit. "Duplicate primitives/pads"
+      on a segmented exposed pad or paste-window grid is a false positive.
+    check: {tool: lib_check_pcblib, automated: "yes"}
+
+  - id: footprint.pin1-assembly-marker
+    category: library
+    applies_to: footprint
+    severity: should
+    rule: >
+      The assembly layer carries a pin-1 marker; its size is the same across the
+      library unless the package is too small. The workspace sets layer and sizes.
+
+  - id: footprint.silk-pin1-dot
+    category: library
+    applies_to: footprint
+    severity: should
+    rule: >
+      The silkscreen pin-1 dot uses one of the library's standard sizes and sits
+      clear of every pad. The workspace sets the sizes.
+
+  # ---- 3D models --------------------------------------------------------
+  - id: model3d.source-order
+    category: library
+    applies_to: model3d
+    severity: must
+    rule: >
+      Use a ready model first (existing library, the maker's STEP), then the Altium IPC
+      wizard STEP. Never hand-built boxy bodies.
+
+  - id: model3d.bga-balls-spheres
+    category: library
+    applies_to: model3d
+    severity: must
+    rule: BGA balls are real spheres; every 3D dimension is checked against the package drawing before the model is shown.
+    since: 2026-12-06
+
+  - id: model3d.native-colours
+    category: library
+    applies_to: model3d
+    severity: should
+    rule: Override Color is off so the STEP colours show; check the model in 3D view.
+
+  - id: model3d.linked
+    category: library
+    applies_to: model3d, footprint
+    severity: must
+    rule: Every footprint has its 3D model linked and placed (height and orientation checked in 3D view).
+
+  # ---- library hygiene / review -----------------------------------------
+  - id: library.no-duplicates
+    category: components-search
+    applies_to: symbol, footprint, model3d, component
+    severity: must
+    rule: >
+      Search the library (database, A365 search or the exported item lists) for the MPN,
+      family and package before creating any item. Reuse, never duplicate.
+
+  - id: library.verify-everything-touched
+    category: review
+    applies_to: symbol, footprint, model3d, component
+    severity: must
+    rule: >
+      On any library item touched, even for a graphics-only edit, verify all pins and
+      their definitions against the datasheet, the footprint against the drawing and the
+      3D model before handing it over.
+    since: 2026-12-08
+
+  # ---- Altium 365 -------------------------------------------------------
+  - id: a365.no-local-save
+    category: a365
+    applies_to: a365-item
+    severity: must
+    rule: >
+      Never do a local save on an item opened from the server. Leave edits unsaved for the
+      user's check and Save to Server.
+    why: A local save clears the modified flag; Altium then closes without the Save to
+      Server prompt and deletes the edit-cache copy, losing the work.
+    since: 2026-12-07
+
+  - id: a365.user-releases
+    category: a365
+    applies_to: a365-item
+    severity: must
+    rule: Never Save to Server or release an item unless the user says so; the user checks, then releases with a comment.
+
+  - id: a365.auto-item-id
+    category: a365
+    applies_to: a365-item
+    severity: must
+    rule: >
+      Never type an Item ID or a custom revision name; new items take the automatic number.
+      Own names go only in Name and Description.
+    since: 2026-11-30
+
+  - id: a365.options-before-drawing
+    category: a365
+    applies_to: a365-item
+    severity: should
+    rule: A365 opens every item with its own defaults; set document options (units, grids, visibility) before drawing.
+
+  # ---- working discipline -----------------------------------------------
+  - id: workflow.read-back
+    category: workflow
+    applies_to: any
+    severity: must
+    rule: After every edit that matters, read it back or screenshot it, and say plainly what was not looked at.
+
+  - id: workflow.no-check-bypass
+    category: workflow
+    applies_to: any
+    severity: must
+    rule: A tool check the user configured is never bypassed by another route; only the user switches checks off.
+
+  - id: workflow.no-window-moves
+    category: workflow
+    applies_to: any
+    severity: must
+    rule: Never move or resize the user's Altium panels or windows.
+
+  - id: workflow.no-live-trial-and-error
+    category: workflow
+    applies_to: any
+    severity: must
+    rule: >
+      No trial-and-error probing in the user's live editor. Work offline; at most one
+      announced, guarded and logged live run.
+    why: Error dialogs land on the user's screen while they work.
+    since: 2026-11-27
+
+  - id: workflow.no-system-drive
+    category: workflow
+    applies_to: any
+    severity: must
+    backends: altium, easyeda, kicad
+    rule: Nothing goes on the system drive - documents, temp files, STEP copies (the IPC batch leaves one in Temp; delete it).
