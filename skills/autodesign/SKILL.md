@@ -1,6 +1,12 @@
 ---
 name: autodesign
 description: Drive an autonomous spec-to-board PCB design with the eda-agent MCP server (Altium Designer or EasyEDA Pro). Apply when the user asks to design a board/schematic from a requirement, wants an end-to-end autonomous design run, or mentions the design harness, design_next_action, design sessions, or spec-to-board. Requires the eda-agent MCP server connected to a running Altium Designer or EasyEDA Pro; the KiCad backend does not register the design harness.
+metadata:
+  category: workflow
+  scope: generic
+  applies_to: project, schematic, pcb
+  backends: altium, easyeda
+  tags: autonomous, design-harness
 ---
 
 # Autonomous PCB design (eda-agent)
