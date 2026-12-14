@@ -216,6 +216,53 @@ cache), or a file you have: an AMD/Xilinx package pinout file, a BSDL file,
 a CubeMX XML or a CSV with a pin number and a name column. Its `pin_table`
 goes straight into `lib_verify_item` to check a symbol pin by pin.
 
+**One gate before a library item is shown.** `lib_verify_item` reads a
+footprint or symbol from the open library and runs every house rule that
+has an automatic check, by rule id, with the values from the skills rules
+files (a workspace's own rule replaces the generic one with the same id):
+one `.Designator` that is a String, not a Frame, centred on the origin and
+on the right layer; silkscreen clear of pads (real gaps, rotated pads
+included); pads on grid; the assembly pin-1 triangle and circle; the silk
+pin-1 dot; a linked 3D model; and for symbols pin descriptions, colour,
+length, grid and a comparison with a pin table. Rules without a check are
+listed as manual; your answers for them go in `answers`, and the whole set
+goes to the rules gate, which clears the item only when every MUST rule
+passed.
+
+**Finish an item in one call.** `lib_finish_footprint` puts the house
+markings on a new footprint the way a reviewed one already has them: give
+it a `reference` footprint (the one `lib_plan_part` names is a good
+choice). Every `.Designator` is removed and one String is placed centred on
+the origin, on the rule's layer, in the reference's height and stroke; the
+reference's pin-1 triangle and circle are copied to this footprint's pin-1
+corner of the assembly outline (mirrored when pin 1 sits elsewhere); its
+silk pin-1 dot goes beside pad 1 unless it would come too near copper. A
+step it cannot take from the rules or the reference comes back as manual
+with the reason. `lib_finish_symbol` fills every pin's empty description
+and alternate functions from a pin table (`part_get_pinout`) and sets the
+rule's pin colour; it never moves pins. Both are dry runs by default, run
+the gate again on the result, and never save.
+
+**Planning a new part from the library's own patterns.** Before making a
+component, `lib_plan_part` reads the scanned library offline and answers
+in a second: whether the MPN already exists (packaging suffixes such as
+`-TR` ignored), the closest parts by MPN (a changed value code such as
+`2R0`/`2R4` still counts as the same family), and a proposal with the type,
+folder, symbol and footprint set to reuse, the Comment, a Description
+written like the closest sibling's with this part's values filled in, and
+the parameters parts of that type carry. Each choice says why and how sure
+it is. `lib_learn_patterns` shows the patterns behind it (Description
+grammar per type, minimum parameter sets, shared symbols and footprints,
+package-to-footprint links, MPN families) and writes `patterns.json` and
+`patterns.md` beside the scan. Both take `database_dir`, so a library copy
+kept elsewhere (for example a workspace's own `.eda/library-db` with
+`a365_`-prefixed files) works too.
+
+`lib_plan_batch` does the same for a whole list (a BOM CSV, a JSON list or
+`parts`): every part planned, sorted into the order the work goes fastest
+(already exists, component only, new footprint, new symbol, both, needs a
+look), with a review page `plan.md` beside the list.
+
 **Company policies** are your files in `EDA_AGENT_POLICY_DIR`: a
 `naming.json` (a `template` and `pattern` per footprint, symbol and
 component) for `lib_check_naming` and `lib_make_name`, and rules files in

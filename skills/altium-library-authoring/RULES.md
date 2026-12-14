@@ -1,0 +1,89 @@
+<!-- Generated from rules.yaml by `eda-agent skills render`. Edit rules.yaml, not this file. -->
+
+# Rules: altium-library-authoring
+
+Each rule has a stable id. Query them with `eda-agent skills rules --category <c> --applies-to <a>`.
+
+## a365
+
+- **MUST** `a365.auto-item-id` (a365-item; backend: Altium): Never type an Item ID or a custom revision name; new items take the automatic number. Own names go only in Name and Description.
+
+- **MUST** `a365.no-local-save` (a365-item; backend: Altium): Never do a local save on an item opened from the server. Leave edits unsaved for the user's check and Save to Server.
+  Why: A local save clears the modified flag; Altium then closes without the Save to Server prompt and deletes the edit-cache copy, losing the work.
+
+- **MUST** `a365.user-releases` (a365-item; backend: Altium): Never Save to Server or release an item unless the user says so; the user checks, then releases with a comment.
+
+- **SHOULD** `a365.options-before-drawing` (a365-item; backend: Altium): A365 opens every item with its own defaults; set document options (units, grids, visibility) before drawing.
+
+## components-search
+
+- **MUST** `library.no-duplicates` (symbol, footprint, model3d, component; backend: Altium): Search the library (database, A365 search or the exported item lists) for the MPN, family and package before creating any item. Reuse, never duplicate.
+
+## library
+
+- **MUST** `footprint.designator-string` (footprint; backend: Altium): The .Designator text is of type String, never Frame, centred on the footprint origin, and its Location reads exactly 0,0. Read it back after creating it.
+  Why: A Frame's Location is its lower-left corner, so it never reads 0,0; the footprint text tool has created Frames before.
+  Check: how: read back Text type and Location, automated: no
+  Values: text_kind=string, x_mm=0, y_mm=0, justification=center
+
+- **MUST** `footprint.layer-set-first` (footprint, a365-item; backend: Altium): A new Altium 365 footprint item has only Mechanical 1; define the layer set before drawing.
+
+- **MUST** `footprint.peg-variants-separate` (footprint; backend: Altium): Variants with and without mounting or locating pegs always get separate footprints; a footprint never carries holes the part does not use.
+
+- **MUST** `footprint.silk-not-on-pads` (footprint; backend: Altium): Silkscreen never overlaps pads. On BGA packages use only the pin-1 dot, no outline over the ball field.
+
+- **MUST** `model3d.bga-balls-spheres` (model3d; backend: Altium): BGA balls are real spheres; every 3D dimension is checked against the package drawing before the model is shown.
+
+- **MUST** `model3d.linked` (model3d, footprint; backend: Altium): Every footprint has its 3D model linked and placed (height and orientation checked in 3D view).
+
+- **MUST** `model3d.source-order` (model3d; backend: Altium): Use a ready model first (existing library, the maker's STEP), then the Altium IPC wizard STEP. Never hand-built boxy bodies.
+
+- **MUST** `symbol.consistent-primitives` (symbol; backend: Altium): Drawn primitives such as amplifier triangles and capacitors have the same size in every symbol; layout and spacing are symmetric; a pin lead extends one grid step beyond a drawn capacitor. Never resize the whole symbol body to achieve this.
+  Why: Symbols must match each other; a resized body breaks every sheet that uses it.
+
+- **MUST** `symbol.filter-by-part` (symbol; backend: Altium): Object edits scoped to a library component reach the objects of ALL its parts; always filter by OwnerPartId, Location, Orientation or a name pattern.
+
+- **MUST** `symbol.nc-pin-not-logic` (symbol; backend: Altium): Every NC pin gets Symbols > Outside = "Not Logic Connection".
+
+- **MUST** `symbol.pin-orientation-enum` (symbol; backend: Altium): Pin Orientation is an enum 0..3 (0 right, 1 up, 2 left, 3 down), not degrees.
+  Why: Writing 270 corrupts the symbol.
+
+- **MUST** `symbol.pins-on-grid` (symbol; backend: Altium): Every pin's electrical end lies on the schematic snap grid.
+  Why: An off-grid pin end does not connect to wires drawn on grid.
+  Values: grid_mil=100
+
+- **SHOULD** `footprint.mm-on-grid` (footprint; backend: Altium): Footprints are drawn in millimetres with every object on grid.
+
+- **SHOULD** `footprint.pin1-assembly-marker` (footprint; backend: Altium): The assembly layer carries a pin-1 marker; its size is the same across the library unless the package is too small. The workspace sets layer and sizes.
+
+- **SHOULD** `footprint.silk-pin1-dot` (footprint; backend: Altium): The silkscreen pin-1 dot uses one of the library's standard sizes and sits clear of every pad. The workspace sets the sizes.
+
+- **SHOULD** `model3d.native-colours` (model3d; backend: Altium): Override Color is off so the STEP colours show; check the model in 3D view.
+
+- **SHOULD** `symbol.images-embedded-transparent` (symbol; backend: Altium): Images on symbols (logos) are transparent PNGs, always embedded; never a white box.
+
+- **SHOULD** `symbol.multipart-equal-width` (symbol; backend: Altium): All parts of a multi-part symbol have the same body width.
+
+- **SHOULD** `symbol.pin-description` (symbol; backend: Altium): Every pin carries its full datasheet description, not only its name.
+
+## review
+
+- **MUST** `library.verify-everything-touched` (symbol, footprint, model3d, component; backend: Altium): On any library item touched, even for a graphics-only edit, verify all pins and their definitions against the datasheet, the footprint against the drawing and the 3D model before handing it over.
+
+- **MUST** `symbol.pins-match-table` (symbol; backend: Altium): Pin numbers, names and electrical types match the datasheet pin table (or ball map) one for one; no pin missing or extra.
+
+- **SHOULD** `footprint.rule-check` (footprint; backend: Altium): Run the Component Rule Check after every footprint edit. "Duplicate primitives/pads" on a segmented exposed pad or paste-window grid is a false positive.
+  Check: tool: lib_check_pcblib, automated: yes
+
+## workflow
+
+- **MUST** `workflow.no-check-bypass` (any; backend: Altium): A tool check the user configured is never bypassed by another route; only the user switches checks off.
+
+- **MUST** `workflow.no-live-trial-and-error` (any; backend: Altium): No trial-and-error probing in the user's live editor. Work offline; at most one announced, guarded and logged live run.
+  Why: Error dialogs land on the user's screen while they work.
+
+- **MUST** `workflow.no-system-drive` (any; backend: Altium, EasyEDA, Kicad): Nothing goes on the system drive - documents, temp files, STEP copies (the IPC batch leaves one in Temp; delete it).
+
+- **MUST** `workflow.no-window-moves` (any; backend: Altium): Never move or resize the user's Altium panels or windows.
+
+- **MUST** `workflow.read-back` (any; backend: Altium): After every edit that matters, read it back or screenshot it, and say plainly what was not looked at.

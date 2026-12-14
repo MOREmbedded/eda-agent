@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The library rule gate: edits wait for the rules, the refusal carries
+them, edits are tracked until a rule-by-rule check clears them, and the
+Stop hook holds the hand-over meanwhile."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from eda_agent import rules_gate as rg
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch):
+    monkeypatch.setenv("EDA_AGENT_RULE_GATE", "on")
+    monkeypatch.setenv("EDA_AGENT_DESIGN_WORKSPACE", str(tmp_path))
+    (tmp_path / ".eda").mkdir()
+    rg.reset()
+    yield tmp_path
+    rg.reset()
+
+
+@pytest.mark.parametrize("tool,kind", [
+    ("lib_add_footprint_pads", "footprint"),
+    ("lib_add_symbol_text", "symbol"),
+    ("lib_add_pins", "symbol"),
+    ("lib_set_mech_layers", "footprint"),
+    ("lib_link_3d_model", "model3d"),
+    ("lib_create_3d_model", "model3d"),
+    ("altium365_create_draft_item", "a365-item"),
+    ("lib_finish_footprint", "footprint"),
+    ("lib_finish_symbol", "symbol"),
+    ("lib_get_pin_list", None),
+    ("lib_check_pcblib", None),
+    ("lib_render_footprint", None),
+    ("lib_set_active_part", None),
+    ("pcb_place_tracks", None),
+])
+def test_object_kind(tool, kind):
+    assert rg.object_kind(tool) == kind
+
+
+def test_obj_tools_are_gated_only_on_library_scopes():
+    assert rg.object_kind("obj_modify", {"scope": "lib_component:U1@2"}) == "symbol"
+    assert rg.object_kind("obj_modify", {"scope": "board"}) is None
+
+
+def test_first_edit_is_refused_with_the_rules_then_allowed(ws):
+    with pytest.raises(rg.RulesNotLoaded) as exc:
+        rg.before_call("lib_add_footprint_text", {})
+    text = str(exc.value)
+    assert "RULES_NOT_LOADED" in text and "footprint.designator-string" in text
+    assert "text_kind=string" in text  # params travel with the rule
+    assert rg.before_call("lib_add_footprint_text", {}) == "footprint"
+    # other kinds still need their own rules
+    with pytest.raises(rg.RulesNotLoaded):
+        rg.before_call("lib_add_symbol_text", {})
+
+
+def test_loaded_rules_expire(ws, monkeypatch):
+    rg.load("symbol")
+    assert rg.is_loaded("symbol")
+    monkeypatch.setattr(rg, "TTL_S", -1)
+    assert not rg.is_loaded("symbol")
+
+
+def test_gate_off_only_by_env(ws, monkeypatch):
+    monkeypatch.setenv("EDA_AGENT_RULE_GATE", "off")
+    assert rg.before_call("lib_add_footprint_text", {}) is None
+
+
+def test_edit_tracked_until_every_must_rule_is_answered(ws):
+    rg.load("footprint")
+    kind = rg.before_call("lib_add_footprint_pads", {})
+    rg.after_call(kind, "lib_add_footprint_pads")
+    code, msg = rg.stop_check({}, ws)
+    assert code == 2 and "footprint" in msg
+    # stop hook never loops
+    assert rg.stop_check({"stop_hook_active": True}, ws)[0] == 0
+
+    must = [r["id"] for r in rg.rules_for("footprint", ws) if r["severity"] == "must"]
+    partial = rg.check_results("footprint", "PCC-1", {must[0]: "pass"}, ws)
+    assert not partial["ok"] and partial["missing"]
+    failed = rg.check_results("footprint", "PCC-1",
+                              {**{m: "pass" for m in must}, must[0]: "fail: overlap"}, ws)
+    assert not failed["ok"] and must[0] in failed["failed"]
+    bare_na = rg.check_results("footprint", "PCC-1",
+                               {**{m: "pass" for m in must}, must[0]: "n/a"}, ws)
+    assert not bare_na["ok"]
+    good = rg.check_results("footprint", "PCC-1",
+                            {**{m: "pass" for m in must}, must[0]: "n/a: no pegs"}, ws)
+    assert good["ok"]
+    assert rg.stop_check({}, ws) == (0, "")
+    state = json.loads((ws / ".eda" / "rules-gate.json").read_text())
+    assert state["verified"][-1]["item"] == "PCC-1"
+
+
+def test_client_rule_reaches_the_refusal(ws):
+    skill = ws / ".eda-agent" / "skills" / "house"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: house\ndescription: house rules\nmetadata:\n"
+        "  category: library\n  scope: client\n---\nBody\n", encoding="utf-8")
+    (skill / "rules.yaml").write_text(
+        "schema: eda-agent/skill-rules/v1\nrules:\n"
+        "  - id: footprint.designator-string\n    applies_to: footprint\n"
+        "    severity: must\n    rule: House designator rule on layer 19\n"
+        "    params: {layer: Mechanical 19}\n", encoding="utf-8")
+    with pytest.raises(rg.RulesNotLoaded) as exc:
+        rg.before_call("lib_add_footprint_text", {})
+    assert "House designator rule" in str(exc.value)
+    assert "layer=Mechanical 19" in str(exc.value)
+
+
+def test_server_refuses_through_call_tool(ws):
+    import asyncio
+
+    from eda_agent.server import mcp
+
+    async def go():
+        return await mcp.call_tool("lib_add_footprint_text", {"text": "x"})
+
+    with pytest.raises(Exception) as exc:
+        asyncio.run(go())
+    assert "RULES_NOT_LOADED" in str(exc.value)
+
+
+def test_lib_get_rules_tool_loads(ws):
+    import asyncio
+
+    from eda_agent.server import mcp
+
+    asyncio.run(mcp.call_tool("lib_get_rules", {"applies_to": "symbol"}))
+    assert rg.is_loaded("symbol")
