@@ -1,10 +1,20 @@
-# Release verification: 2026.11.30.1
+# Release verification: 2026.12.14.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
 same: each accepts identifiers the other rejects, and an undeclared one
 faults at runtime where `Try/Except` cannot catch it, halting the
 polling loop.
+
+## 2026.12.14.1 - library finishing recipes
+
+**NOT VERIFIED LIVE.** `Lib_AddFootprintText` gains `single_line`: with a
+justification the frame is placed as before, then `Multiline` is set False
+with the justification kept and the anchor put back on x, y; the reply
+reads back `multiline`, `x_read_mm` and `y_read_mm`. Whether Altium keeps
+a centre-justified String with Location 0, 0 is the open question.
+`Lib_DeleteFootprintPrimitives` gains `text`: only texts whose string
+matches, case folded.
 
 ## 2026.11.02.3 - the board half, and the gate that hid it
 
@@ -651,7 +661,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.11.30.1`, `version_match` =
+Expect `altium_script_version` = `2026.12.14.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.3`.
 
 Those are two different versions and they fail differently.
