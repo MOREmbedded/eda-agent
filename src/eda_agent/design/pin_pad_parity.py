@@ -27,20 +27,30 @@ def _hole(pad: dict[str, Any]) -> float:
     return 1.0
 
 
+def _surface_mount(pad: dict[str, Any]) -> bool:
+    return str(pad.get("smd", "false")).strip().lower() in ("true", "1", "yes")
+
+
 def _unplated_hole(pad: dict[str, Any]) -> bool:
     """An unplated hole carries no net. A surface-mount pad has no hole to
     plate, and vendor libraries (seen live in a Wurth PcbLib on
-    2026-11-19) store Plated=False on them: such a pad is still copper."""
-    return not _plated(pad) and _hole(pad) > 0
+    2026-11-19) store Plated=False on them: such a pad is still copper.
+    A pad read as ``smd`` or with no hole is surface mount (issue #484)."""
+    return not _plated(pad) and not _surface_mount(pad) and _hole(pad) > 0
+
+
+def _carries_net(pad: dict[str, Any]) -> bool:
+    """Plated, or surface mount: only an unplated hole is a mounting hole."""
+    return not _unplated_hole(pad)
 
 
 def pin_pad_parity(pins: Iterable[dict[str, Any]],
                    pads: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """``{ok, pins, pads, pins_without_pad, pads_without_pin, ignored_pads}``.
 
-    Every pin number needs a pad of that name, and every named plated pad
-    a pin. Pads with no name, and unplated holes, carry no net and are left
-    out (``ignored_pads``). Several pads of one name (an exposed pad drawn
+    Every pin number needs a pad of that name, and every named plated or
+    surface-mount pad a pin. Pads with no name, and unplated holes, carry
+    no net and are left out (``ignored_pads``). Several pads of one name (an exposed pad drawn
     in parts) and one number on several parts of a symbol are allowed.
     Alternate display modes of a pin are the same pin and count once.
     """

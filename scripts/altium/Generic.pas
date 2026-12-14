@@ -49,6 +49,16 @@ Var
     N, Raw : String;
 Begin
     Result := -1;
+    { A bare number is taken as the ObjectId itself. The harness editors
+      (.WirDoc, .LdrDoc) are served by SchServer but hold object kinds with
+      no named constant here (harness wire, splice, bundle...), and this is
+      the only way to reach them until they are named. }
+    Raw := Trim(TypeStr);
+    If (Raw <> '') And (StrToIntDef(Raw, -1) >= 0) Then
+    Begin
+        Result := StrToIntDef(Raw, -1);
+        Exit;
+    End;
     { NormalizeTypeName drops a leading 'e', so 'ellipse' arrived as
       'llipse' and matched nothing (issue #76). These two are read from the
       name before that drop; the Altium spellings 'eEllipse' and
@@ -104,6 +114,17 @@ Begin
     Else If N = 'harnesspin'      Then Result := eHarnessPin
     Else If N = 'harnesswire'     Then Result := eHarnessWire
     Else If N = 'harnesssplice'   Then Result := eHarnessSplice
+    Else If N = 'harnesstwist'    Then Result := eHarnessTwist
+    Else If N = 'harnessshield'   Then Result := eHarnessShield
+    Else If N = 'harnesscable'    Then Result := eHarnessCable
+    Else If N = 'harnessnoconnect' Then Result := eHarnessNoConnect
+    Else If N = 'harnesswirebreak' Then Result := eHarnessWireBreak
+    Else If N = 'harnesswirelabel' Then Result := eHarnessWireLabel
+    { The objects of a harness layout drawing. }
+    Else If N = 'harnessbundle'   Then Result := eHarnessBundle
+    Else If N = 'harnessconnectionpoint' Then Result := eHarnessLayoutConnectionPoint
+    Else If N = 'harnesslayoutlabel' Then Result := eHarnessLayoutLabel
+    Else If N = 'harnesscovering' Then Result := eHarnessCovering
     Else If N = 'crosssheetconnector' Then Result := eCrossSheetConnector
     Else If N = 'compilemask'     Then Result := eCompileMask
     { A blanket is a polygon that carries its directive to every net it
@@ -142,7 +163,10 @@ Begin
             + 'sch_elliptical_arc, sch_ellipse, sch_bezier, bezier, ellipse, elliptical_arc, '
             + 'eSymbol (an IEEE symbol), '
             + 'eDesignator, eRoundRectangle, eHarnessComponent, eHarnessPin, '
-            + 'eHarnessWire, eHarnessSplice';
+            + 'eHarnessWire, eHarnessSplice, eHarnessTwist, eHarnessShield, '
+            + 'eHarnessCable, eHarnessNoConnect, eHarnessWireBreak, eHarnessWireLabel, '
+            + 'eHarnessBundle, eHarnessLayoutConnectionPoint, eHarnessLayoutLabel, '
+            + 'eHarnessCovering';
 End;
 
 { True for the objects that carry a vertex array (GetState_VerticesCount,   }
@@ -159,7 +183,7 @@ Begin
     Id := Obj.ObjectId;
     Result := (Id = eWire) Or (Id = eBus) Or (Id = ePolyline)
         Or (Id = ePolygon) Or (Id = eBezier) Or (Id = eBlanket)
-        Or (Id = eSignalHarness);
+        Or (Id = eSignalHarness) Or (Id = eHarnessWire) Or (Id = eHarnessBundle);
 End;
 
 { Parse 'x1,y1,x2,y2,...' (mils) into two lists. False when the count is   }
@@ -369,6 +393,18 @@ Begin
         Or (Obj.ObjectId = eArc) Or (Obj.ObjectId = eEllipticalArc)
         Or (Obj.ObjectId = eBezier) Then
         Result := False;
+    { The harness editors' objects (ObjectId 81 and up on AD 26: wires,
+      splices, bundles, harness pins, connection points) are reachable by
+      number, and reading Text on one raised an undeclared-identifier modal
+      that stopped the bridge. Every named text type is below 80. }
+    If Obj.ObjectId > 80 Then Result := False;
+    { The harness objects built on ISch_Label do carry Text. A wire break's }
+    { Text is the name of the wire it continues: Altium sets the wire's    }
+    { designator from it when the diagram is saved.                         }
+    If (Obj.ObjectId = eHarnessWireBreak) Or (Obj.ObjectId = eHarnessNoConnect)
+        Or (Obj.ObjectId = eHarnessWireLabel) Or (Obj.ObjectId = eHarnessLayoutConnectionPoint)
+        Or (Obj.ObjectId = eHarnessLayoutLabel) Then
+        Result := True;
 End;
 
 { Pin text settings (issue #77): the name and designator labels' visibility,
@@ -811,6 +847,17 @@ Begin
         Or (Id = ePowerObject) Or (Id = eCrossSheetConnector) Then
             Result := 1;
     End
+    Else If (PropName = 'IsMirrored') Then
+    Begin
+        Result := 0;
+        If Obj = Nil Then Exit;
+        Id := Obj.ObjectId;
+        If (Id = eSchComponent) Or (Id = eHarnessComponent) Or (Id = eLabel)
+        Or (Id = eNetLabel) Or (Id = ePowerObject)
+        Or (Id = eCrossSheetConnector) Or (Id = eParameter)
+        Or (Id = eDesignator) Or (Id = eSymbol) Then
+            Result := 1;
+    End
     Else If (PropName = 'Width') Then
     Begin
         Result := 0;
@@ -1020,8 +1067,8 @@ Begin
     Result := (Obj.ObjectId = ePin) Or (Obj.ObjectId = ePort) Or (Obj.ObjectId = eSheetEntry)
         Or (Obj.ObjectId = eHarnessEntry)
         Or (Obj.ObjectId = eParameter) Or (Obj.ObjectId = eDesignator)
-        Or (Obj.ObjectId = eHarnessEntry)
-        Or (Obj.ObjectId = eSheetName) Or (Obj.ObjectId = eSheetFileName);
+        Or (Obj.ObjectId = eSheetName) Or (Obj.ObjectId = eSheetFileName)
+        Or (Obj.ObjectId = eParameterSet) Or (Obj.ObjectId = eProbe);
 End;
 
 { SCHEMATIC PROPERTIES OF ONE OBJECT TYPE.                                    }
@@ -1741,6 +1788,26 @@ End;
 
 { Preflight only the known unsupported property/type pairs. Preserve the
   existing treatment of other names; do not guess a complete capability map. }
+{ Why a modify step failed, never empty: the handler's code, else its   }
+{ message, else the properties it refused, else that it gave no reason. }
+Function ModifyFailReason(OpResult : String) : String;
+Begin
+    Result := JsonValueAnywhere(OpResult, 'code');
+    If Result = '' Then Result := JsonValueAnywhere(OpResult, 'message');
+    If Result = '' Then Result := JsonValueAnywhere(OpResult, 'error');
+    { The refused properties, through Utils' accessor: a unit's globals }
+    { are not visible from another unit, and naming one stops the loop. }
+    If Result = '' Then
+    Begin
+        Result := RenderPropertyDiagJson(0);
+        If (Result <> '') And (Result <> '{}') And (Result <> '[]') Then
+            Result := 'property not written: ' + Result
+        Else
+            Result := '';
+    End;
+    If Result = '' Then Result := 'the handler gave no reason';
+End;
+
 Function UnsupportedSchProperty(Obj : ISch_GraphicalObject; SetStr : String) : String;
 Var
     Remaining, Assignment, PropName : String;
@@ -2226,6 +2293,40 @@ Begin
             Begin
                 SS.SheetFileName.Text := Value;
                 Result := (SS.SheetFileName.Text = Value);
+            End;
+        End
+        { Label positions. A symbol placed by script keeps both labels at the
+          origin unless they are moved, which stacks every name in one corner. }
+        Else If PropName = 'SheetName.Location.X' Then
+        Begin
+            If SS.SheetName <> Nil Then
+            Begin
+                SS.SheetName.Location := Point(MilsToCoordF(StrToFloatDef(Value, 0)), SS.SheetName.Location.Y);
+                Result := True;
+            End;
+        End
+        Else If PropName = 'SheetName.Location.Y' Then
+        Begin
+            If SS.SheetName <> Nil Then
+            Begin
+                SS.SheetName.Location := Point(SS.SheetName.Location.X, MilsToCoordF(StrToFloatDef(Value, 0)));
+                Result := True;
+            End;
+        End
+        Else If PropName = 'SheetFileName.Location.X' Then
+        Begin
+            If SS.SheetFileName <> Nil Then
+            Begin
+                SS.SheetFileName.Location := Point(MilsToCoordF(StrToFloatDef(Value, 0)), SS.SheetFileName.Location.Y);
+                Result := True;
+            End;
+        End
+        Else If PropName = 'SheetFileName.Location.Y' Then
+        Begin
+            If SS.SheetFileName <> Nil Then
+            Begin
+                SS.SheetFileName.Location := Point(SS.SheetFileName.Location.X, MilsToCoordF(StrToFloatDef(Value, 0)));
+                Result := True;
             End;
         End;
     Except
@@ -2727,34 +2828,6 @@ Begin
     Try Result := Impl.MapAsString; Except Result := ''; End;
 End;
 
-{ A component's Component Type by the name obj_modify takes, '' if unknown. }
-Function ComponentKindName(Kind : Integer) : String;
-Begin
-    Result := '';
-    If Kind = eComponentKind_Standard Then Result := 'standard'
-    Else If Kind = eComponentKind_Mechanical Then Result := 'mechanical'
-    Else If Kind = eComponentKind_Graphical Then Result := 'graphical'
-    Else If Kind = eComponentKind_NetTie_BOM Then Result := 'net_tie_bom'
-    Else If Kind = eComponentKind_NetTie_NoBOM Then Result := 'net_tie_no_bom'
-    Else If Kind = eComponentKind_Standard_NoBOM Then Result := 'standard_no_bom'
-    Else If Kind = eComponentKind_Jumper Then Result := 'jumper';
-End;
-
-{ The Component Type a name stands for, -1 for a name that is none. }
-Function ComponentKindOf(Name : String) : Integer;
-Var
-    N : String;
-Begin
-    N := LowerCase(Trim(Name));
-    Result := -1;
-    If N = 'standard' Then Result := eComponentKind_Standard
-    Else If N = 'mechanical' Then Result := eComponentKind_Mechanical
-    Else If N = 'graphical' Then Result := eComponentKind_Graphical
-    Else If N = 'net_tie_bom' Then Result := eComponentKind_NetTie_BOM
-    Else If N = 'net_tie_no_bom' Then Result := eComponentKind_NetTie_NoBOM
-    Else If N = 'standard_no_bom' Then Result := eComponentKind_Standard_NoBOM
-    Else If N = 'jumper' Then Result := eComponentKind_Jumper;
-End;
 
 { BEGIN GENERATED - SDK property probe. Produced by `eda-agent sdk-generate`. }
 {..............................................................................}
@@ -2852,6 +2925,8 @@ Begin
     If (Desc = '') Or (Copy(Desc, 1, 1) = '(') Then Exit;
     P := Pos(' ', Desc);
     If P > 0 Then Desc := Copy(Desc, 1, P - 1);
+    { An unannotated designator ("*", "*?") names nothing. }
+    If (Desc = '*') Or (Desc = '*?') Then Exit;
     Result := Desc;
 End;
 
@@ -3405,6 +3480,16 @@ Begin
         Else If PropName = 'BoundingRectangle.Y1' Then Result := FloatToJsonStr(CoordToMilsF(Obj.BoundingRectangle.Y1))
         Else If PropName = 'BoundingRectangle.X2' Then Result := FloatToJsonStr(CoordToMilsF(Obj.BoundingRectangle.X2))
         Else If PropName = 'BoundingRectangle.Y2' Then Result := FloatToJsonStr(CoordToMilsF(Obj.BoundingRectangle.Y2))
+        Else If PropName = 'VisibleLabels' Then
+        Begin
+            If Obj.ObjectId <> eSchComponent Then
+                NotePropertyDiag('unreadable', PropName)
+            Else
+            Begin
+                Comp := Obj;
+                Result := SchComponentVisibleLabelsStr(Comp);
+            End;
+        End
 
         // A line has two ends, not vertices (see SchLineEndProperty).
         Else If (Obj.ObjectId = eLine) And (Pos('VERT', UpperCase(PropName)) = 1) Then
@@ -3990,6 +4075,9 @@ Begin
             Else
                 WroteOK := SetSheetSymbolText(Obj, 'Filename', Value);
         End
+        Else If (PropName = 'SheetName.Location.X') Or (PropName = 'SheetName.Location.Y')
+             Or (PropName = 'SheetFileName.Location.X') Or (PropName = 'SheetFileName.Location.Y') Then
+            WroteOK := SetSheetSymbolText(Obj, PropName, Value)
         Else If (PropName = 'Comment') Or (PropName = 'Comment.Text') Then
             SetSchComponentSubText(Obj, 'Comment', Value)
         { A placed part's designator must be visible on the schematic even
@@ -5650,8 +5738,9 @@ Begin
                             Sym.RemoveSchObject(FoundObj);
                             Removed := True;
                             SchRegisterObject(Sym, FoundObj);
-                            Break;
                         Except { not this symbol's entry; try the next } End;
+                        { A Break inside the Try would not leave the loop. }
+                        If Removed Then Break;
                         Sym := SymIter.NextSchObject;
                     End;
                 Finally
@@ -6798,6 +6887,89 @@ Begin
 End;
 
 {..............................................................................}
+{ PRIMITIVE 5b: launch_command                                                }
+{ Params: command (Server:Process), parameters (Key=Value|Key=Value)          }
+{                                                                              }
+{ The same process run_process sends, through the client command launcher    }
+{ instead: Client.CommandLauncher.LaunchCommand(name, parameters, size, view) }
+{ with the editor view in front as the context, the call Altium documents    }
+{ for a redraw (PCB:Zoom Action=Redraw). The parameters go as one text, as   }
+{ written, rather than through the global parameter buffer. MaxParameterSize  }
+{ is 255, or the text and one more when it is longer.                        }
+{                                                                              }
+{ DISPATCHED, NOT EXECUTED, as with run_process: Altium accepts an unknown    }
+{ name without error. The reply names the document of the view the command   }
+{ was launched in; read the design back to see what it did. The process     }
+{ policy (no scripting system, the autorouter only when allowed) is applied  }
+{ by obj_run_process before either primitive is sent.                        }
+{..............................................................................}
+
+{ The MaxParameterSize handed to LaunchCommand for a parameter text: 255, }
+{ the size scripts pass, or the text and its terminator when longer.      }
+Function LaunchParamSize(CommandParams : String) : Integer;
+Begin
+    Result := 255;
+    If Length(CommandParams) + 1 > Result Then Result := Length(CommandParams) + 1;
+End;
+
+Function Gen_LaunchCommand(Params : String; RequestId : String) : String;
+Var
+    Launcher : ICommandLauncher;
+    View : IServerDocumentView;
+    ServerDoc : IServerDocument;
+    CommandName, CommandParams, ViewPath : String;
+    MaxSize : Integer;
+Begin
+    CommandName := Trim(ExtractJsonValue(Params, 'command'));
+    CommandParams := ExtractJsonValue(Params, 'parameters');
+    If CommandName = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'command parameter is required');
+        Exit;
+    End;
+
+    Launcher := Nil;
+    Try Launcher := Client.CommandLauncher; Except Launcher := Nil; End;
+    If Launcher = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_LAUNCHER',
+            'The client command launcher could not be had; obj_run_process '
+            + 'without launcher sends the same process through RunProcess.');
+        Exit;
+    End;
+
+    { The view in front is the context; no view at all is passed as such. }
+    View := Nil;
+    Try View := Client.CurrentView; Except View := Nil; End;
+    ViewPath := '';
+    If View <> Nil Then
+    Begin
+        ServerDoc := Nil;
+        Try ServerDoc := View.OwnerDocument; Except ServerDoc := Nil; End;
+        If ServerDoc <> Nil Then
+            Try ViewPath := ServerDoc.FileName; Except ViewPath := ''; End;
+    End;
+
+    MaxSize := LaunchParamSize(CommandParams);
+
+    Try
+        Launcher.LaunchCommand(CommandName, CommandParams, MaxSize, View);
+    Except
+        Result := BuildErrorResponse(RequestId, 'LAUNCH_FAILED',
+            'The command launcher raised an error for ' + CommandName);
+        Exit;
+    End;
+
+    Result := BuildSuccessResponse(RequestId,
+        '{"dispatched":true,"command":"' + EscapeJsonString(CommandName) + '"'
+        + ',"view_document":"' + EscapeJsonString(ViewPath) + '"'
+        + ',"note":"Altium accepts an unknown command name without error, so '
+        + 'this reports that the command was SENT, not that it ran. Verify by '
+        + 'reading the design."}');
+End;
+
+{..............................................................................}
 { PRIMITIVE 6: get_font_spec                                                 }
 { Params: font_id                                                            }
 {..............................................................................}
@@ -7252,6 +7424,56 @@ Begin
     Result := True;
 End;
 
+{ Read-only PCB properties (such as Poured) cannot be written. Check keyed
+  batch items before earlier items mutate the board. }
+Function BatchModifyPreflight(Operations : String; RequestId : String) : String;
+Var
+    Remaining, Op, RawTyp, Sets, Rows, Row, BadProp, FailReason : String;
+    ItemIndex, FailedAt, Total : Integer;
+Begin
+    Result := '';
+    If Copy(Operations, 1, 6) <> 'scope=' Then Exit;
+    Remaining := Operations;
+    FailedAt := -1;
+    FailReason := '';
+    Total := 0;
+    While Remaining <> '' Do
+    Begin
+        Op := NextBatchOp(Remaining);
+        RawTyp := GetBatchField(Op, 'object_type');
+        Sets := GetBatchTail(Op, 'set');
+        If (FailedAt < 0) And (ObjectTypeFromString(RawTyp) = -1)
+            And (ObjectTypeFromStringPCB(RawTyp) <> -1) Then
+        Begin
+            BadProp := ReadOnlyPCBPropertyInSet(Sets);
+            If BadProp <> '' Then
+            Begin
+                FailedAt := Total;
+                If BadProp = 'Poured' Then
+                    FailReason := 'Poured is read-only on polygons; use pcb_repour_polygons instead'
+                Else
+                    FailReason := BadProp + ' is read-only on PCB objects and cannot be modified';
+            End;
+        End;
+        Inc(Total);
+    End;
+    If FailedAt < 0 Then Exit;
+    Rows := '';
+    For ItemIndex := 0 To Total - 1 Do
+    Begin
+        If Rows <> '' Then Rows := Rows + ',';
+        If ItemIndex = FailedAt Then Row := 'failed' Else Row := 'skipped';
+        Rows := Rows + '{"index":' + IntToStr(ItemIndex) + ',"status":"' + Row
+            + '","committed":false,"matched":0,"note":"batch_preflight_failed"}';
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"success":false,"stage":"preflight","error":"UNSUPPORTED_PROPERTY",'
+        + '"reason":"' + EscapeJsonString(FailReason) + '",'
+        + '"partial":false,"rollback_performed":false,"operations_processed":0,'
+        + '"operations_failed":1,"operations_skipped":' + IntToStr(Total - 1)
+        + ',"total_matched":0,"results":[' + Rows + ']}');
+End;
+
 Function Gen_BatchModify(Params : String; RequestId : String) : String;
 Var
     Operations, OpStr, Remaining, OpResult, Note : String;
@@ -7261,7 +7483,6 @@ Var
     TotalMatched, OpCount, OpSkipped, OpMatched : Integer;
     ResultJson, ResultsJson : String;
     UseTilde, IsPcb : Boolean;
-    Keyed : Boolean;
 Begin
     Operations := ExtractJsonValue(Params, 'operations');
     If Operations = '' Then
@@ -7270,11 +7491,8 @@ Begin
         Exit;
     End;
 
-    { Detect the wire format. The keyed '~~' encoding always starts with a  }
-    { 'scope=' field (the Python helper defaults it to active_doc), and a   }
-    { legacy payload starts with the scope VALUE instead, so the prefix     }
-    { test is unambiguous. A multi-op keyed payload also carries '~~'.      }
-    Keyed := (Copy(Operations, 1, 6) = 'scope=') Or (Pos('~~', Operations) > 0);
+    Result := BatchModifyPreflight(Operations, RequestId);
+    If Result <> '' Then Exit;
 
     TotalMatched := 0;
     OpCount := 0;
@@ -7398,7 +7616,7 @@ Begin
             TotalMatched := TotalMatched + OpMatched;
             If Pos('"success":false', OpResult) > 0 Then
             Begin
-                Note := 'failed: ' + JsonValueAnywhere(OpResult, 'code');
+                Note := 'failed: ' + ModifyFailReason(OpResult);
             End
             Else
             Begin
@@ -9957,7 +10175,76 @@ Begin
     Else If Id = eHarnessCavity Then Result := 'cavity'
     Else If Id = eHarnessWireBreak Then Result := 'wire_break'
     Else If Id = eHarnessCovering Then Result := 'covering'
-    Else If Id = eHarnessBundle Then Result := 'bundle';
+    Else If Id = eHarnessBundle Then Result := 'bundle'
+    { A layout drawing's own objects, and the copies of the wiring diagram's }
+    { wires, splices and groupings it carries (the "data" objects).          }
+    Else If Id = eHarnessLayoutConnectionPoint Then Result := 'connection_point'
+    Else If Id = eHarnessLayoutLabel Then Result := 'layout_label'
+    Else If Id = eHarnessWireData Then Result := 'wire'
+    Else If Id = eHarnessSpliceData Then Result := 'splice'
+    Else If Id = eHarnessTwistData Then Result := 'twist'
+    Else If Id = eHarnessShieldData Then Result := 'shield'
+    Else If Id = eHarnessCableData Then Result := 'cable'
+    Else If Id = eHarnessNoConnectData Then Result := 'no_connect';
+End;
+
+{ A harness object's own name, read through a member its interface carries  }
+{ (a read of a member it lacks stops the script, which Try cannot catch):   }
+{ a component's designator, a pin's owner designator and number ("J1-3"), a }
+{ wire's, splice's, cable's, bundle's, covering's or layout label's          }
+{ designator, a no-connect's, wire label's or connection point's text, a    }
+{ layout copy's designator or name. Empty when it has none.                  }
+Function HarnessObjName(Obj : ISch_GraphicalObject) : String;
+Var
+    Id : Integer;
+    Owner : ISch_GraphicalObject;
+    PinNo : String;
+Begin
+    Result := '';
+    If Obj = Nil Then Exit;
+    Id := Obj.ObjectId;
+    Try
+        If Id = eHarnessComponent Then Result := Obj.Designator.Text
+        Else If Id = eHarnessPin Then
+        Begin
+            PinNo := Obj.Designator;
+            Owner := Nil;
+            Try Owner := Obj.Container; Except Owner := Nil; End;
+            If (Owner <> Nil) And (Owner.ObjectId = eHarnessComponent) Then
+                Result := Owner.Designator.Text + '-' + PinNo
+            Else
+                Result := PinNo;
+        End
+        Else If (Id = eHarnessWire) Or (Id = eHarnessSplice) Or (Id = eHarnessCable)
+            Or (Id = eHarnessBundle) Or (Id = eHarnessCovering)
+            Or (Id = eHarnessLayoutLabel) Then
+            Result := Obj.GetState_SchDesignator.Text
+        Else If (Obj.ObjectId = eHarnessNoConnect) Or (Obj.ObjectId = eHarnessWireLabel)
+            Or (Obj.ObjectId = eHarnessLayoutConnectionPoint) Then
+            Result := Obj.Text
+        Else If Id = eHarnessWireData Then Result := Obj.GetState_Name
+        Else If (Id = eHarnessSpliceData) Or (Id = eHarnessTwistData)
+            Or (Id = eHarnessShieldData) Or (Id = eHarnessCableData)
+            Or (Id = eHarnessNoConnectData) Then
+            Result := Obj.GetState_Designator;
+    Except Result := ''; End;
+    Result := Trim(Result);
+    { An unannotated designator ("*", "*?") names nothing; the caller numbers it. }
+    If (Result = '*') Or (Result = '*?') Then Result := '';
+End;
+
+{ The text of a harness object's parameter (a wire's Gauge or Comment), or }
+{ empty when it has none.                                                   }
+Function HarnessParamText(Obj : ISch_GraphicalObject; ParamName : String) : String;
+Var
+    P : ISch_Parameter;
+Begin
+    Result := '';
+    P := Nil;
+    Try P := Obj.GetState_SchParameterByName(ParamName); Except P := Nil; End;
+    If P = Nil Then Exit;
+    Try Result := P.Text; Except Result := ''; End;
+    If Result = '*' Then Result := '';
 End;
 
 { An Altium colour (blue in the high byte) as #RRGGBB. }
@@ -10298,9 +10585,18 @@ Begin
             Kind := HarnessKindName(Obj.ObjectId);
             If Kind <> '' Then
             Begin
-                Desc := '';
-                Try Desc := Obj.GetState_DescriptionString; Except End;
-                Name := HarnessNameFromDescription(Desc);
+                { The object's own designator or text first: the description  }
+                { keeps only its first word, so "Analog Board Rear?" read as  }
+                { "Analog" and every pin of it as the same name.             }
+                Name := HarnessObjName(Obj);
+                If Name = '' Then
+                Begin
+                    Desc := '';
+                    Try Desc := Obj.GetState_DescriptionString; Except End;
+                    { Every wire break describes itself as "Break": number them. }
+                    If Obj.ObjectId <> eHarnessWireBreak Then
+                        Name := HarnessNameFromDescription(Desc);
+                End;
                 If Name = '' Then
                 Begin
                     Inc(Unnamed);
@@ -10355,9 +10651,13 @@ Begin
             End2 := '';
             Try End1 := HarnessRef(Names, Obj.GetState_EndVertex1ConnectedObjectUniqueId); Except End;
             Try End2 := HarnessRef(Names, Obj.GetState_EndVertex2ConnectedObjectUniqueId); Except End;
+            Name := HarnessObjName(Obj);
+            If Name = '' Then Name := HarnessNameFromDescription(Desc);
             If Wires <> '' Then Wires := Wires + ',';
             Wires := Wires + JsonObj(
-                JsonStr('name', HarnessNameFromDescription(Desc)) + ','
+                JsonStr('name', Name) + ','
+                + JsonStr('gauge', HarnessParamText(Obj, 'Gauge')) + ','
+                + JsonStr('comment', HarnessParamText(Obj, 'Comment')) + ','
                 + JsonRaw('points', '[' + Pts + ']') + ','
                 + JsonRaw('colours', JsonObj(Colours)) + ','
                 + JsonStr('end1', End1) + ','
@@ -10720,6 +11020,764 @@ Begin
         + JsonRaw('items', '[' + Rows + ']')));
 End;
 
+{..............................................................................}
+{ Harness layout drawings (.LdrDoc). A layout drawing holds the connectors   }
+{ placed from the wiring diagram, the connection points they sit on, the     }
+{ bundles drawn between connection points (each with a drawn length and a   }
+{ length that may be set by hand), coverings over bundles, layout labels,    }
+{ and a copy of every wire, splice and grouping of the wiring diagram (the  }
+{ "data" objects: eHarnessWireData and its kin), which say what each wire    }
+{ joins on the layout side.                                                  }
+{..............................................................................}
+
+{ The harness document of the given kind at Path, or the document in front. }
+{ Kind is the upper-case server document kind: HARNESSWIRINGDIAGRAM or       }
+{ HARNESSLAYOUTDRAWING. Nil, with Why set, when there is none or it is      }
+{ another kind.                                                              }
+Function HarnessDocOfKind(Path : String; Kind : String; Var Why : String) : ISch_Document;
+Var
+    SrvDoc : IServerDocument;
+    Label_ : String;
+Begin
+    Result := Nil;
+    Why := '';
+    If Kind = 'HARNESSLAYOUTDRAWING' Then Label_ := 'harness layout drawing (.LdrDoc)'
+    Else Label_ := 'harness wiring diagram (.WirDoc)';
+    If Path <> '' Then
+    Begin
+        Try Result := SchServer.GetSchDocumentByPath(Path); Except Result := Nil; End;
+    End
+    Else
+    Begin
+        Try Result := SchServer.GetCurrentSchDocument; Except Result := Nil; End;
+    End;
+    If Result = Nil Then
+    Begin
+        Why := 'No open ' + Label_ + ' ' + Path;
+        Exit;
+    End;
+    SrvDoc := Nil;
+    Try SrvDoc := Client.GetDocumentByPath(Result.DocumentName); Except SrvDoc := Nil; End;
+    If (SrvDoc = Nil) Or (UpperCase(SrvDoc.Kind) <> Kind) Then
+    Begin
+        Why := Result.DocumentName + ' is not a ' + Label_;
+        Result := Nil;
+    End;
+End;
+
+{ A polyline's vertices as a JSON list of [x, y] in mils. }
+Function HarnessPointsJson(Obj : ISch_GraphicalObject) : String;
+Var
+    I, N : Integer;
+Begin
+    Result := '';
+    N := 0;
+    Try N := Obj.VerticesCount; Except N := 0; End;
+    For I := 1 To N Do
+    Begin
+        If Result <> '' Then Result := Result + ',';
+        Result := Result + '[' + FloatToJsonStr(CoordToMilsF(Obj.GetState_Vertex(I).X)) + ','
+            + FloatToJsonStr(CoordToMilsF(Obj.GetState_Vertex(I).Y)) + ']';
+    End;
+    Result := '[' + Result + ']';
+End;
+
+{ The groupings of one kind a layout wire copy (eHarnessWireData) belongs   }
+{ to, as a JSON list of "kind:name". Its members are named apart from a     }
+{ diagram wire's: GetState_ConnectedInlineSplicesUniqueId, not ...Splice... }
+Function HarnessDataRefList(Names : TStringList; Wire : ISch_GraphicalObject; Kind : String) : String;
+Var
+    I, Count : Integer;
+    Uid : String;
+Begin
+    Result := '';
+    Count := 0;
+    Try
+        If Kind = 'splice' Then Count := Wire.GetState_ConnectedInlineSplicesUniqueIdsCount
+        Else If Kind = 'shield' Then Count := Wire.GetState_ConnectedShieldsUniqueIdsCount
+        Else If Kind = 'twist' Then Count := Wire.GetState_ConnectedTwistsUniqueIdsCount
+        Else If Kind = 'cable' Then Count := Wire.GetState_ConnectedCablesUniqueIdsCount;
+    Except Count := 0; End;
+    For I := 0 To Count - 1 Do
+    Begin
+        Uid := '';
+        Try
+            If Kind = 'splice' Then Uid := Wire.GetState_ConnectedInlineSplicesUniqueId(I)
+            Else If Kind = 'shield' Then Uid := Wire.GetState_ConnectedShieldUniqueId(I)
+            Else If Kind = 'twist' Then Uid := Wire.GetState_ConnectedTwistUniqueId(I)
+            Else If Kind = 'cable' Then Uid := Wire.GetState_ConnectedCableUniqueId(I);
+        Except Uid := ''; End;
+        If Uid = '' Then Continue;
+        If Result <> '' Then Result := Result + ',';
+        Result := Result + '"' + EscapeJsonString(HarnessRef(Names, Uid)) + '"';
+    End;
+    Result := '[' + Result + ']';
+End;
+
+{ The bundles a connection point meets, as a JSON list of "bundle:name". }
+Function HarnessPointBundles(Names : TStringList; Cp : ISch_GraphicalObject) : String;
+Var
+    I, Count : Integer;
+    Uid : String;
+Begin
+    Result := '';
+    Count := 0;
+    Try Count := Cp.GetState_ConnectedBundlesUniqueIdsCount; Except Count := 0; End;
+    For I := 0 To Count - 1 Do
+    Begin
+        Uid := '';
+        Try Uid := Cp.GetState_ConnectedBundleUniqueId(I); Except Uid := ''; End;
+        If Uid = '' Then Continue;
+        If Result <> '' Then Result := Result + ',';
+        Result := Result + '"' + EscapeJsonString(HarnessRef(Names, Uid)) + '"';
+    End;
+    Result := '[' + Result + ']';
+End;
+
+{..............................................................................}
+{ Gen_GetHarnessLayout - a harness layout drawing: its connectors, connection }
+{ points (with the bundles that meet each), bundles (points, drawn length,   }
+{ length and whether that was set by hand, the connection point at each     }
+{ end), coverings, layout labels, and the wires it carries (name, colour,   }
+{ what each end joins, the groupings it belongs to).                         }
+{ Params: path (optional; default the document in front), limit (wires).    }
+{..............................................................................}
+Function Gen_GetHarnessLayout(Params : String; RequestId : String) : String;
+Var
+    Doc : ISch_Document;
+    It : ISch_Iterator;
+    Obj : ISch_GraphicalObject;
+    Path, Why, Kind, Name, Uid, Desc, Comps, Points, Bundles, Covers, Labels,
+        Wires, Others, End1, End2, Row : String;
+    Names : TStringList;
+    Id, Limit, Listed, WireCount, Unnamed, LengthUnit : Integer;
+    Manual : Boolean;
+Begin
+    Path := Trim(ExtractJsonValue(Params, 'path'));
+    Limit := StrToIntDef(ExtractJsonValue(Params, 'limit'), 500);
+    If Limit < 1 Then Limit := 500;
+    Doc := HarnessDocOfKind(Path, 'HARNESSLAYOUTDRAWING', Why);
+    If Doc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_LAYOUT_DRAWING', Why);
+        Exit;
+    End;
+    LengthUnit := -1;
+    Try LengthUnit := Doc.LengthUnit; Except LengthUnit := -1; End;
+
+    { Pass 1: every harness object's unique id to kind:name. }
+    Names := TStringList.Create;
+    Unnamed := 0;
+    WireCount := 0;
+    It := Doc.SchIterator_Create;
+    Try
+        Obj := It.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            Kind := HarnessKindName(Obj.ObjectId);
+            If Kind <> '' Then
+            Begin
+                Name := HarnessObjName(Obj);
+                If Name = '' Then
+                Begin
+                    Desc := '';
+                    Try Desc := Obj.GetState_DescriptionString; Except End;
+                    { Every wire break describes itself as "Break": number them. }
+                    If Obj.ObjectId <> eHarnessWireBreak Then
+                        Name := HarnessNameFromDescription(Desc);
+                End;
+                If Name = '' Then
+                Begin
+                    Inc(Unnamed);
+                    Name := Kind + IntToStr(Unnamed);
+                End;
+                Uid := '';
+                Try Uid := Obj.UniqueId; Except End;
+                If Uid <> '' Then Names.Add(Uid + '=' + Kind + ':' + Name);
+                If Obj.ObjectId = eHarnessWireData Then Inc(WireCount);
+            End;
+            Obj := It.NextSchObject;
+        End;
+    Finally
+        Doc.SchIterator_Destroy(It);
+    End;
+
+    { Pass 2: each object, by kind. }
+    Comps := ''; Points := ''; Bundles := ''; Covers := ''; Labels := '';
+    Wires := ''; Others := '';
+    Listed := 0;
+    It := Doc.SchIterator_Create;
+    Try
+        Obj := It.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            Id := Obj.ObjectId;
+            Kind := HarnessKindName(Id);
+            If Kind <> '' Then
+            Begin
+                Uid := '';
+                Try Uid := Obj.UniqueId; Except End;
+                Name := HarnessRef(Names, Uid);
+                If Pos(':', Name) > 0 Then Name := Copy(Name, Pos(':', Name) + 1, Length(Name));
+                If Id = eHarnessComponent Then
+                Begin
+                    Row := '';
+                    Try Row := Obj.LibReference; Except Row := ''; End;
+                    If Comps <> '' Then Comps := Comps + ',';
+                    Comps := Comps + JsonObj(JsonStr('name', Name) + ','
+                        + JsonStr('uid', Uid) + ','
+                        + JsonStr('lib_reference', Row) + ','
+                        + JsonFloat('x', CoordToMilsF(Obj.Location.X)) + ','
+                        + JsonFloat('y', CoordToMilsF(Obj.Location.Y)));
+                End
+                Else If Id = eHarnessLayoutConnectionPoint Then
+                Begin
+                    Row := '0';
+                    Try Row := IntToStr(Obj.GetState_ConnectorsCount); Except Row := '0'; End;
+                    If Points <> '' Then Points := Points + ',';
+                    Points := Points + JsonObj(JsonStr('name', Name) + ','
+                        + JsonStr('uid', Uid) + ','
+                        + JsonFloat('x', CoordToMilsF(Obj.Location.X)) + ','
+                        + JsonFloat('y', CoordToMilsF(Obj.Location.Y)) + ','
+                        + JsonRaw('bundles', HarnessPointBundles(Names, Obj)) + ','
+                        + JsonRaw('connectors', Row));
+                End
+                Else If Id = eHarnessBundle Then
+                Begin
+                    End1 := ''; End2 := '';
+                    Try End1 := HarnessRef(Names, Obj.GetState_EndVertex1ConnectedConnectionPointUniqueId); Except End;
+                    Try End2 := HarnessRef(Names, Obj.GetState_EndVertex2ConnectedConnectionPointUniqueId); Except End;
+                    Manual := False;
+                    Try Manual := Obj.GetState_IsLengthSetManually; Except Manual := False; End;
+                    Row := JsonStr('name', Name) + ',' + JsonStr('uid', Uid) + ','
+                        + JsonRaw('points', HarnessPointsJson(Obj)) + ',';
+                    Try Row := Row + JsonFloat('length', CoordToMilsF(Obj.GetState_Length)) + ',';
+                    Except Row := Row + '"length":null,'; End;
+                    Try Row := Row + JsonFloat('drawn_length', CoordToMilsF(Obj.GetState_DrawnLength)) + ',';
+                    Except Row := Row + '"drawn_length":null,'; End;
+                    Row := Row + JsonBool('length_set_manually', Manual) + ','
+                        + JsonStr('end1', End1) + ',' + JsonStr('end2', End2);
+                    If Bundles <> '' Then Bundles := Bundles + ',';
+                    Bundles := Bundles + JsonObj(Row);
+                End
+                Else If Id = eHarnessCovering Then
+                Begin
+                    Row := '0';
+                    Try Row := IntToStr(Obj.GetState_ItemsCount); Except Row := '0'; End;
+                    If Covers <> '' Then Covers := Covers + ',';
+                    Covers := Covers + JsonObj(JsonStr('name', Name) + ','
+                        + JsonRaw('items', Row) + ','
+                        + JsonStr('comment', HarnessParamText(Obj, 'Comment')));
+                End
+                Else If Id = eHarnessLayoutLabel Then
+                Begin
+                    Row := '';
+                    If Obj.ObjectId = eHarnessLayoutLabel Then
+                        Try Row := Obj.Text; Except Row := ''; End;
+                    If Labels <> '' Then Labels := Labels + ',';
+                    Labels := Labels + JsonObj(JsonStr('name', Name) + ','
+                        + JsonStr('text', Row) + ','
+                        + JsonFloat('x', CoordToMilsF(Obj.Location.X)) + ','
+                        + JsonFloat('y', CoordToMilsF(Obj.Location.Y)));
+                End
+                Else If Id = eHarnessWireData Then
+                Begin
+                    If Listed < Limit Then
+                    Begin
+                        End1 := ''; End2 := '';
+                        Try End1 := HarnessRef(Names, Obj.GetState_EndVertex1ConnectedObjectUniqueId); Except End;
+                        Try End2 := HarnessRef(Names, Obj.GetState_EndVertex2ConnectedObjectUniqueId); Except End;
+                        Row := '';
+                        Try Row := Obj.GetState_ColorName; Except Row := ''; End;
+                        Row := JsonStr('name', Name) + ',' + JsonStr('colour', Row) + ',';
+                        Try Row := Row + JsonStr('colour_rgb', HarnessColourHex(Obj.Color)) + ','; Except End;
+                        Try Row := Row + JsonFloat('length', CoordToMilsF(Obj.GetState_Length)) + ',';
+                        Except Row := Row + '"length":null,'; End;
+                        Try Row := Row + JsonFloat('total_length', CoordToMilsF(Obj.GetState_TotalLength)) + ',';
+                        Except Row := Row + '"total_length":null,'; End;
+                        Row := Row + JsonStr('end1', End1) + ',' + JsonStr('end2', End2) + ','
+                            + JsonRaw('splices', HarnessDataRefList(Names, Obj, 'splice')) + ','
+                            + JsonRaw('shields', HarnessDataRefList(Names, Obj, 'shield')) + ','
+                            + JsonRaw('twists', HarnessDataRefList(Names, Obj, 'twist')) + ','
+                            + JsonRaw('cables', HarnessDataRefList(Names, Obj, 'cable'));
+                        If Wires <> '' Then Wires := Wires + ',';
+                        Wires := Wires + JsonObj(Row);
+                        Inc(Listed);
+                    End;
+                End
+                Else If Id <> eHarnessPin Then
+                Begin
+                    If Others <> '' Then Others := Others + ',';
+                    Others := Others + JsonObj(JsonStr('kind', Kind) + ',' + JsonStr('name', Name));
+                End;
+            End;
+            Obj := It.NextSchObject;
+        End;
+    Finally
+        Doc.SchIterator_Destroy(It);
+    End;
+    Names.Free;
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', Doc.DocumentName) + ','
+        + JsonInt('length_unit', LengthUnit) + ','
+        + JsonRaw('components', '[' + Comps + ']') + ','
+        + JsonRaw('connection_points', '[' + Points + ']') + ','
+        + JsonRaw('bundles', '[' + Bundles + ']') + ','
+        + JsonRaw('coverings', '[' + Covers + ']') + ','
+        + JsonRaw('labels', '[' + Labels + ']') + ','
+        + JsonInt('wire_count', WireCount) + ','
+        + JsonInt('wires_listed', Listed) + ','
+        + JsonBool('truncated', Listed < WireCount) + ','
+        + JsonRaw('wires', '[' + Wires + ']') + ','
+        + JsonRaw('objects', '[' + Others + ']')));
+End;
+
+{ One harness object of kind Id, built from a batch op and added to SchDoc.  }
+{ Boxes (twist, shield, cable) take x1, y1, x2, y2; marks (no-connect, wire  }
+{ break, wire label, connection point, layout label) take x, y. name is a    }
+{ cable's designator, text a no-connect's, wire label's, connection point's }
+{ or layout label's text. Problem is set when it was not placed.            }
+Function PlaceHarnessMark(SchDoc : ISch_Document; Id : Integer; Op : String) : String;
+Var
+    Obj : ISch_GraphicalObject;
+    Box : ISch_Rectangle;
+    Problem : String;
+    X1, Y1, X2, Y2, T : Double;
+    Name, Text : String;
+    IsBox : Boolean;
+Begin
+    Result := '';
+    Problem := '';
+    IsBox := (Id = eHarnessTwist) Or (Id = eHarnessShield) Or (Id = eHarnessCable);
+    Name := GetBatchField(Op, 'name');
+    Text := GetBatchField(Op, 'text');
+    If IsBox Then
+    Begin
+        X1 := StrToFloatDef(GetBatchField(Op, 'x1'), 0);
+        Y1 := StrToFloatDef(GetBatchField(Op, 'y1'), 0);
+        X2 := StrToFloatDef(GetBatchField(Op, 'x2'), 0);
+        Y2 := StrToFloatDef(GetBatchField(Op, 'y2'), 0);
+        If X2 < X1 Then Begin T := X1; X1 := X2; X2 := T; End;
+        If Y2 < Y1 Then Begin T := Y1; Y1 := Y2; Y2 := T; End;
+        If (X2 = X1) Or (Y2 = Y1) Then
+        Begin
+            Result := 'a box needs a width and a height';
+            Exit;
+        End;
+    End
+    Else
+    Begin
+        X1 := StrToFloatDef(GetBatchField(Op, 'x'), 0);
+        Y1 := StrToFloatDef(GetBatchField(Op, 'y'), 0);
+    End;
+    Obj := Nil;
+    Try Obj := SchServer.SchObjectFactory(Id, eCreate_Default); Except Obj := Nil; End;
+    If Obj = Nil Then
+    Begin
+        Result := 'Altium did not create it';
+        Exit;
+    End;
+    Try
+        Obj.Location := Point(MilsToCoordF(X1), MilsToCoordF(Y1));
+        { A twist, shield or cable is a rectangle. }
+        If IsBox Then
+        Begin
+            Box := Obj;
+            Box.Corner := Point(MilsToCoordF(X2), MilsToCoordF(Y2));
+        End;
+        If (Text <> '') And ((Obj.ObjectId = eHarnessNoConnect) Or (Obj.ObjectId = eHarnessWireLabel)
+            Or (Obj.ObjectId = eHarnessLayoutConnectionPoint) Or (Obj.ObjectId = eHarnessLayoutLabel)) Then
+            Obj.Text := Text;
+        SchDoc.RegisterSchObjectInContainer(Obj);
+        SchRegisterObject(SchDoc, Obj);
+        If (Name <> '') And ((Id = eHarnessCable) Or (Id = eHarnessLayoutLabel)) Then
+            Obj.GetState_SchDesignator.Text := Name;
+    Except Problem := 'Altium refused it'; End;
+    Result := Problem;
+End;
+
+{ The rows of one kind of mark from a batch list, placed on SchDoc. }
+Procedure PlaceHarnessMarks(SchDoc : ISch_Document; Id : Integer; KindName : String;
+    Remaining : String; Var Rows : String; Var Placed, Failed, Total : Integer);
+Var
+    Op, Problem, Label_ : String;
+Begin
+    While True Do
+    Begin
+        Op := NextBatchOp(Remaining);
+        If Op = '' Then Break;
+        Inc(Total);
+        Problem := PlaceHarnessMark(SchDoc, Id, Op);
+        If Problem = '' Then Inc(Placed) Else Inc(Failed);
+        Label_ := GetBatchField(Op, 'name');
+        If Label_ = '' Then Label_ := GetBatchField(Op, 'text');
+        If Rows <> '' Then Rows := Rows + ',';
+        Rows := Rows + JsonObj(JsonStr('kind', KindName) + ',' + JsonStr('name', Label_) + ','
+            + JsonBool('placed', Problem = '') + ',' + JsonStr('problem', Problem));
+    End;
+End;
+
+{..............................................................................}
+{ Gen_PlaceHarnessObjects - twists, shields, cables, no-connects, wire breaks }
+{ and wire labels on a wiring diagram. A twist, shield or cable is a box     }
+{ drawn across the wires it groups; Altium works out which wires it holds   }
+{ when the diagram loads, as it does a wire's ends. A no-connect or wire    }
+{ break sits on a wire's end, a wire label on the wire.                       }
+{ Params: path, twists / shields / cables = 'x1=..;y1=..;x2=..;y2=..;       }
+{ name=..~~..', no_connects / wire_labels = 'x=..;y=..;text=..~~..',         }
+{ wire_breaks = 'x=..;y=..~~..'.                                              }
+{..............................................................................}
+Function Gen_PlaceHarnessObjects(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    Why, Rows : String;
+    Placed, Failed, Total : Integer;
+Begin
+    SchDoc := HarnessDocOfKind(Trim(ExtractJsonValue(Params, 'path')), 'HARNESSWIRINGDIAGRAM', Why);
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_WIRING_DIAGRAM', Why);
+        Exit;
+    End;
+    Rows := '';
+    Placed := 0; Failed := 0; Total := 0;
+    SchBeginEdit(SchDoc, '');
+    Try
+        PlaceHarnessMarks(SchDoc, eHarnessTwist, 'twist', ExtractJsonValue(Params, 'twists'), Rows, Placed, Failed, Total);
+        PlaceHarnessMarks(SchDoc, eHarnessShield, 'shield', ExtractJsonValue(Params, 'shields'), Rows, Placed, Failed, Total);
+        PlaceHarnessMarks(SchDoc, eHarnessCable, 'cable', ExtractJsonValue(Params, 'cables'), Rows, Placed, Failed, Total);
+        PlaceHarnessMarks(SchDoc, eHarnessNoConnect, 'no_connect', ExtractJsonValue(Params, 'no_connects'), Rows, Placed, Failed, Total);
+        PlaceHarnessMarks(SchDoc, eHarnessWireBreak, 'wire_break', ExtractJsonValue(Params, 'wire_breaks'), Rows, Placed, Failed, Total);
+        PlaceHarnessMarks(SchDoc, eHarnessWireLabel, 'wire_label', ExtractJsonValue(Params, 'wire_labels'), Rows, Placed, Failed, Total);
+    Finally
+        SchEndEdit(SchDoc, 'Edit');
+    End;
+    Try SchDoc.GraphicallyInvalidate; Except End;
+    If SchDoc <> Nil Then MarkDocDirtyByPath(SchDoc.DocumentName);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', SchDoc.DocumentName) + ','
+        + JsonInt('placed', Placed) + ','
+        + JsonInt('failed', Failed) + ','
+        + JsonInt('total', Total) + ','
+        + JsonRaw('items', '[' + Rows + ']')));
+End;
+
+{..............................................................................}
+{ Gen_PlaceHarnessLayout - connection points, bundles and layout labels on a  }
+{ layout drawing. A bundle runs through its points from one connection point }
+{ to another; Altium links its ends when the drawing loads. A length given   }
+{ for a bundle is set by hand and replaces the drawn length.                 }
+{ Params: path, connection_points = 'x=..;y=..;text=..~~..', bundles =       }
+{ 'points=x,y,x,y,..;name=..;length=..~~..', labels = 'x=..;y=..;text=..;    }
+{ name=..~~..'.                                                               }
+{..............................................................................}
+Function Gen_PlaceHarnessLayout(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    Obj : ISch_GraphicalObject;
+    Why, Rows, Remaining, Op, Name, Problem, LenStr : String;
+    Xs, Ys : TStringList;
+    I, Placed, Failed, Total : Integer;
+    Len : Double;
+Begin
+    SchDoc := HarnessDocOfKind(Trim(ExtractJsonValue(Params, 'path')), 'HARNESSLAYOUTDRAWING', Why);
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_LAYOUT_DRAWING', Why);
+        Exit;
+    End;
+    Rows := '';
+    Placed := 0; Failed := 0; Total := 0;
+    SchBeginEdit(SchDoc, '');
+    Try
+        PlaceHarnessMarks(SchDoc, eHarnessLayoutConnectionPoint, 'connection_point',
+            ExtractJsonValue(Params, 'connection_points'), Rows, Placed, Failed, Total);
+        Remaining := ExtractJsonValue(Params, 'bundles');
+        While True Do
+        Begin
+            Op := NextBatchOp(Remaining);
+            If Op = '' Then Break;
+            Inc(Total);
+            Name := GetBatchField(Op, 'name');
+            LenStr := GetBatchField(Op, 'length');
+            Problem := '';
+            Obj := Nil;
+            Xs := TStringList.Create;
+            Ys := TStringList.Create;
+            If Not ParseVertexList(GetBatchField(Op, 'points'), Xs, Ys) Then Problem := 'points are x,y pairs'
+            Else If Xs.Count < 2 Then Problem := 'a bundle needs two points or more';
+            Len := -1;
+            If (Problem = '') And (LenStr <> '') Then
+            Begin
+                Len := StrToFloatDef(LenStr, -1);
+                If Len <= 0 Then Problem := 'length is a number of mils above 0';
+            End;
+            If Problem = '' Then
+            Begin
+                Try Obj := SchServer.SchObjectFactory(eHarnessBundle, eCreate_Default); Except Obj := Nil; End;
+                If Obj = Nil Then Problem := 'Altium did not create a bundle';
+            End;
+            If Obj <> Nil Then
+            Begin
+                Try
+                    Obj.Location := Point(MilsToCoordF(StrToFloatDef(Xs[0], 0)), MilsToCoordF(StrToFloatDef(Ys[0], 0)));
+                    For I := 0 To Xs.Count - 1 Do
+                    Begin
+                        Obj.InsertVertex := I + 1;
+                        Obj.SetState_Vertex(I + 1, Point(MilsToCoordF(StrToFloatDef(Xs[I], 0)),
+                            MilsToCoordF(StrToFloatDef(Ys[I], 0))));
+                    End;
+                    SchDoc.RegisterSchObjectInContainer(Obj);
+                    SchRegisterObject(SchDoc, Obj);
+                    If Name <> '' Then Obj.GetState_SchDesignator.Text := Name;
+                    If Len > 0 Then
+                    Begin
+                        Obj.SetState_Length(MilsToCoordF(Len));
+                        Obj.SetState_IsLengthSetManually(True);
+                    End;
+                Except Problem := 'Altium refused the bundle'; End;
+            End;
+            Xs.Free;
+            Ys.Free;
+            If Problem = '' Then Inc(Placed) Else Inc(Failed);
+            If Rows <> '' Then Rows := Rows + ',';
+            Rows := Rows + JsonObj(JsonStr('kind', 'bundle') + ',' + JsonStr('name', Name) + ','
+                + JsonBool('placed', Problem = '') + ',' + JsonStr('problem', Problem));
+        End;
+        PlaceHarnessMarks(SchDoc, eHarnessLayoutLabel, 'layout_label',
+            ExtractJsonValue(Params, 'labels'), Rows, Placed, Failed, Total);
+    Finally
+        SchEndEdit(SchDoc, 'Edit');
+    End;
+    Try SchDoc.GraphicallyInvalidate; Except End;
+    If SchDoc <> Nil Then MarkDocDirtyByPath(SchDoc.DocumentName);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', SchDoc.DocumentName) + ','
+        + JsonInt('placed', Placed) + ','
+        + JsonInt('failed', Failed) + ','
+        + JsonInt('total', Total) + ','
+        + JsonRaw('items', '[' + Rows + ']')));
+End;
+
+{..............................................................................}
+{ Gen_SetHarnessBundleLengths - set bundles' lengths on a layout drawing.     }
+{ A bundle is found by its designator or unique id. length (mils) is set by  }
+{ hand; manual=false hands the length back to the drawn one. Each bundle's  }
+{ length is read back after the write.                                       }
+{ Params: path, bundles = 'name=..;length=..;manual=true|false~~..'.         }
+{..............................................................................}
+Function Gen_SetHarnessBundleLengths(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    It : ISch_Iterator;
+    Obj, Hit : ISch_GraphicalObject;
+    Why, Rows, Remaining, Op, Want, Problem, LenStr, ManStr, Uid, After : String;
+    Done, Failed, Total : Integer;
+    Len : Double;
+    Manual : Boolean;
+Begin
+    SchDoc := HarnessDocOfKind(Trim(ExtractJsonValue(Params, 'path')), 'HARNESSLAYOUTDRAWING', Why);
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_LAYOUT_DRAWING', Why);
+        Exit;
+    End;
+    Rows := '';
+    Done := 0; Failed := 0; Total := 0;
+    Remaining := ExtractJsonValue(Params, 'bundles');
+    While True Do
+    Begin
+        Op := NextBatchOp(Remaining);
+        If Op = '' Then Break;
+        Inc(Total);
+        Want := GetBatchField(Op, 'name');
+        LenStr := GetBatchField(Op, 'length');
+        ManStr := LowerCase(GetBatchField(Op, 'manual'));
+        Problem := '';
+        After := '';
+        Len := -1;
+        If LenStr <> '' Then
+        Begin
+            Len := StrToFloatDef(LenStr, -1);
+            If Len <= 0 Then Problem := 'length is a number of mils above 0';
+        End
+        Else If ManStr <> 'false' Then Problem := 'give a length, or manual=false';
+        Hit := Nil;
+        If Problem = '' Then
+        Begin
+            It := SchDoc.SchIterator_Create;
+            Try
+                It.AddFilter_ObjectSet(MkSet(eHarnessBundle));
+                Obj := It.FirstSchObject;
+                While Obj <> Nil Do
+                Begin
+                    Uid := '';
+                    Try Uid := Obj.UniqueId; Except End;
+                    If (Uid = Want) Or (HarnessObjName(Obj) = Want) Then
+                    Begin
+                        Hit := Obj;
+                        Break;
+                    End;
+                    Obj := It.NextSchObject;
+                End;
+            Finally
+                SchDoc.SchIterator_Destroy(It);
+            End;
+            If Hit = Nil Then Problem := 'no bundle ' + Want;
+        End;
+        If Hit <> Nil Then
+        Begin
+            SchBeginModify(Hit);
+            Try
+                If Len > 0 Then
+                Begin
+                    Hit.SetState_Length(MilsToCoordF(Len));
+                    Hit.SetState_IsLengthSetManually(True);
+                End
+                Else
+                Begin
+                    { The stored length stays the hand-set one until it is }
+                    { given back the drawn length.                          }
+                    Hit.SetState_IsLengthSetManually(False);
+                    Hit.SetState_Length(Hit.GetState_DrawnLength);
+                End;
+            Except Problem := 'Altium refused the length'; End;
+            SchEndModify(Hit);
+            Manual := False;
+            Try Manual := Hit.GetState_IsLengthSetManually; Except End;
+            Try After := FloatToJsonStr(CoordToMilsF(Hit.GetState_Length)); Except After := ''; End;
+        End;
+        If Problem = '' Then Inc(Done) Else Inc(Failed);
+        If After = '' Then After := 'null';
+        If Rows <> '' Then Rows := Rows + ',';
+        Rows := Rows + JsonObj(JsonStr('name', Want) + ','
+            + JsonBool('set', Problem = '') + ','
+            + JsonRaw('length', After) + ','
+            + JsonBool('length_set_manually', (Hit <> Nil) And Manual) + ','
+            + JsonStr('problem', Problem));
+    End;
+    Try SchDoc.GraphicallyInvalidate; Except End;
+    If (Done > 0) And (SchDoc <> Nil) Then MarkDocDirtyByPath(SchDoc.DocumentName);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', SchDoc.DocumentName) + ','
+        + JsonInt('set', Done) + ','
+        + JsonInt('failed', Failed) + ','
+        + JsonInt('total', Total) + ','
+        + JsonRaw('bundles', '[' + Rows + ']')));
+End;
+
+{..............................................................................}
+{ Gen_RenameHarnessWires - rename harness wires on a wiring diagram, and the  }
+{ wire breaks on their ends with them. A wire that ends on a break takes its }
+{ name from the break's text when the diagram is saved, so renaming the wire }
+{ alone is undone by the next save. A wire is found by its name (every wire  }
+{ of that name on the diagram) or by its unique id.                          }
+{ Params: path, wires = 'name=..;new_name=..~~..'.                            }
+{..............................................................................}
+Function Gen_RenameHarnessWires(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    It, Bt : ISch_Iterator;
+    Obj, Brk : ISch_GraphicalObject;
+    Why, Rows, Remaining, Op, Want, NewName, Uid, Problem, WireUid, Ends : String;
+    Done, Failed, Total, Wires, Breaks : Integer;
+Begin
+    SchDoc := HarnessDocOfKind(Trim(ExtractJsonValue(Params, 'path')), 'HARNESSWIRINGDIAGRAM', Why);
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_WIRING_DIAGRAM', Why);
+        Exit;
+    End;
+    Rows := '';
+    Done := 0; Failed := 0; Total := 0;
+    Remaining := ExtractJsonValue(Params, 'wires');
+    SchBeginEdit(SchDoc, '');
+    Try
+        While True Do
+        Begin
+            Op := NextBatchOp(Remaining);
+            If Op = '' Then Break;
+            Inc(Total);
+            Want := GetBatchField(Op, 'name');
+            NewName := GetBatchField(Op, 'new_name');
+            Problem := '';
+            Wires := 0; Breaks := 0;
+            If (Want = '') Or (NewName = '') Then Problem := 'give name and new_name';
+            If Problem = '' Then
+            Begin
+                It := SchDoc.SchIterator_Create;
+                Try
+                    It.AddFilter_ObjectSet(MkSet(eHarnessWire));
+                    Obj := It.FirstSchObject;
+                    While Obj <> Nil Do
+                    Begin
+                        Uid := '';
+                        Try Uid := Obj.UniqueId; Except End;
+                        If (Uid = Want) Or (HarnessObjName(Obj) = Want) Then
+                        Begin
+                            WireUid := Uid;
+                            Ends := '|';
+                            Try Ends := Ends + Obj.GetState_EndVertex1ConnectedObjectUniqueId + '|'; Except End;
+                            Try Ends := Ends + Obj.GetState_EndVertex2ConnectedObjectUniqueId + '|'; Except End;
+                            SchBeginModify(Obj);
+                            Try
+                                Obj.GetState_SchDesignator.Text := NewName;
+                                Inc(Wires);
+                            Except Problem := 'Altium refused the wire name'; End;
+                            SchEndModify(Obj);
+                            { The breaks on this wire: found from either side, }
+                            { the wire's ends or the break's own wire.          }
+                            Bt := SchDoc.SchIterator_Create;
+                            Try
+                                Bt.AddFilter_ObjectSet(MkSet(eHarnessWireBreak));
+                                Brk := Bt.FirstSchObject;
+                                While Brk <> Nil Do
+                                Begin
+                                    Uid := '';
+                                    Try Uid := Brk.UniqueId; Except End;
+                                    If (Pos('|' + Uid + '|', Ends) > 0)
+                                        Or (Brk.GetState_ConnectedWireUniqueId = WireUid) Then
+                                    Begin
+                                        SchBeginModify(Brk);
+                                        Try
+                                            If Brk.ObjectId = eHarnessWireBreak Then
+                                                Brk.Text := NewName;
+                                            Inc(Breaks);
+                                        Except Problem := 'Altium refused the wire break text'; End;
+                                        SchEndModify(Brk);
+                                    End;
+                                    Brk := Bt.NextSchObject;
+                                End;
+                            Finally
+                                SchDoc.SchIterator_Destroy(Bt);
+                            End;
+                        End;
+                        Obj := It.NextSchObject;
+                    End;
+                Finally
+                    SchDoc.SchIterator_Destroy(It);
+                End;
+                If (Problem = '') And (Wires = 0) Then Problem := 'no wire ' + Want;
+            End;
+            If Problem = '' Then Inc(Done) Else Inc(Failed);
+            If Rows <> '' Then Rows := Rows + ',';
+            Rows := Rows + JsonObj(JsonStr('name', Want) + ',' + JsonStr('new_name', NewName) + ','
+                + JsonInt('wires', Wires) + ',' + JsonInt('wire_breaks', Breaks) + ','
+                + JsonBool('renamed', Problem = '') + ',' + JsonStr('problem', Problem));
+        End;
+    Finally
+        SchEndEdit(SchDoc, 'Edit');
+    End;
+    Try SchDoc.GraphicallyInvalidate; Except End;
+    If (Done > 0) And (SchDoc <> Nil) Then MarkDocDirtyByPath(SchDoc.DocumentName);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', SchDoc.DocumentName) + ','
+        + JsonInt('renamed', Done) + ','
+        + JsonInt('failed', Failed) + ','
+        + JsonInt('total', Total) + ','
+        + JsonRaw('wires', '[' + Rows + ']')));
+End;
+
 Function Gen_PlaceBusEntry(Params : String; RequestId : String) : String;
 Var
     X1, Y1, X2, Y2 : Double;
@@ -10989,13 +12047,19 @@ End;
 { MEASURED (AD 25.8.1): all four write between SchBeginEdit and SchEndEdit,   }
 { read back, draw, and are kept over save and reopen. A font id that names   }
 { no font is refused before anything is written.                             }
+{ A SCHEMATIC LIBRARY has a sheet colour and a border colour too (its        }
+{ Library Options; the file header's AreaColor and Color): with a library   }
+{ in front only sheet_color and border_color are taken, any other parameter }
+{ is refused before anything is written, and only the two colours are       }
+{ read back, so no sheet-only member is asked of a library.                 }
 {..............................................................................}
 Function Gen_SheetOptions(Params : String; RequestId : String) : String;
 Var
     SchDoc : ISch_Document;
     ZX, ZY, CZX, CZY, Margin, CMargin, Border, RefZones, Graphics : String;
     TitleBlock, SheetBorder, ZoneOrigin, DocFont, SheetColour, BorderColour : String;
-    Wrote : Boolean;
+    Wrote, IsLib : Boolean;
+    LibColour, LibBorder : Integer;
 Begin
     ZX := ExtractJsonValue(Params, 'zones_x');
     ZY := ExtractJsonValue(Params, 'zones_y');
@@ -11013,9 +12077,21 @@ Begin
     SheetColour := Trim(ExtractJsonValue(Params, 'sheet_color'));
     BorderColour := Trim(ExtractJsonValue(Params, 'border_color'));
     SchDoc := SchServer.GetCurrentSchDocument;
-    If (SchDoc = Nil) Or (SchDoc.ObjectId = eSchLib) Then
+    If SchDoc = Nil Then
     Begin
-        Result := BuildErrorResponse(RequestId, 'NO_SCHEMATIC', 'No schematic sheet is active');
+        Result := BuildErrorResponse(RequestId, 'NO_SCHEMATIC',
+            'No schematic sheet or schematic library is active');
+        Exit;
+    End;
+    IsLib := SchDoc.ObjectId = eSchLib;
+    If IsLib And ((ZX <> '') Or (ZY <> '') Or (CZX <> '') Or (CZY <> '') Or (Margin <> '')
+        Or (CMargin <> '') Or (Border <> '') Or (RefZones <> '') Or (Graphics <> '')
+        Or (TitleBlock <> '') Or (SheetBorder <> '') Or (ZoneOrigin <> '')
+        Or (DocFont <> '')) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'LIBRARY_COLOURS_ONLY',
+            'A schematic library is in front: it takes only sheet_color and border_color; '
+            + 'nothing was changed');
         Exit;
     End;
     If (ZoneOrigin <> '') And (SheetZoneStyleOf(ZoneOrigin) < 0) Then
@@ -11080,9 +12156,23 @@ Begin
         Finally
             SchEndEdit(SchDoc, 'Edit');
         End;
-        SchDoc.UpdateDocumentProperties;
+        If Not IsLib Then SchDoc.UpdateDocumentProperties;
         SchDoc.GraphicallyInvalidate;
         MarkDocDirtyByPath(SchDoc.DocumentName);
+    End;
+    If IsLib Then
+    Begin
+        LibColour := -1;
+        LibBorder := -1;
+        Try LibColour := SchDoc.AreaColor; Except End;
+        Try LibBorder := SchDoc.Color; Except End;
+        Result := BuildSuccessResponse(RequestId, JsonObj(
+            JsonStr('sheet', SchDoc.DocumentName) + ','
+            + JsonBool('library', True) + ','
+            + JsonBool('changed', Wrote) + ','
+            + JsonRaw('options', JsonObj(JsonInt('sheet_color', LibColour) + ','
+                + JsonInt('border_color', LibBorder)))));
+        Exit;
     End;
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonStr('sheet', SchDoc.DocumentName) + ','
@@ -11931,6 +13021,11 @@ Begin
             Begin
                 Param.Name := PName;
                 Param.Text := PValue;
+                { A new parameter sits at the sheet origin, so a shown one     }
+                { printed there. Beside the directive instead: right of its    }
+                { symbol (250 mil) and clear of the wire or blanket edge it    }
+                { stands on (50 mil up), the next ones a row above each.       }
+                Param.Location := Point(MilsToCoordF(X + 250), MilsToCoordF(Y + 50 + 100 * Added));
                 PSet.AddSchObject(Param);
                 SchRegisterObject(PSet, Param);
                 If Added = 0 Then
@@ -11957,10 +13052,11 @@ Var
     PSet : ISch_ParameterSet;
     Param : ISch_Parameter;
     CountStr, PName, PValue, SetName : String;
-    I, N : Integer;
+    I, N, Shown : Integer;
 Begin
     Result := Nil;
     Problem := '';
+    Shown := 0;
     CountStr := ExtractJsonValue(Params, 'param_count');
     SetName := ExtractJsonValue(Params, 'set_name');
     If CountStr = '' Then
@@ -12012,10 +13108,15 @@ Begin
             End;
             Param.Name := PName;
             Param.Text := PValue;
+            { Beside the directive, as in NewParamSet; each shown one a row }
+            { above the last, a hidden one where the next shown one goes.   }
+            Param.Location := Point(MilsToCoordF(X + 250), MilsToCoordF(Y + 50 + 100 * Shown));
             If LowerCase(ExtractJsonValue(Params, 'param_hidden_' + IntToStr(I))) = 'true' Then
             Begin
                 Try Param.IsHidden := True; Except NoteWriteFailed('directive parameter IsHidden'); End;
-            End;
+            End
+            Else
+                Shown := Shown + 1;
             PSet.AddSchObject(Param);
             SchRegisterObject(PSet, Param);
             If I = 0 Then
@@ -14219,13 +15320,15 @@ Begin
 End;
 
 {..............................................................................}
-{ Copy matching objects to clipboard via Sch:CopyToClipboard                  }
+{ Copy matching objects to the clipboard with Sch:Copy, as Ctrl+C does.       }
+{ RunProcess raises nothing for a name Altium lacks, so the reply says what   }
+{ was selected and which process ran.                                        }
 { Params: object_type, filter                                                 }
 {..............................................................................}
 
 Function Gen_CopyObjects(Params : String; RequestId : String) : String;
 Var
-    ObjTypeStr, FilterStr : String;
+    ObjTypeStr, FilterStr, ProcessRun : String;
     ObjTypeInt : Integer;
     SchDoc : ISch_Document;
     Iterator : ISch_Iterator;
@@ -14273,15 +15376,23 @@ Begin
     SchEndEdit(SchDoc, 'Edit');
 
     // Copy selected to clipboard
+    ProcessRun := '';
     If MatchCount > 0 Then
-        RunProcess('Sch:CopyToClipboard');
+    Begin
+        ResetParameters;
+        AddStringParameter('ClipboardMode', 'ClipboardRing');
+        ProcessRun := 'Sch:Copy';
+        RunProcess(ProcessRun);
+    End;
 
     // Clear selection after copy
     SchDeselectAllObjects(SchDoc);
     SchDoc.GraphicallyInvalidate;
 
     Result := BuildSuccessResponse(RequestId,
-        '{"success":true,"copied":' + IntToStr(MatchCount) + '}');
+        '{"success":true,"copied":' + IntToStr(MatchCount)
+        + ',"selected":' + IntToStr(MatchCount)
+        + ',"process":"' + ProcessRun + '"}');
 End;
 
 { PCB count without a filter, from the board's own primitive counter.      }
@@ -15051,7 +16162,10 @@ End;
 
 { SCHEMATIC EDITOR PREFERENCES (Preferences > Schematic), Altium's own, kept  }
 { for every sheet. 'b' a switch, 'i' a whole number of 0 or more, 't' text,   }
-{ '' not one of these.                                                        }
+{ '' not one of these. VisibleGridStyle is the visible grid's look, a switch  }
+{ here: True = dots (eDotGrid), False = lines (eLineGrid), set by the enum's  }
+{ own names (Preferences > Schematic > Grids). VisibleGridColor is its       }
+{ colour, blue-green-red, at most $FFFFFF.                                    }
 Function SchOptionKind(Name : String) : String;
 Begin
     Result := '';
@@ -15066,11 +16180,13 @@ Begin
        (Name = 'WatermarkReadOnlySheet') Or (Name = 'AlwaysDrag') Or
        (Name = 'DisplayPrinterFonts') Or (Name = 'StringIncRemoveLeadingZero') Or
        (Name = 'CtrlDbleClickGoesDown') Or (Name = 'ConfirmSelectionMemoryClear') Or
-       (Name = 'AllowDeviceSheetEditing') Or (Name = 'WatermarkDeviceSheet') Then Result := 'b'
+       (Name = 'AllowDeviceSheetEditing') Or (Name = 'WatermarkDeviceSheet') Or
+       (Name = 'VisibleGridStyle') Then Result := 'b'
     Else If (Name = 'HotSpotGridDistance') Or (Name = 'UndoRedoStackSize') Or
        (Name = 'PinNameMargin') Or (Name = 'PinNumberMargin') Or
        (Name = 'MultiPartNamingMethod') Or (Name = 'CutterGridSizeMultiple') Or
-       (Name = 'CutterFixedLength') Or (Name = 'PhysicalViewDimLevel') Then Result := 'i'
+       (Name = 'CutterFixedLength') Or (Name = 'PhysicalViewDimLevel') Or
+       (Name = 'VisibleGridColor') Then Result := 'i'
     Else If (Name = 'StringIncA') Or (Name = 'StringIncB') Or
        (Name = 'DefaultPowerGndName') Or (Name = 'DefaultSignalGndName') Or
        (Name = 'DefaultEarthName') Or (Name = 'DefaultTemplateFileName') Then Result := 't';
@@ -15104,9 +16220,11 @@ Begin
     Else If Name = 'ConfirmSelectionMemoryClear' Then Result := BoolToJsonStr(Prefs.ConfirmSelectionMemoryClear)
     Else If Name = 'AllowDeviceSheetEditing' Then Result := BoolToJsonStr(Prefs.AllowDeviceSheetEditing)
     Else If Name = 'WatermarkDeviceSheet' Then Result := BoolToJsonStr(Prefs.WatermarkDeviceSheet)
+    Else If Name = 'VisibleGridStyle' Then Result := BoolToJsonStr(Prefs.VisibleGridStyle = eDotGrid)
     Else If Name = 'CutterGridSizeMultiple' Then Result := IntToStr(Prefs.CutterGridSizeMultiple)
     Else If Name = 'CutterFixedLength' Then Result := IntToStr(Prefs.CutterFixedLength)
     Else If Name = 'PhysicalViewDimLevel' Then Result := IntToStr(Prefs.PhysicalViewDimLevel)
+    Else If Name = 'VisibleGridColor' Then Result := IntToStr(Prefs.VisibleGridColor)
     Else If Name = 'HotSpotGridDistance' Then Result := IntToStr(Prefs.HotSpotGridDistance)
     Else If Name = 'UndoRedoStackSize' Then Result := IntToStr(Prefs.UndoRedoStackSize)
     Else If Name = 'PinNameMargin' Then Result := IntToStr(Prefs.PinNameMargin)
@@ -15141,6 +16259,7 @@ Begin
         If Not IsIntStr(Value) Then Exit;
         N := StrToInt(Value);
         If N < 0 Then Exit;
+        If (Name = 'VisibleGridColor') And (N > 16777215) Then Exit;
     End
     Else If Kind <> 't' Then Exit;
     If Name = 'SnapToHotSpot' Then Prefs.SnapToHotSpot := B
@@ -15167,9 +16286,14 @@ Begin
     Else If Name = 'ConfirmSelectionMemoryClear' Then Prefs.ConfirmSelectionMemoryClear := B
     Else If Name = 'AllowDeviceSheetEditing' Then Prefs.AllowDeviceSheetEditing := B
     Else If Name = 'WatermarkDeviceSheet' Then Prefs.WatermarkDeviceSheet := B
+    Else If Name = 'VisibleGridStyle' Then
+    Begin
+        If B Then Prefs.VisibleGridStyle := eDotGrid Else Prefs.VisibleGridStyle := eLineGrid;
+    End
     Else If Name = 'CutterGridSizeMultiple' Then Prefs.CutterGridSizeMultiple := N
     Else If Name = 'CutterFixedLength' Then Prefs.CutterFixedLength := N
     Else If Name = 'PhysicalViewDimLevel' Then Prefs.PhysicalViewDimLevel := N
+    Else If Name = 'VisibleGridColor' Then Prefs.VisibleGridColor := N
     Else If Name = 'HotSpotGridDistance' Then Prefs.HotSpotGridDistance := N
     Else If Name = 'UndoRedoStackSize' Then Prefs.UndoRedoStackSize := N
     Else If Name = 'PinNameMargin' Then Prefs.PinNameMargin := N
@@ -15189,13 +16313,17 @@ End;
 { Params: names (comma-separated, to read), set ('Name=Value|Name=Value').    }
 { Every option set is read back: one that reads otherwise is in not_applied, }
 { a value of the wrong kind in refused, a name not offered in unknown.       }
+{ After a write the schematic document in front is redrawn (redrawn): an     }
+{ open sheet does not repaint itself when a preference that changes its look }
+{ is written (measured, the grid colour and style, AD 26.12).                 }
 {..............................................................................}
 Function Gen_SchEditorOptions(Params : String; RequestId : String) : String;
 Var
     Prefs : ISch_Preferences;
+    SchDoc : ISch_Document;
     Names, SetStr, Item, Name, Value, Items, NotApplied, Refused, Unknown, Got, Wanted : String;
     CommaPos, PipePos, EqPos : Integer;
-    Changed : Boolean;
+    Changed, Redrawn : Boolean;
 Begin
     Names := ExtractJsonValue(Params, 'names');
     SetStr := ExtractJsonValue(Params, 'set');
@@ -15245,6 +16373,20 @@ Begin
             Names := Names + Name;
         End;
     End;
+    Redrawn := False;
+    If Changed Then
+    Begin
+        SchDoc := Nil;
+        Try SchDoc := SchServer.GetCurrentSchDocument; Except SchDoc := Nil; End;
+        If SchDoc <> Nil Then
+        Begin
+            Try
+                SchDoc.GraphicallyInvalidate;
+                Redrawn := True;
+            Except
+            End;
+        End;
+    End;
     While Names <> '' Do
     Begin
         CommaPos := Pos(',', Names);
@@ -15267,6 +16409,7 @@ Begin
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonRaw('options', '{' + Items + '}') + ','
         + JsonBool('changed', Changed) + ','
+        + JsonBool('redrawn', Redrawn) + ','
         + JsonRaw('not_applied', '[' + NotApplied + ']') + ','
         + JsonRaw('refused', '[' + Refused + ']') + ','
         + JsonRaw('unknown', '[' + Unknown + ']')));
@@ -16064,9 +17207,8 @@ Begin
             Begin
                 Target := Comp;
                 Found := True;
-                Break;
-            End;
-            If Comp.Designator.Text = Designator Then
+            End
+            Else If Comp.Designator.Text = Designator Then
             Begin
                 SchBeginEdit(SchDoc, '');
                 Comp.LibReference := NewLibRef;
@@ -16080,11 +17222,12 @@ Begin
                     Comp.SourceLibraryName := NewLibrary;
                 SchEndEdit(SchDoc, 'Edit');
                 Found := True;
-                Break;
             End;
         Except
             { An object that is not a component has no Designator: skip it. }
         End;
+        { A Break inside the Try would not leave the loop. }
+        If Found Then Break;
         Obj := Iterator.NextSchObject;
     End;
     SchDoc.SchIterator_Destroy(Iterator);
@@ -18928,7 +20071,7 @@ Begin
             End
             Else If Pos('"success":false', OpResult) > 0 Then
             Begin
-                Note := 'failed: ' + JsonValueAnywhere(OpResult, 'code');
+                Note := 'failed: ' + ModifyFailReason(OpResult);
             End
             Else
             Begin
@@ -19204,7 +20347,7 @@ Var
     LibPath, LibRef, Desig, Footprint, AvailHint : String;
     ResolvedLib, LibReason, FpBefore, FpAfter, FpIssues : String;
     FpChosen, FpChoice, SheetDesFont : Integer;
-    LibFileName, MatchedRows : String;
+    LibFileName, MatchedRows, PlacedBoxes, BBoxJson, DesigBack : String;
     MatchSheet : Boolean;
     X, Y : Double;
     SchDoc : ISch_Document;
@@ -19232,6 +20375,7 @@ Begin
     FpIssues := '';
     FpChosen := 0;
     MatchedRows := '';
+    PlacedBoxes := '';
     { Taken before the new parts exist, so they do not count towards it. }
     MatchSheet := Not SameText(ExtractJsonValue(Params, 'tidy'), 'false');
     SheetDesFont := 0;
@@ -19404,6 +20548,16 @@ Begin
             If MatchSheet Then
                 MatchedRows := MatchedRows + ',' + JsonObj(JsonStr('designator', Desig) + ','
                     + TidyLoadedComponent(Comp, LibFileName, LibRef, SheetDesFont));
+            DesigBack := Desig;
+            If DesigBack = '' Then
+                Try DesigBack := Comp.Designator.Text; Except End;
+            BBoxJson := SchComponentBBoxFieldsJson(Comp);
+            If BBoxJson <> '' Then
+            Begin
+                If PlacedBoxes <> '' Then PlacedBoxes := PlacedBoxes + ',';
+                PlacedBoxes := PlacedBoxes + '{"designator":"'
+                    + EscapeJsonString(DesigBack) + '",' + BBoxJson + '}';
+            End;
             Inc(Placed);
         End;
     Finally
@@ -19420,6 +20574,8 @@ Begin
     If MatchedRows <> '' Then
         ResponseBody := ResponseBody + ',' + JsonRaw('tidied', '['
             + Copy(MatchedRows, 2, Length(MatchedRows)) + ']');
+    If PlacedBoxes <> '' Then
+        ResponseBody := ResponseBody + ',"placed_bboxes":[' + PlacedBoxes + ']';
     If FailedRefdes <> '' Then
         ResponseBody := ResponseBody + ',"failed_refdes":"'
             + EscapeJsonString(FailedRefdes) + '"';
@@ -20664,6 +21820,7 @@ Var
     DmComp : IComponent;
     DmLogical, DmPhysical : String;
     DI, DJ, MapIdx : Integer;
+    DocMatches : Boolean;
 Begin
     SchDoc := SchServer.GetCurrentSchDocument;
     If SchDoc = Nil Then
@@ -20692,26 +21849,32 @@ Begin
             Try
                 For DI := 0 To Project.DM_LogicalDocumentCount - 1 Do
                 Begin
+                    { No Continue inside these Trys: DelphiScript does not   }
+                    { leave the loop from inside a Try.                      }
                     Try
                         DmDoc := Project.DM_LogicalDocuments(DI);
-                        If DmDoc = Nil Then Continue;
                         { Match by file name -- the DM doc and the open sch doc both }
                         { resolve to the same .SchDoc file. Only walk components of  }
                         { the doc that matches the active SchDoc so we don't pull in }
                         { other sheets' designators (multi-channel sheets share a   }
                         { logical doc but have distinct physical designators per     }
                         { channel; we want THIS sheet's mapping).                    }
-                        If (DmDoc.DM_FullPath <> SchDocName)
-                           And (DmDoc.DM_FileName <> SchDocName) Then Continue;
+                        DocMatches := False;
+                        If DmDoc <> Nil Then
+                            DocMatches := (DmDoc.DM_FullPath = SchDocName)
+                                Or (DmDoc.DM_FileName = SchDocName);
+                        If DocMatches Then
                         For DJ := 0 To DmDoc.DM_ComponentCount - 1 Do
                         Begin
                             Try
                                 DmComp := DmDoc.DM_Components(DJ);
-                                If DmComp = Nil Then Continue;
                                 DmLogical := '';
                                 DmPhysical := '';
-                                Try DmLogical := DmComp.DM_LogicalDesignator; Except End;
-                                Try DmPhysical := DmComp.DM_PhysicalDesignator; Except End;
+                                If DmComp <> Nil Then
+                                Begin
+                                    Try DmLogical := DmComp.DM_LogicalDesignator; Except End;
+                                    Try DmPhysical := DmComp.DM_PhysicalDesignator; Except End;
+                                End;
                                 If (DmLogical <> '') And (DmPhysical <> '')
                                    And (DmLogical <> DmPhysical) Then
                                     PhysMap.Add(DmLogical + '|' + DmPhysical);
@@ -21283,9 +22446,9 @@ Begin
     Outline := Board.BoardOutline;
     If Outline <> Nil Then
     Begin
-        AppendLog(FormatLogStamp(0) + ',0,_pcb_geometry,outline_rebuild,' + RequestId);
-        Try Outline.Invalidate; Outline.Rebuild; Outline.Validate; Except End;
-        AppendLog(FormatLogStamp(0) + ',0,_pcb_geometry,outline_ready,' + RequestId);
+        { A read never rebuilds the outline: on a rigid-flex board the rebuild  }
+        { remade the board regions from the outline alone, one region with no  }
+        { split or bend lines, and a save kept the loss (#544).                 }
         For I := 0 To Outline.PointCount - 1 Do
         Begin
             Seg := Outline.Segments[I];
@@ -23521,6 +24684,7 @@ Begin
         'delete_objects':   Result := Gen_DeleteObjects(Params, RequestId);
         'batch_modify':     Result := Gen_BatchModify(Params, RequestId);
         'run_process':      Result := Gen_RunProcess(Params, RequestId);
+        'launch_command':   Result := Gen_LaunchCommand(Params, RequestId);
         'get_font_spec':    Result := Gen_GetFontSpec(Params, RequestId);
         'get_font_id':      Result := Gen_GetFontId(Params, RequestId);
         'select_objects':   Result := Gen_SelectObjects(Params, RequestId);
@@ -23562,6 +24726,11 @@ Begin
         'get_active_net':    Result := Gen_GetActiveNet(Params, RequestId);
         'place_harness_connectors': Result := Gen_PlaceHarnessConnectors(Params, RequestId);
         'place_harness_wires': Result := Gen_PlaceHarnessWires(Params, RequestId);
+        'get_harness_layout': Result := Gen_GetHarnessLayout(Params, RequestId);
+        'place_harness_objects': Result := Gen_PlaceHarnessObjects(Params, RequestId);
+        'place_harness_layout': Result := Gen_PlaceHarnessLayout(Params, RequestId);
+        'set_harness_bundle_lengths': Result := Gen_SetHarnessBundleLengths(Params, RequestId);
+        'rename_harness_wires': Result := Gen_RenameHarnessWires(Params, RequestId);
         'set_sheet_size':    Result := Gen_SetSheetSize(Params, RequestId);
         'sheet_options':     Result := Gen_SheetOptions(Params, RequestId);
         'sheet_template':    Result := Gen_SheetTemplate(Params, RequestId);

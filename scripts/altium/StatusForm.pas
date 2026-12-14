@@ -2054,6 +2054,8 @@ Begin
         + ',"RowsPadVia":"' + UnitStamp_RowsPadVia(0) + '"'
         + ',"RowsSchLib":"' + UnitStamp_RowsSchLib(0) + '"'
         + ',"RowsSchGraph":"' + UnitStamp_RowsSchGraph(0) + '"'
+        + ',"RowsCreate":"' + UnitStamp_RowsCreate(0) + '"'
+        + ',"AnnotationMatrix":"' + UnitStamp_AnnotationMatrix(0) + '"'
         + ',"Rows":"' + UnitStamp_Rows(0) + '"'
         + ',"Audit":"' + UnitStamp_Audit(0) + '"'
         + ',"StatusForm":"' + UnitStamp_StatusForm(0) + '"}');
@@ -2264,6 +2266,7 @@ Begin
         'pcb':         Result := HandlePCBCommand(Action, Params, RequestId);
         'audit':       Result := HandleAuditCommand(Action, Params, RequestId);
         'rows':        Result := HandleRowsCommand(Action, Params, RequestId);
+        'annotation_matrix': Result := HandleAnnotationMatrixCommand(Action, Params, RequestId);
     Else
         Result := BuildErrorResponse(RequestId, 'UNKNOWN_COMMAND',
             'Unknown command category: ' + Category +
@@ -2459,6 +2462,8 @@ Begin
         Or ActionHasPrefix(Verb, 'diff_')
         Or ActionHasPrefix(Verb, 'compare_')
         Or (Verb = 'ping')
+        Or (Verb = 'layer_info')
+        Or (Verb = 'pick')
         Or (Verb = 'format_value');
 End;
 

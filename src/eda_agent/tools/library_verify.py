@@ -128,7 +128,7 @@ def register_library_verify_tools(mcp) -> None:
             answers: Your own verdicts for the manual rules, by rule id:
                 "pass", "fail: why" or "n/a: why". Together with the
                 automatic results they go to the rules gate, which clears
-                the item only when every MUST rule is answered and none
+                the item only when every "must" rule is answered and none
                 failed (``gate`` in the reply).
 
         Returns:

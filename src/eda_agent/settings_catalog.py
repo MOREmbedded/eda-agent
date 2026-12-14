@@ -327,7 +327,14 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar("EDA_AGENT_EASYEDA_VERIFIED", "KiCad and EasyEDA Pro",
            "next to the extension build",
            "The file that records which EasyEDA tools were verified live."),
+    EnvVar("EDA_AGENT_DBLIB_DIRECT", "Parts, libraries and datasheets", "1",
+           "`0` sends every DbLib search and record lookup to Altium instead "
+           "of reading the database directly from Python over ADO (Windows)."),
     # ---- Updates and development ----------------------------------------
+    EnvVar("EDA_AGENT_SCRIPTS_DIR", "Updates and development",
+           "the folder Altium loads the scripts from",
+           "The one folder `install-scripts` and `update` deploy the Altium "
+           "scripts to, in place of every folder Altium registers."),
     EnvVar("EDA_AGENT_UPDATE_CHECK", "Updates and development", "1",
            "`0` stops the hourly background check for new commits from "
            "reaching the network."),

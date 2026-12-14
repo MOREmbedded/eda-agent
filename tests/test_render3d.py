@@ -18,6 +18,7 @@ import pytest
 from eda_agent import render3d
 from eda_agent.render3d import board as B
 from eda_agent.render3d import engine as E
+from eda_agent.render3d.look import edge_texture
 
 # A 1000 x 1000 mil square board with a semicircular tab on top: the tab's
 # arc starts where its straight side ends.
@@ -92,7 +93,7 @@ def test_a_pad_is_exposed_finish_and_silk_over_it_is_clipped():
     rgba, params = _at(pic, 500, 300)
     assert tuple(rgba[:3]) == B.SILKS["white"]
     rgba, params = _at(pic, 700, 700)
-    assert tuple(rgba[:3]) == B.MASKS["green"] and params[2] == 255
+    assert tuple(rgba[:3]) == B.MASKS["green"] and params[2] == round(B.MASK_COAT * 255)
 
 
 def test_a_hole_and_the_outside_are_cut_out():
@@ -102,12 +103,14 @@ def test_a_hole_and_the_outside_are_cut_out():
     assert _at(pic, 100, 1080)[0][3] == 0                # beside the tab
 
 
-def test_a_tented_via_is_mask_sagging_into_the_drill():
+def test_a_tented_via_is_mask_sunk_into_the_drill():
     via = {"x": 500, "y": 500, "size": 40, "hole_size": 20}
     pic = _picture(_geom(vias=[via]))
-    centre, ring = _at(pic, 500, 500), _at(pic, 517, 500)
-    assert centre[0][3] == 255 and tuple(centre[0][:3]) == B.MASKS["green"]
+    centre, ring, away = _at(pic, 500, 500), _at(pic, 517, 500), _at(pic, 700, 700)
+    shaded = tuple(round(c * B.TENT_SHADE) for c in B.MASKS["green"])
+    assert centre[0][3] == 255 and tuple(centre[0][:3]) == shaded    # a dark dot
     assert ring[1][3] > centre[1][3]                     # copper stands under the ring
+    assert away[1][3] > centre[1][3]                     # the mask sinks into the hole
 
 
 def test_pads_of_a_fitted_part_show_solder_and_get_joints():
@@ -168,6 +171,93 @@ def test_views_and_backgrounds():
 def _scene():
     return B.build(_geom(vias=[{"x": 500, "y": 500, "size": 40, "hole_size": 20}]),
                    {}, [], B.Look(), px_per_mm=8, supersample=1)
+
+
+def test_scene_archive_round_trip_without_tracer(monkeypatch, tmp_path):
+    import json
+
+    monkeypatch.setattr(E, "tracer", lambda: None)
+    scene = _scene()
+    path = tmp_path / "nested" / "board.npz"
+    view = E.view_for("top", None, None, 1)
+    args = (scene, view, 160, 120, "draft", "studio")
+    original, _ = E.render(*args)
+    picture, _ = E.render(*args, scene_out=str(path))
+    assert picture.tobytes() == original.tobytes()
+    with np.load(path, allow_pickle=False) as saved:
+        for key, expected in scene.mesh.arrays().items():
+            np.testing.assert_array_equal(saved[key], expected)
+        meta = json.loads(saved["metadata"].item())
+        assert meta["version"] == 1
+        assert meta["size_mm"] == list(scene.size_mm)
+        assert meta["thickness_mm"] == scene.thickness_mm
+        assert meta["materials"] == json.loads(json.dumps(scene.materials))
+        for i, tex in enumerate(scene.textures):
+            assert meta["textures"][i]["width"] == tex[0]
+            for channel, index in (("rgba", 2), ("params", 3), ("fine", 5)):
+                if len(tex) > index:
+                    assert saved[f"texture_{i}_{channel}"].tobytes() == tex[index]
+    with pytest.raises(ValueError, match="npz"):
+        E.render(*args, scene_out=str(tmp_path / "wrong.png"))
+
+
+def test_render_tool_silk_text_is_optional(monkeypatch, tmp_path):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+    from eda_agent.tools import render as tools
+    from eda_agent.bridge import stackup
+
+    functions = {}
+    mcp = Mock()
+    mcp.tool.return_value = lambda fn: functions.setdefault(fn.__name__, fn)
+    tools.register_render_tools(mcp)
+    render = functions["pcb_render_3d"]
+    geom = _geom(texts=[{"layer": "TopOverlay"}, {"layer": "BottomOverlay"}],
+                 tracks=[{"layer": "TopOverlay"}], arcs=[{"layer": "BottomOverlay"}])
+    bridge = Mock()
+    bridge.send_command_async = AsyncMock(side_effect=[geom, {}, geom, {}])
+    monkeypatch.setattr(tools, "get_bridge", lambda: bridge)
+    monkeypatch.setattr(stackup, "layer_stackup", AsyncMock(return_value={}))
+    monkeypatch.setattr(E, "tracer", lambda: None)
+    build = Mock(return_value=_scene())
+    monkeypatch.setattr(render3d, "build", build)
+    args = dict(view="top", background="studio", width=160, height=120,
+                output_path=str(tmp_path / "board.png"), show_components=False)
+    path = str(tmp_path / "board.npz")
+    invalid = asyncio.run(render(**args, scene_out=args["output_path"]))
+    assert not invalid["ok"]
+    bridge.send_command_async.assert_not_called()
+    first = asyncio.run(render(**args))
+    assert first["ok"] and "scene_out" not in first
+    assert len(build.call_args.args[0]["texts"]) == 2
+    second = asyncio.run(render(**args, silk_text=False, scene_out=path))
+    assert second["ok"] and second["scene_out"] == path
+    assert (tmp_path / "board.npz").is_file()
+    assert build.call_args.args[0] == {**geom, "texts": []}
+    assert len(geom["texts"]) == 2
+
+
+def test_scene_includes_fitted_part_after_turnover_but_no_floor(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    scene = _scene()
+    mesh = scene.mesh.arrays()
+    scene.parts = render3d.parts.PartsMesh(
+        positions=np.array([[1, 2, 1], [2, 2, 1], [1, 3, 1]], dtype=float),
+        normals=np.tile([0., 0., 1.], (3, 1)), indices=np.array([[0, 1, 2]]),
+        material_keys=["part"], groups=np.array([0]),
+        materials={"part": {"base": (1., 0., 0.), "roughness": 0.5}})
+    # A stub consumes the finished scene without requiring the native tracer.
+    core = SimpleNamespace(render=lambda *a, **kw: (bytes(64 * 64 * 4), 64, 64))
+    monkeypatch.setattr(E, "tracer", lambda: core)
+    path = tmp_path / "bottom.npz"
+    E.render(scene, E.view_for("iso_bottom", None, None, 1), 64, 64,
+             "draft", "studio", scene_out=str(path))
+    with np.load(path, allow_pickle=False) as archive:
+        assert len(archive["indices"]) == len(mesh["indices"]) + 1
+        assert archive["material_ids"][-1] == len(scene.materials)
+        np.testing.assert_allclose(archive["positions"][-3:, 2], -1, atol=1e-6)
+        np.testing.assert_allclose(archive["normals"][-1], [0, 0, -1])
 
 
 def test_the_scene_has_two_faces_an_edge_and_a_barrel():
@@ -320,7 +410,9 @@ def test_the_edge_shows_the_stack_layer_by_layer():
     assert [k for k, _, _ in bands] == ["copper", "prepreg", "copper", "core",
                                         "copper", "prepreg", "copper"]
     assert bands[0][1] == pytest.approx(0) and bands[-1][2] == pytest.approx(1.6)
-    w, h, rgba, params = B._edge_texture(50.0, 1.6, stack, B.Look())
+    copper = tuple((z0, z1) for kind, z0, z1 in bands if kind == "copper")
+    w, h, rgba, params, wrap = edge_texture(1.6, B.MASKS["green"], copper)
+    assert wrap                                          # a tile repeated along the edge
     pic = np.frombuffer(rgba, np.uint8).reshape(h, w, 4).astype(int)
     rows = pic[..., :3].mean(axis=(1, 2))
     # Rows run bottom up: the mask's lip at both faces is green, not laminate.
@@ -328,6 +420,7 @@ def test_the_edge_shows_the_stack_layer_by_layer():
         g = pic[r, :, :3].mean(axis=0)
         assert g[1] > g[0] + 20
     # A plane's seam of resin is darker than the core's glass around it.
+    rows = pic[..., :3].mean(axis=(1, 2))
     plane = bands[4]
     seam = int((plane[1] + plane[2]) / 2 / 1.6 * h)
     core = int((bands[3][1] + bands[3][2]) / 2 / 1.6 * h)
@@ -414,3 +507,73 @@ def test_the_review_names_parts_without_a_model_and_placeholder_models():
     out = P.model_findings(mesh, ["U1", "R1", "J1"])
     assert out == {"parts_without_a_model": ["J1"], "placeholder_models": ["R1"]}
     assert P.model_findings(None, ["U1"])["parts_without_a_model"] == ["U1"]
+
+
+@pytest.mark.parametrize("px_per_mm", [8.0, 20.0, 60.0])
+def test_mask_over_a_track_rises_in_a_soft_shoulder_not_a_cliff(px_per_mm):
+    # A cliff in the height map shades one side of every track as a dark
+    # line: the mask levels the copper, keeping a low, rounded step.
+    track = {"x1": 200, "y1": 500, "x2": 800, "y2": 500, "width": 20, "layer": "TopLayer"}
+    geom = _geom(tracks=[track])
+    pts = B.outline_points(geom["outline"])
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    frame = (min(xs) - 2, min(ys) - 2, max(xs) - min(xs) + 4, max(ys) - min(ys) + 4)
+    k = 2
+    px_per_mil = px_per_mm * 0.0254
+    pic = B.side_picture(geom, [], "top", frame, px_per_mil * k, pts, B.Look())
+    params = B._downsample_params(pic.params, k, px_per_mm)
+    col = params[:, params.shape[1] // 2, 3].astype(float) * B.RELIEF_MM / 255.0
+    slope = np.abs(np.diff(col)).max() * px_per_mm
+    assert col.max() - col.min() > 0.005                 # the track still shows
+    assert math.degrees(math.atan(slope)) < 15
+
+
+def test_step_origin_translates_xy_once_without_changing_z_or_source():
+    from eda_agent.tools.render import _absolute_step_positions
+
+    vertices = np.array([[0, 0, 1.2], [2, -1, -0.3]], dtype=np.float32)
+    source = vertices.copy()
+    info = {"origin_x": "1000", "origin_y": -500}
+    for _ in range(2):
+        result = _absolute_step_positions(vertices, info)
+        assert result.dtype == vertices.dtype
+        np.testing.assert_allclose(result[:, :2], [[25.4, -12.7], [27.4, -13.7]])
+        np.testing.assert_array_equal(result[:, 2], source[:, 2])
+        np.testing.assert_array_equal(vertices, source)
+
+
+def test_step_origin_defaults_and_invalid_coordinates():
+    from eda_agent.tools.render import _absolute_step_positions
+
+    vertices = np.zeros((1, 3))
+    assert _absolute_step_positions(vertices, {}) is vertices
+    assert _absolute_step_positions(vertices, {"origin_x": 0, "origin_y": 0}) is vertices
+    np.testing.assert_allclose(
+        _absolute_step_positions(vertices, {"origin_y": 100}), [[0, 2.54, 0]])
+    with pytest.raises(ValueError):
+        _absolute_step_positions(vertices, {"origin_x": "nan"})
+
+
+@pytest.mark.parametrize("role, rgb, finish", [
+    ("Body", (0.0, 0.2, 1.0), "body"),
+    ("metal", (0.8, 0.4, 0.2), "metal"),
+    ("", (0.6, 0.6, 0.6), "metal"),
+    ("", (0.8, 0.6, 0.1), "gold"),
+    ("", (0.04, 0.03, 0.02), "body"),
+])
+def test_step_colour_and_finish_are_independent(role, rgb, finish):
+    from eda_agent.render3d.parts import MATERIALS, material_for, _srgb_to_linear
+
+    original = MATERIALS[finish].copy()
+    actual = material_for(role, rgb)
+    assert actual == {**original, "base": tuple(map(_srgb_to_linear, rgb))}
+    assert MATERIALS[finish] == original
+
+
+def test_step_optical_materials_and_missing_colours_keep_defaults():
+    from eda_agent.render3d.parts import MATERIALS, material_for
+
+    assert material_for("lens", (1, 0, 0)) == MATERIALS["lens"]
+    assert material_for("body", None) == MATERIALS["body"]
+    assert material_for("body", (1, 0, 0, 0.5)) == MATERIALS["body"]
+    assert material_for("", (1, 0, 0, 0.5))["transmission"] == 0.5

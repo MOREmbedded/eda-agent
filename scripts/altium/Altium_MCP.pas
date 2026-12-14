@@ -22,7 +22,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.11.30.1';
+    SCRIPT_VERSION = '2026.12.14.1';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -3388,6 +3388,15 @@ Begin
     If Result = Nil Then Inc(SheetsSkipped);
 End;
 
+{ A sheet ProjectSheet counted as skipped that the caller read another way   }
+{ (from the compiled model): it comes off the count. The counter is changed  }
+{ only here, in its own unit: Dec on it from another unit stops the script   }
+{ with "Variable not defined" when the project is compiled.                  }
+Procedure SheetReadAnotherWay(Dummy : Integer);
+Begin
+    If SheetsSkipped > 0 Then Dec(SheetsSkipped);
+End;
+
 { The reply with the sheet counts added when a project-wide read skipped a   }
 { sheet. Only a success whose data is an object is touched; an error, or a   }
 { reply that read no project sheet, goes back unchanged.                     }
@@ -5411,6 +5420,148 @@ Begin
     Else Result := 0;
 End;
 
+{ 0, 90, 180 or 270, a whole number of degrees: the turns an embedded     }
+{ board array takes (#503). The text is checked as a number first.        }
+Function IsQuarterTurn(S : String) : Boolean;
+Var
+    F : Double;
+Begin
+    Result := False;
+    If Not IsFloatStr(S) Then Exit;
+    F := StrToFloatDef(Trim(S), -1);
+    Result := (F = 0) Or (F = 90) Or (F = 180) Or (F = 270);
+End;
+
+{..............................................................................}
+{ IPC-4761 via structure types (#511): the "Via Features" type of a via in  }
+{ Altium's Properties panel. The number is the position in Altium's own     }
+{ list: 0 None, 1 Type1a, 2 Type1b, 3 Type2a, 4 Type2b, 5 Type3a, 6 Type3b,  }
+{ 7 Type4a, 8 Type4b, 9 Type5, 10 Type6a, 11 Type6b, 12 Type7 (checked on   }
+{ AD 26.12 against vias set by hand in the panel). A via never given a     }
+{ type, and one set to None, has no structure object at all: both are 0.   }
+{ Altium builds a typed via's feature list (tenting, covering, plugging,   }
+{ filling, capping) from the number itself.                                }
+{..............................................................................}
+
+{ The short name of a type number ('none', 'type1a' .. 'type7'), '' outside }
+{ 0 .. 12.                                                                  }
+Function ViaStructureName(N : Integer) : String;
+Begin
+    Result := '';
+    If N = 0 Then Result := 'none'
+    Else If N = 1 Then Result := 'type1a'
+    Else If N = 2 Then Result := 'type1b'
+    Else If N = 3 Then Result := 'type2a'
+    Else If N = 4 Then Result := 'type2b'
+    Else If N = 5 Then Result := 'type3a'
+    Else If N = 6 Then Result := 'type3b'
+    Else If N = 7 Then Result := 'type4a'
+    Else If N = 8 Then Result := 'type4b'
+    Else If N = 9 Then Result := 'type5'
+    Else If N = 10 Then Result := 'type6a'
+    Else If N = 11 Then Result := 'type6b'
+    Else If N = 12 Then Result := 'type7';
+End;
+
+{ What a type number does, in the words of Altium's list. }
+Function ViaStructureLabel(N : Integer) : String;
+Begin
+    Result := '';
+    If N = 0 Then Result := 'None'
+    Else If (N = 1) Or (N = 2) Then Result := 'Tenting'
+    Else If (N = 3) Or (N = 4) Then Result := 'Tenting & Covering'
+    Else If (N = 5) Or (N = 6) Then Result := 'Plugging'
+    Else If (N = 7) Or (N = 8) Then Result := 'Plugging & Covering'
+    Else If N = 9 Then Result := 'Filling'
+    Else If (N = 10) Or (N = 11) Then Result := 'Filling & Covering'
+    Else If N = 12 Then Result := 'Filling & Capping';
+End;
+
+{ A type as a caller writes it: the number (0 .. 12) or a name, case,      }
+{ spaces, '-' and '_' ignored, the 'type' prefix optional ('Type3a',        }
+{ 'type 3a', '3a', 'none'). A bare number is always the NUMBER, so '5' is   }
+{ Type3a and 'type5' is 9. -1 for anything else.                           }
+Function ViaStructureCode(S : String) : Integer;
+Var
+    T, Ch : String;
+    I, N : Integer;
+    AllDigits : Boolean;
+Begin
+    Result := -1;
+    T := LowerCase(Trim(S));
+    T := StringReplace(T, ' ', '', -1);
+    T := StringReplace(T, '-', '', -1);
+    T := StringReplace(T, '_', '', -1);
+    If T = '' Then Exit;
+    AllDigits := True;
+    For I := 1 To Length(T) Do
+    Begin
+        Ch := Copy(T, I, 1);
+        If (Ch < '0') Or (Ch > '9') Then AllDigits := False;
+    End;
+    If AllDigits Then
+    Begin
+        { At most two digits before StrToInt, which raises past 32 bits. }
+        If Length(T) > 2 Then Exit;
+        N := StrToInt(T);
+        If N <= 12 Then Result := N;
+        Exit;
+    End;
+    If T = 'none' Then
+    Begin
+        Result := 0;
+        Exit;
+    End;
+    If Copy(T, 1, 4) = 'type' Then T := Copy(T, 5, Length(T));
+    For N := 1 To 12 Do
+        If Copy(ViaStructureName(N), 5, 2) = T Then Result := N;
+End;
+
+{ A via's type number, 0 when it has no structure object, -1 when this     }
+{ build cannot read it. Read through the structure object, the members     }
+{ pcb.via_structures has always used.                                     }
+Function ViaStructureOf(Via : IPCB_Via) : Integer;
+Var
+    VS : IPCB_ViaStructure;
+    Code : Integer;
+Begin
+    Result := -1;
+    { Library via reads ask this on any Altium. Where a version lacks the  }
+    { member, asking stops the script, so an older one answers unreadable. }
+    Code := AltiumVersionCode(0);
+    If (Code > 0) And (Code < 2500) Then Exit;
+    VS := Nil;
+    Try VS := Via.ViaStructure; Except Exit; End;
+    If VS = Nil Then
+        Result := 0
+    Else
+        Try Result := VS.StructureType; Except Result := -1; End;
+End;
+
+{ Writes a type number (0 .. 12) to a via and reads it back; True when it   }
+{ holds. The caller brackets it in BeginModify / EndModify.               }
+Function ViaStructureSet(Via : IPCB_Via; N : Integer) : Boolean;
+Begin
+    Result := False;
+    { The write has run on AD 26 only. An undeclared member stops the      }
+    { script past any Try, so an older Altium is not asked.                }
+    If AltiumVersionCode(0) < 2600 Then Exit;
+    Try Via.ViaStructureType := N; Except Exit; End;
+    Result := ViaStructureOf(Via) = N;
+End;
+
+{ The JSON fields of a type number: structure_type, structure (the short   }
+{ name) and structure_label (Altium's words); null for an unreadable type.  }
+Function ViaStructureFields(N : Integer) : String;
+Begin
+    If (N < 0) Or (N > 12) Then
+        Result := '"structure_type":null,"structure":null,"structure_label":null'
+    Else
+        Result := '"structure_type":' + IntToStr(N)
+            + ',"structure":"' + ViaStructureName(N) + '"'
+            + ',"structure_label":"' + ViaStructureLabel(N) + '"';
+End;
+
 Function IsIntStr(S : String) : Boolean;
 Var
     I, StartPos : Integer;
@@ -6133,7 +6284,15 @@ Begin
     { A plane's net lives on its split-plane regions as well as on the   }
     { layer; nothing could read them to see which net a plane carries.   }
     Else If N = 'splitplaneobject' Then Result := eSplitPlaneObject
-    Else If N = 'splitplane'     Then Result := eSplitPlaneObject;
+    Else If N = 'splitplane'     Then Result := eSplitPlaneObject
+    { An embedded board array (pcb_place_embedded_board): read, change and }
+    { remove it like any other board object (#503). The name starts with  }
+    { an e of its own, which NormalizeTypeName drops like the Altium e: the }
+    { bare spellings arrive as mbeddedboard (the ellipse trap, #76).       }
+    Else If N = 'embeddedboardobject' Then Result := eEmbeddedBoardObject
+    Else If N = 'embeddedboard'  Then Result := eEmbeddedBoardObject
+    Else If N = 'mbeddedboardobject' Then Result := eEmbeddedBoardObject
+    Else If N = 'mbeddedboard'   Then Result := eEmbeddedBoardObject;
 End;
 
 { What the refusal should have said. Listed from the resolver above so the
@@ -6144,7 +6303,8 @@ Begin
     Result := 'eTrackObject, ePadObject, eViaObject, eComponentObject, '
             + 'eArcObject, eFillObject, eTextObject, ePolyObject, '
             + 'eRegionObject, eRuleObject, eDimensionObject, '
-            + 'eComponentBodyObject, eConnectionObject, eSplitPlaneObject';
+            + 'eComponentBodyObject, eConnectionObject, eSplitPlaneObject, '
+            + 'eEmbeddedBoardObject';
 End;
 
 { Inverse of ObjectTypeFromStringPCB. Written here, next to it, so the
@@ -6178,6 +6338,7 @@ Begin
     Else If Id = eDimensionObject    Then Result := 'dimension'
     Else If Id = eConnectionObject   Then Result := 'connection'
     Else If Id = eSplitPlaneObject   Then Result := 'split_plane'
+    Else If Id = eEmbeddedBoardObject Then Result := 'embedded_board'
     Else Result := 'objectid_' + IntToStr(Id);
 End;
 
@@ -8020,6 +8181,274 @@ Begin
               + VfField(Rec, 2) + Chr(9) + VfField(Rec, 3) + Chr(9) + VfField(Rec, 4);
 End;
 
+{ A schematic or board component's Component Type by the name obj_modify }
+{ takes, '' if unknown. Here, ahead of the PCB and schematic units.        }
+Function ComponentKindName(Kind : Integer) : String;
+Begin
+    Result := '';
+    If Kind = eComponentKind_Standard Then Result := 'standard'
+    Else If Kind = eComponentKind_Mechanical Then Result := 'mechanical'
+    Else If Kind = eComponentKind_Graphical Then Result := 'graphical'
+    Else If Kind = eComponentKind_NetTie_BOM Then Result := 'net_tie_bom'
+    Else If Kind = eComponentKind_NetTie_NoBOM Then Result := 'net_tie_no_bom'
+    Else If Kind = eComponentKind_Standard_NoBOM Then Result := 'standard_no_bom'
+    Else If Kind = eComponentKind_Jumper Then Result := 'jumper';
+End;
+
+{ The Component Type a name stands for, -1 for a name that is none. }
+Function ComponentKindOf(Name : String) : Integer;
+Var
+    N : String;
+Begin
+    N := LowerCase(Trim(Name));
+    Result := -1;
+    If N = 'standard' Then Result := eComponentKind_Standard
+    Else If N = 'mechanical' Then Result := eComponentKind_Mechanical
+    Else If N = 'graphical' Then Result := eComponentKind_Graphical
+    Else If N = 'net_tie_bom' Then Result := eComponentKind_NetTie_BOM
+    Else If N = 'net_tie_no_bom' Then Result := eComponentKind_NetTie_NoBOM
+    Else If N = 'standard_no_bom' Then Result := eComponentKind_Standard_NoBOM
+    Else If N = 'jumper' Then Result := eComponentKind_Jumper;
+End;
+
+{ Normalize a schematic TCoordRect into ordered mil bounds. Returns False when  }
+{ the box is degenerate (zero width and zero height, e.g. an unmeasured label). }
+Function SchNormalizeRectMils(BR : TCoordRect; Var X1, Y1, X2, Y2 : Double) : Boolean;
+Var
+    Tmp : Double;
+Begin
+    X1 := CoordToMilsF(BR.X1);
+    Y1 := CoordToMilsF(BR.Y1);
+    X2 := CoordToMilsF(BR.X2);
+    Y2 := CoordToMilsF(BR.Y2);
+    If X2 < X1 Then
+    Begin
+        Tmp := X1;
+        X1 := X2;
+        X2 := Tmp;
+    End;
+    If Y2 < Y1 Then
+    Begin
+        Tmp := Y1;
+        Y1 := Y2;
+        Y2 := Tmp;
+    End;
+    Result := (X2 > X1) Or (Y2 > Y1);
+End;
+
+{ Strip delimiters used by VisibleLabels so parameter text cannot break parsing. }
+Function SchSanitizeLabelToken(S : String; StripColon : Boolean) : String;
+Var
+    I : Integer;
+    Ch : String;
+Begin
+    Result := '';
+    For I := 1 To Length(S) Do
+    Begin
+        Ch := Copy(S, I, 1);
+        If (Ch = '|') Or (Ch = '@') Or (Ch = Chr(13)) Or (Ch = Chr(10))
+            Or (StripColon And (Ch = ':')) Then
+            Result := Result + ' '
+        Else
+            Result := Result + Ch;
+    End;
+    Result := Trim(Result);
+End;
+
+{ Record one visible schematic label box into the union bbox, JSON array, and  }
+{ compact VisibleLabels pipe-separated string.                                 }
+Procedure SchAppendVisibleLabelBox(KindName, LabelText : String; BR : TCoordRect;
+    Var HasVis : Boolean; Var VX1, VY1, VX2, VY2 : Double;
+    Var LabelsJson, LabelsStr : String);
+Var
+    LX1, LY1, LX2, LY2 : Double;
+    Entry, CleanName, CleanText : String;
+Begin
+    If Trim(LabelText) = '' Then Exit;
+    If Not SchNormalizeRectMils(BR, LX1, LY1, LX2, LY2) Then Exit;
+    If Not HasVis Then
+    Begin
+        VX1 := LX1;
+        VY1 := LY1;
+        VX2 := LX2;
+        VY2 := LY2;
+        HasVis := True;
+    End
+    Else
+    Begin
+        If LX1 < VX1 Then VX1 := LX1;
+        If LY1 < VY1 Then VY1 := LY1;
+        If LX2 > VX2 Then VX2 := LX2;
+        If LY2 > VY2 Then VY2 := LY2;
+    End;
+    Entry := '{"name":"' + EscapeJsonString(KindName)
+        + '","text":"' + EscapeJsonString(LabelText)
+        + '","x1":' + FloatToJsonStr(LX1)
+        + ',"y1":' + FloatToJsonStr(LY1)
+        + ',"x2":' + FloatToJsonStr(LX2)
+        + ',"y2":' + FloatToJsonStr(LY2) + '}';
+    If LabelsJson <> '' Then LabelsJson := LabelsJson + ',';
+    LabelsJson := LabelsJson + Entry;
+
+    CleanName := SchSanitizeLabelToken(KindName, True);
+    CleanText := SchSanitizeLabelToken(LabelText, False);
+    If CleanName = '' Then CleanName := 'Parameter';
+    If CleanText <> '' Then
+    Begin
+        If LabelsStr <> '' Then LabelsStr := LabelsStr + '|';
+        LabelsStr := LabelsStr + CleanName + ':' + CleanText + '@'
+            + FloatToJsonStr(LX1) + ',' + FloatToJsonStr(LY1) + ','
+            + FloatToJsonStr(LX2) + ',' + FloatToJsonStr(LY2);
+    End;
+End;
+
+{ Walk a schematic component's body bounding box plus its visible Designator,  }
+{ Comment and Parameter bounding boxes. ISch_Component.BoundingRectangle only  }
+{ covers symbol graphics and pins, excluding Designator, Comment and visible   }
+{ child parameters.                                                            }
+Procedure SchCollectComponentVisuals(Comp : ISch_Component;
+    Var HasBody : Boolean; Var BX1, BY1, BX2, BY2 : Double;
+    Var HasVis : Boolean; Var VX1, VY1, VX2, VY2 : Double;
+    Var LabelsJson, LabelsStr : String);
+Var
+    BR : TCoordRect;
+    Desig, Comm, Param : ISch_Parameter;
+    ParamIter : ISch_Iterator;
+    IsHid, SeenComment : Boolean;
+    PName, PText : String;
+Begin
+    HasBody := False;
+    HasVis := False;
+    BX1 := 0; BY1 := 0; BX2 := 0; BY2 := 0;
+    VX1 := 0; VY1 := 0; VX2 := 0; VY2 := 0;
+    LabelsJson := '';
+    LabelsStr := '';
+    If Comp = Nil Then Exit;
+
+    Try
+        BR := Comp.BoundingRectangle;
+        If SchNormalizeRectMils(BR, BX1, BY1, BX2, BY2) Then
+        Begin
+            HasBody := True;
+            VX1 := BX1; VY1 := BY1; VX2 := BX2; VY2 := BY2;
+            HasVis := True;
+        End;
+    Except End;
+
+    { Designator }
+    Desig := Nil;
+    Try Desig := Comp.Designator; Except Desig := Nil; End;
+    If Desig <> Nil Then
+    Begin
+        IsHid := False;
+        PText := '';
+        Try IsHid := Desig.IsHidden; Except IsHid := False; End;
+        Try PText := Desig.Text; Except PText := ''; End;
+        If (Not IsHid) And (Trim(PText) <> '') Then
+        Begin
+            Try
+                BR := Desig.BoundingRectangle;
+                SchAppendVisibleLabelBox('Designator', PText, BR,
+                    HasVis, VX1, VY1, VX2, VY2, LabelsJson, LabelsStr);
+            Except End;
+        End;
+    End;
+
+    { Comment }
+    SeenComment := False;
+    Comm := Nil;
+    Try Comm := Comp.Comment; Except Comm := Nil; End;
+    If Comm <> Nil Then
+    Begin
+        SeenComment := True;
+        IsHid := False;
+        PText := '';
+        Try IsHid := Comm.IsHidden; Except IsHid := False; End;
+        Try PText := Comm.Text; Except PText := ''; End;
+        If (Not IsHid) And (Trim(PText) <> '') Then
+        Begin
+            Try
+                BR := Comm.BoundingRectangle;
+                SchAppendVisibleLabelBox('Comment', PText, BR,
+                    HasVis, VX1, VY1, VX2, VY2, LabelsJson, LabelsStr);
+            Except End;
+        End;
+    End;
+
+    { Other visible child parameters (skip Comment if already inspected above) }
+    ParamIter := Nil;
+    Try ParamIter := Comp.SchIterator_Create; Except ParamIter := Nil; End;
+    If ParamIter <> Nil Then
+    Begin
+        Try
+            ParamIter.AddFilter_ObjectSet(MkSet(eParameter));
+            ParamIter.SetState_IterationDepth(eIterateFirstLevel);
+            Param := ParamIter.FirstSchObject;
+            While Param <> Nil Do
+            Begin
+                IsHid := False;
+                PName := '';
+                PText := '';
+                Try IsHid := Param.IsHidden; Except IsHid := False; End;
+                Try PName := Param.Name; Except PName := ''; End;
+                Try PText := Param.Text; Except PText := ''; End;
+                If (Not IsHid) And (Trim(PText) <> '')
+                    And (Not (SeenComment And SameText(PName, 'Comment'))) Then
+                Begin
+                    If Trim(PName) = '' Then PName := 'Parameter';
+                    Try
+                        BR := Param.BoundingRectangle;
+                        SchAppendVisibleLabelBox(PName, PText, BR,
+                            HasVis, VX1, VY1, VX2, VY2, LabelsJson, LabelsStr);
+                    Except End;
+                End;
+                Param := ParamIter.NextSchObject;
+            End;
+        Finally
+            Comp.SchIterator_Destroy(ParamIter);
+        End;
+    End;
+End;
+
+{ Return JSON fields (without outer braces) describing a placed component's    }
+{ full visual bbox (body + visible labels), symbol-only body_bbox, and         }
+{ per-label visible_labels array. Empty string when no bounds could be read.   }
+Function SchComponentBBoxFieldsJson(Comp : ISch_Component) : String;
+Var
+    HasBody, HasVis : Boolean;
+    BX1, BY1, BX2, BY2, VX1, VY1, VX2, VY2 : Double;
+    LabelsJson, LabelsStr : String;
+Begin
+    Result := '';
+    SchCollectComponentVisuals(Comp, HasBody, BX1, BY1, BX2, BY2,
+        HasVis, VX1, VY1, VX2, VY2, LabelsJson, LabelsStr);
+    If (Not HasBody) And (Not HasVis) Then Exit;
+    Result := '"bbox":{"x1":' + FloatToJsonStr(VX1)
+        + ',"y1":' + FloatToJsonStr(VY1)
+        + ',"x2":' + FloatToJsonStr(VX2)
+        + ',"y2":' + FloatToJsonStr(VY2)
+        + ',"width":' + FloatToJsonStr(VX2 - VX1)
+        + ',"height":' + FloatToJsonStr(VY2 - VY1) + '}';
+    If HasBody Then
+        Result := Result + ',"body_bbox":{"x1":' + FloatToJsonStr(BX1)
+            + ',"y1":' + FloatToJsonStr(BY1)
+            + ',"x2":' + FloatToJsonStr(BX2)
+            + ',"y2":' + FloatToJsonStr(BY2) + '}';
+    Result := Result + ',"visible_labels":[' + LabelsJson + ']';
+End;
+
+{ Compact pipe-separated visible label rectangles for obj_query VisibleLabels. }
+Function SchComponentVisibleLabelsStr(Comp : ISch_Component) : String;
+Var
+    HasBody, HasVis : Boolean;
+    BX1, BY1, BX2, BY2, VX1, VY1, VX2, VY2 : Double;
+    LabelsJson, LabelsStr : String;
+Begin
+    SchCollectComponentVisuals(Comp, HasBody, BX1, BY1, BX2, BY2,
+        HasVis, VX1, VY1, VX2, VY2, LabelsJson, LabelsStr);
+    Result := LabelsStr;
+End;
+
 { install-scripts writes the hash of this file into the deployed copy. }
 Function UnitStamp_Utils(Dummy : Integer) : String;
 Begin
@@ -8858,7 +9287,18 @@ Begin
           only became the better answer once app_click_menu existed:
           it drives the real menu bar, so it reaches the arbitrary
           paths this branch was invented to guess at, and says what
-          the menu actually contained when an item is missing. }
+          the menu actually contained when an item is missing.
+
+          app_run_menu looks the path up in the installed menus next,
+          so for it a miss here is a step, not a failure: asked with
+          unmapped_ok, it is answered as one and the log shows no
+          error for a command that then runs. }
+        If ExtractJsonValue(Params, 'unmapped_ok') = 'true' Then
+        Begin
+            Result := BuildSuccessResponse(RequestId,
+                '{"mapped":false,"menu_path":"' + EscapeJsonString(MenuPath) + '"}');
+            Exit;
+        End;
         Result := BuildErrorResponse(RequestId, 'UNMAPPED_MENU_PATH',
             'This path is not one the bridge maps to a process, and the '
             + 'old fallback that guessed a MenuID from it was measured '
@@ -10923,6 +11363,79 @@ Begin
     End;
 End;
 
+{ The board projects a project lists, '|' separated ('' when it lists none:  }
+{ only a multi-board project does).                                         }
+Function BoardProjectsOf(Project : IProject) : String;
+Var
+    I : Integer;
+    Doc : IDocument;
+Begin
+    Result := '';
+    If Project = Nil Then Exit;
+    For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+    Begin
+        Doc := Project.DM_LogicalDocuments(I);
+        If Doc = Nil Then Continue;
+        If Doc.DM_DocumentKind <> 'PcbProject' Then Continue;
+        If Result <> '' Then Result := Result + '|';
+        Result := Result + Doc.DM_FullPath;
+    End;
+End;
+
+{ The projects Altium closes together with TargetPath: a multi-board        }
+{ project closes its boards, and a board closes the multi-board project      }
+{ that lists it, with that project's other boards. '|' separated, with a    }
+{ leading and a trailing '|' and upper-cased, for a Pos test.              }
+Function ProjectsClosedWith(Workspace : IWorkspace; TargetPath : String) : String;
+Var
+    I : Integer;
+    Proj : IProject;
+    Boards : String;
+Begin
+    Result := '|';
+    For I := 0 To Workspace.DM_ProjectCount - 1 Do
+    Begin
+        Proj := Workspace.DM_Projects(I);
+        If Proj = Nil Then Continue;
+        Boards := BoardProjectsOf(Proj);
+        If Boards = '' Then Continue;
+        If SameText(Proj.DM_ProjectFullPath, TargetPath)
+            Or (Pos('|' + UpperCase(TargetPath) + '|', '|' + UpperCase(Boards) + '|') > 0) Then
+            Result := Result + UpperCase(Proj.DM_ProjectFullPath) + '|' + UpperCase(Boards) + '|';
+    End;
+End;
+
+{ The '|' separated paths of List that are, or are not, in Linked (as      }
+{ ProjectsClosedWith gives it).                                             }
+Function PathsLinked(List, Linked : String; Wanted : Boolean) : String;
+Var
+    Remaining, P : String;
+    At : Integer;
+Begin
+    Result := '';
+    Remaining := List;
+    While Remaining <> '' Do
+    Begin
+        At := Pos('|', Remaining);
+        If At > 0 Then
+        Begin
+            P := Copy(Remaining, 1, At - 1);
+            Remaining := Copy(Remaining, At + 1, Length(Remaining));
+        End
+        Else
+        Begin
+            P := Remaining;
+            Remaining := '';
+        End;
+        If P = '' Then Continue;
+        If (Pos('|' + UpperCase(P) + '|', Linked) > 0) = Wanted Then
+        Begin
+            If Result <> '' Then Result := Result + '|';
+            Result := Result + P;
+        End;
+    End;
+End;
+
 Function Proj_Save(Params : String; RequestId : String) : String;
 Var
     ProjectPath : String;
@@ -10946,6 +11459,7 @@ Begin
             { scratch project wrote every dirty document in the workspace,    }
             { client projects included. app_save_all is the tool for that,    }
             { and its name says so.                                           }
+            SavePassSeen := '';
             SaveProjectMembers(Project);
             { The project file too: its document list changes without the }
             { modified flag, so SaveProjectMembers alone left it unwritten. }
@@ -10977,7 +11491,7 @@ End;
 Function Proj_Close(Params : String; RequestId : String) : String;
 Var
     ProjectPath, Discarded, StillDirty, More, Unwritten, MemberPaths : String;
-    ClosedInstead, BeforeClose, Why : String;
+    ClosedInstead, BeforeClose, Why, Linked, ClosedWith : String;
     SaveFirst, Closed, NoneLoaded : Boolean;
     Attempts : Integer;
     Workspace : IWorkspace;
@@ -11020,7 +11534,14 @@ Begin
             Unwritten := '';
             If SaveFirst Then
             Begin
+                { A fresh pass: a document written by an earlier save in this }
+                { session was skipped as already seen, and Altium then asked  }
+                { about it on close. The project file is written as proj_save }
+                { writes it: a variant change leaves Altium's modified flag   }
+                { unset, so the close asked about the project too.            }
+                SavePassSeen := '';
                 SaveProjectMembers(Project);
+                SaveProjectFile(Project);
                 Unwritten := UnwrittenProjectMembers(Project);
             End
             Else
@@ -11057,6 +11578,8 @@ Begin
             Attempts := 0;
             Closed := False;
             ClosedInstead := '';
+            ClosedWith := '';
+            Linked := ProjectsClosedWith(Workspace, ProjectPath);
             While (Not Closed) And (Attempts < 2) Do
             Begin
                 { CloseObject closes the FOCUSED project, whatever FileName  }
@@ -11073,6 +11596,9 @@ Begin
                 Closed := FindProjectByPath(Workspace, ProjectPath) = Nil;
                 ClosedInstead := PathsGoneOtherThan(BeforeClose,
                     OpenProjectPaths(Workspace), ProjectPath);
+                { Boards of a multi-board design close with it: expected.   }
+                ClosedWith := PathsLinked(ClosedInstead, Linked, True);
+                ClosedInstead := PathsLinked(ClosedInstead, Linked, False);
                 { Never retry after something else closed. The retry is what }
                 { turned one wrong close into two.                            }
                 If ClosedInstead <> '' Then Break;
@@ -11101,6 +11627,7 @@ Begin
                     + ',"not_shown_written":' + PipePathsToJsonArray(Unwritten)
                     + ',"discarded":' + PipePathsToJsonArray(Discarded)
                     + ',"attempts":' + IntToStr(Attempts)
+                    + ',"closed_with":' + PipePathsToJsonArray(ClosedWith)
                     + ',"closed_instead":[]}')
             Else
             Begin
@@ -11119,6 +11646,7 @@ Begin
                     + ',"project_path":"' + EscapeJsonString(ProjectPath) + '"'
                     + ',"discarded":' + PipePathsToJsonArray(Discarded)
                     + ',"attempts":' + IntToStr(Attempts)
+                    + ',"closed_with":' + PipePathsToJsonArray(ClosedWith)
                     + ',"closed_instead":' + PipePathsToJsonArray(ClosedInstead)
                     + ',"reason":"' + Why + '"}');
             End;
@@ -11175,14 +11703,34 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace available');
 End;
 
+{ ADD A DOCUMENT TO A PROJECT. The project's own list is read after the   }
+{ add, and the reply says success only when it names the file. Before,   }
+{ a call with no document_path, or one Altium did not take, answered        }
+{ success and saved the project with nothing added. The path must be full  }
+{ (EnsurePathProblem, the rule of target_document): the read-back compares  }
+{ full paths, and how Altium resolves a relative one was never measured.    }
+{ A file the project already lists is not added a second time (#490).       }
 Function Proj_AddDocument(Params : String; RequestId : String) : String;
 Var
-    ProjectPath, DocumentPath : String;
+    ProjectPath, DocumentPath, Why : String;
     Workspace : IWorkspace;
     Project : IProject;
 Begin
     ProjectPath := ExtractJsonValue(Params, 'project_path');
-    DocumentPath := ExtractJsonValue(Params, 'document_path');
+    DocumentPath := Trim(ExtractJsonValue(Params, 'document_path'));
+    If DocumentPath = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM',
+            'document_path is required: the full path of the file to add. Nothing was added.');
+        Exit;
+    End;
+    Why := EnsurePathProblem(DocumentPath, False);
+    If Why <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM', 'document_path ' + DocumentPath
+            + ': ' + Why + '. Name the file by its full absolute path. Nothing was added.');
+        Exit;
+    End;
 
     Workspace := GetWorkspace;
     If Workspace <> Nil Then
@@ -11194,15 +11742,29 @@ Begin
 
         If Project <> Nil Then
         Begin
+            If EnsureMember(Project, DocumentPath) Then
+            Begin
+                Result := BuildSuccessResponse(RequestId, '{"success":true,"added":false,'
+                    + '"already_listed":true,"project_saved":false}');
+                Exit;
+            End;
             Project.DM_AddSourceDocument(DocumentPath);
+            If Not EnsureMember(Project, DocumentPath) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'NOT_ADDED', DocumentPath
+                    + ' is not in the project''s document list after the add, so the'
+                    + ' project was not saved.');
+                Exit;
+            End;
             { Written now, or the add is gone after a reopen. save_project   }
             { false keeps it in memory only, for a document that is taken    }
             { out again before anything is saved.                            }
             If LowerCase(ExtractJsonValue(Params, 'save_project')) = 'false' Then
-                Result := BuildSuccessResponse(RequestId, '{"success":true,"project_saved":false}')
+                Result := BuildSuccessResponse(RequestId,
+                    '{"success":true,"added":true,"project_saved":false}')
             Else
-                Result := BuildSuccessResponse(RequestId, '{"success":true,"project_saved":'
-                    + BoolToJsonStr(SaveProjectFile(Project)) + '}');
+                Result := BuildSuccessResponse(RequestId, '{"success":true,"added":true,'
+                    + '"project_saved":' + BoolToJsonStr(SaveProjectFile(Project)) + '}');
         End
         Else
             Result := BuildErrorResponse(RequestId, 'PROJECT_NOT_FOUND', 'Project not found');
@@ -11220,6 +11782,14 @@ End;
 { deleted here. A copy in another folder listed nothing, because Altium      }
 { lists only the documents whose files it finds, so the copy has to sit      }
 { beside the original.                                                       }
+{                                                                             }
+{ THE COPY'S DOCUMENTS ARE THE OPEN PROJECT'S OWN FILES, and closing the     }
+{ hidden project closes them: the sheet in front went, and its unsaved edits }
+{ with it, without a word (AD 23.3.1; a removal with save_project false, as  }
+{ the document export does for its OutJob, lost a moved object). With every  }
+{ document taken out of the hidden project first, the close left the open    }
+{ sheet loaded, modified and in front. The copy is never saved, so taking    }
+{ them out writes nothing.                                                   }
 {                                                                             }
 { ProjectFileDocumentList gives the full path of each document with a file,  }
 { each followed by a tab. Loaded is False when Altium could not load the     }
@@ -11258,6 +11828,14 @@ Begin
                         If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
                         If (DocPath <> '') And FileExists(DocPath) Then
                             List := List + DocPath + #9;
+                    End;
+                    For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do
+                    Begin
+                        DocPath := '';
+                        Doc := Hidden.DM_LogicalDocuments(I);
+                        If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+                        If DocPath <> '' Then
+                            Try Hidden.DM_RemoveSourceDocument(DocPath); Except { the close below is then as before } End;
                     End;
                     Try Workspace.DM_CloseProject(CopyPath); Except { reported by the count of open projects } End;
                 End;
@@ -12593,7 +13171,7 @@ Var
     BoardIter : IPCB_BoardIterator;
     PcbComp : IPCB_Component;
     I, J, DocCount : Integer;
-    UsePhysical, Found : Boolean;
+    UsePhysical, Found, Hit : Boolean;
     FilterWas : Boolean;
 Begin
     Designator := ExtractJsonValue(Params, 'designator');
@@ -12770,14 +13348,17 @@ Begin
                     SchObj := SchIter.FirstSchObject;
                     While SchObj <> Nil Do
                     Begin
+                        Hit := False;
                         Try
                             SchComp := SchObj;
-                            If SchComp.Designator.Text = Designator Then
-                            Begin
-                                Try SchComp.Selection := True; Except NoteWriteFailed('select the part on the sheet'); End;
-                                Break;
-                            End;
+                            Hit := SchComp.Designator.Text = Designator;
                         Except { not a component: skipped } End;
+                        { A Break inside the Try would not leave the loop. }
+                        If Hit Then
+                        Begin
+                            Try SchComp.Selection := True; Except NoteWriteFailed('select the part on the sheet'); End;
+                            Break;
+                        End;
                         SchObj := SchIter.NextSchObject;
                     End;
                 Finally
@@ -13985,6 +14566,232 @@ Begin
     Finally
         Keys.Free;
         Vals.Free;
+    End;
+End;
+
+{..............................................................................}
+{ PhysWantedRead - the designators asked for, separated by two tildes, into  }
+{ Wanted: trimmed, upper case, each once. An empty text leaves Wanted empty, }
+{ which keeps every component.                                               }
+{..............................................................................}
+Procedure PhysWantedRead(Text : String; Wanted : TStringList);
+Var
+    Remaining, One : String;
+    SepPos : Integer;
+Begin
+    Remaining := Text;
+    While Length(Remaining) > 0 Do
+    Begin
+        SepPos := Pos('~~', Remaining);
+        If SepPos = 0 Then
+        Begin
+            One := Remaining;
+            Remaining := '';
+        End
+        Else
+        Begin
+            One := Copy(Remaining, 1, SepPos - 1);
+            Remaining := Copy(Remaining, SepPos + 2, Length(Remaining));
+        End;
+        One := UpperCase(Trim(One));
+        If (One <> '') And (Wanted.IndexOf(One) < 0) Then Wanted.Add(One);
+    End;
+End;
+
+{..............................................................................}
+{ PhysHit - whether one designator of a component is among those asked for, }
+{ case ignored (Wanted never holds an empty one). A designator that is      }
+{ asked for is added to Hit (once), so the ones no component answered to    }
+{ can be named.                                                              }
+{..............................................................................}
+Function PhysHit(Wanted : TStringList; Hit : TStringList; Designator : String) : Boolean;
+Var
+    Key : String;
+Begin
+    Result := False;
+    Key := UpperCase(Trim(Designator));
+    If Wanted.IndexOf(Key) < 0 Then Exit;
+    Result := True;
+    If Hit.IndexOf(Key) < 0 Then Hit.Add(Key);
+End;
+
+{..............................................................................}
+{ PhysPinsJson - the pins of one compiled component on one physical          }
+{ document: pin number and name, the full pin name the compiler gives it,   }
+{ and the net the pin joins across the project on that copy of the sheet.   }
+{ IComponent.DM_Pins hands out INetItem, which declares all four members;   }
+{ ConnectivityEntries reads the number, name and net of these same pins and }
+{ NetContentsJson the full pin name of a net pin.                            }
+{..............................................................................}
+Function PhysPinsJson(Comp : IComponent; Var Misses : Integer) : String;
+Var
+    Pin : INetItem;
+    K, PinTotal : Integer;
+    PinNum, PinName, FullName, Net : String;
+Begin
+    Result := '';
+    PinTotal := 0;
+    Try PinTotal := Comp.DM_PinCount; Except Inc(Misses); End;
+    For K := 0 To PinTotal - 1 Do
+    Begin
+        Pin := Nil;
+        Try Pin := Comp.DM_Pins(K); Except Pin := Nil; End;
+        If Pin = Nil Then Continue;
+        PinNum := ''; PinName := ''; FullName := ''; Net := '';
+        Try PinNum := Pin.DM_PinNumber; Except Inc(Misses); End;
+        Try PinName := Pin.DM_PinName; Except Inc(Misses); End;
+        Try FullName := Pin.DM_FullPinName; Except Inc(Misses); End;
+        Try Net := Pin.DM_FlattenedNetName; Except Inc(Misses); End;
+        If Result <> '' Then Result := Result + ',';
+        Result := Result + JsonObj(JsonStr('pin', PinNum) + ','
+            + JsonStr('name', PinName) + ','
+            + JsonStr('full_name', FullName) + ','
+            + JsonStr('net', Net));
+    End;
+End;
+
+{..............................................................................}
+{ PhysComponentJson - one compiled component under every designator Altium   }
+{ gives it: physical and logical, each also in full, the calculated          }
+{ designator and the unique id, all IComponent members; with WithPins its    }
+{ pins on this physical document.                                            }
+{..............................................................................}
+Function PhysComponentJson(Comp : IComponent; Physical : String; FullPhysical : String;
+    Logical : String; FullLogical : String; WithPins : Boolean; Var Misses : Integer) : String;
+Var
+    Calculated, UniqueId, Body : String;
+Begin
+    Calculated := ''; UniqueId := '';
+    Try Calculated := Comp.DM_CalculatedDesignator; Except Inc(Misses); End;
+    Try UniqueId := Comp.DM_UniqueId; Except Inc(Misses); End;
+    Body := JsonStr('physical', Physical) + ','
+        + JsonStr('full_physical', FullPhysical) + ','
+        + JsonStr('logical', Logical) + ','
+        + JsonStr('full_logical', FullLogical) + ','
+        + JsonStr('calculated', Calculated) + ','
+        + JsonStr('unique_id', UniqueId);
+    If WithPins Then
+        Body := Body + ',' + JsonRaw('pins', '[' + PhysPinsJson(Comp, Misses) + ']');
+    Result := JsonObj(Body);
+End;
+
+{..............................................................................}
+{ Proj_GetPhysicalDesignators - every compiled component of a project under  }
+{ the designators Altium gives it on each sheet instance. After a compile    }
+{ the project holds one physical document per sheet, and one per channel of }
+{ a repeated sheet (as Proj_GetChannels lists them); each carries its own    }
+{ components, so a part of a repeated sheet is listed once per channel with  }
+{ the physical designator of that channel. Each document gives its instance }
+{ name and path, channel index and prefix and the sheet file. A project not }
+{ compiled to physical documents falls back to its logical ones, as         }
+{ GetCompiledDocs does; physical_documents says which.                      }
+{ Params: project_path (optional), designators (optional, separated by two  }
+{ tildes: only the components that answer to one of them by any of their    }
+{ four designators, case ignored; documents left with none are left out),   }
+{ pins (true: each component with its pins and their nets on that copy).    }
+{..............................................................................}
+Function Proj_GetPhysicalDesignators(Params : String; RequestId : String) : String;
+Var
+    Workspace : IWorkspace;
+    Project : IProject;
+    Doc : IDocument;
+    Comp : IComponent;
+    ProjectPath, PinsText, ProjectFile, Kind, Items, Comps, NotFound : String;
+    Sheet, Instance, InstancePath, Prefix : String;
+    Physical, FullPhysical, Logical, FullLogical : String;
+    I, J, DocCount, CompTotal, ChanIdx, Listed, Documents, Misses : Integer;
+    UsePhysical, WithPins, ByPhysical, ByFullPhysical, ByLogical, ByFullLogical : Boolean;
+    Wanted, Hit : TStringList;
+Begin
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    PinsText := LowerCase(Trim(ExtractJsonValue(Params, 'pins')));
+    WithPins := (PinsText = 'true') Or (PinsText = '1');
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace'); Exit; End;
+    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
+    Else Project := Workspace.DM_FocusedProject;
+    If Project = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found'); Exit; End;
+    SmartCompile(Project);
+    Misses := 0;
+    Listed := 0;
+    Documents := 0;
+    Items := '';
+    ProjectFile := '';
+    Try ProjectFile := Project.DM_ProjectFullPath; Except Inc(Misses); End;
+    Wanted := TStringList.Create;
+    Hit := TStringList.Create;
+    Try
+        PhysWantedRead(ExtractJsonValue(Params, 'designators'), Wanted);
+        GetCompiledDocs(Project, DocCount, UsePhysical);
+        For I := 0 To DocCount - 1 Do
+        Begin
+            Doc := GetCompiledDoc(Project, I, UsePhysical);
+            If Doc = Nil Then Continue;
+            Kind := '';
+            Try Kind := UpperCase(Doc.DM_DocumentKind); Except End;
+            If Kind <> 'SCH' Then Continue;
+            Comps := '';
+            CompTotal := 0;
+            Try CompTotal := Doc.DM_ComponentCount; Except Inc(Misses); End;
+            For J := 0 To CompTotal - 1 Do
+            Begin
+                Comp := Nil;
+                Try Comp := Doc.DM_Components(J); Except Comp := Nil; End;
+                If Comp = Nil Then Continue;
+                Physical := ''; FullPhysical := ''; Logical := ''; FullLogical := '';
+                Try Physical := Comp.DM_PhysicalDesignator; Except Inc(Misses); End;
+                Try FullPhysical := Comp.DM_FullPhysicalDesignator; Except Inc(Misses); End;
+                Try Logical := Comp.DM_LogicalDesignator; Except Inc(Misses); End;
+                Try FullLogical := Comp.DM_FullLogicalDesignator; Except Inc(Misses); End;
+                If Wanted.Count > 0 Then
+                Begin
+                    { Each of the four asked separately, so every designator }
+                    { asked for that a component answers to is recorded.     }
+                    ByPhysical := PhysHit(Wanted, Hit, Physical);
+                    ByFullPhysical := PhysHit(Wanted, Hit, FullPhysical);
+                    ByLogical := PhysHit(Wanted, Hit, Logical);
+                    ByFullLogical := PhysHit(Wanted, Hit, FullLogical);
+                    If Not (ByPhysical Or ByFullPhysical Or ByLogical Or ByFullLogical) Then Continue;
+                End;
+                If Comps <> '' Then Comps := Comps + ',';
+                Comps := Comps + PhysComponentJson(Comp, Physical, FullPhysical,
+                    Logical, FullLogical, WithPins, Misses);
+                Inc(Listed);
+            End;
+            If (Wanted.Count > 0) And (Comps = '') Then Continue;
+            Sheet := ''; Instance := ''; InstancePath := ''; Prefix := ''; ChanIdx := -1;
+            Try Sheet := Doc.DM_FileName; Except Inc(Misses); End;
+            Try Instance := Doc.DM_PhysicalInstanceName; Except Inc(Misses); End;
+            Try InstancePath := Doc.DM_PhysicalInstancePath; Except Inc(Misses); End;
+            Try Prefix := Doc.DM_ChannelPrefix; Except Inc(Misses); End;
+            Try ChanIdx := Doc.DM_ChannelIndex; Except Inc(Misses); End;
+            If Items <> '' Then Items := Items + ',';
+            Items := Items + JsonObj(JsonStr('instance', Instance) + ','
+                + JsonStr('instance_path', InstancePath) + ','
+                + JsonInt('channel_index', ChanIdx) + ','
+                + JsonStr('channel_prefix', Prefix) + ','
+                + JsonStr('sheet', Sheet) + ','
+                + JsonRaw('components', '[' + Comps + ']'));
+            Inc(Documents);
+        End;
+        NotFound := '';
+        For I := 0 To Wanted.Count - 1 Do
+        Begin
+            If Hit.IndexOf(Wanted.Strings[I]) >= 0 Then Continue;
+            If NotFound <> '' Then NotFound := NotFound + ',';
+            NotFound := NotFound + '"' + EscapeJsonString(Wanted.Strings[I]) + '"';
+        End;
+        Result := BuildSuccessResponse(RequestId, JsonObj(
+            JsonStr('project', ProjectFile) + ','
+            + JsonBool('physical_documents', UsePhysical) + ','
+            + JsonInt('document_count', Documents) + ','
+            + JsonInt('component_count', Listed) + ','
+            + JsonInt('read_errors', Misses) + ','
+            + JsonRaw('not_found', '[' + NotFound + ']') + ','
+            + JsonRaw('documents', '[' + Items + ']')));
+    Finally
+        Wanted.Free;
+        Hit.Free;
     End;
 End;
 
@@ -15599,8 +16406,12 @@ Begin
     { that file is written. This saves the project's own members rather   }
     { than the workspace, for the reason proj_close was changed: a        }
     { workspace-wide save can raise an Unsaved Changes prompt naming a    }
-    { project the caller never mentioned.                                 }
+    { project the caller never mentioned. The project file is written    }
+    { even when Altium does not mark it modified, which a variant change }
+    { does not.                                                          }
+    SavePassSeen := '';
     SaveProjectMembers(Project);
+    SaveProjectFile(Project);
 
     Result := BuildSuccessResponse(RequestId,
         JsonObj(
@@ -15704,207 +16515,99 @@ Begin
 End;
 
 {..............................................................................}
-{ Proj_SetComponentVariation - add, change or remove one part's entry in a    }
-{ project variant: IProjectVariant.DM_AddComponentVariation,                  }
-{ DM_RemoveComponentVariation and the IComponentVariation DM_Set* writers     }
-{ The part is found by its physical designator in the         }
-{ compiled project, and its variation by the part's unique id, the way the    }
-{ not-fitted audit reads them. The entry is read back afterwards.             }
-{ Params: variant (name or description, required), designator (required),    }
-{ kind (fitted | not_fitted | alternate | remove), alternate_part,            }
-{ project_path.                                                                }
+{ RefreshVariationDesignator - write Desig into an existing variant entry     }
+{ whose designator text is another. A part renamed after its entry was made   }
+{ keeps the old text, which the variant matrix and ERC read as another part   }
+{ (#543). Returns the old text when it was changed, else ''.                  }
 {..............................................................................}
-Function Proj_SetComponentVariation(Params : String; RequestId : String) : String;
+Function RefreshVariationDesignator(CompVar : IComponentVariation; Desig : String) : String;
 Var
-    ProjectPath, VarWanted, Desig, KindStr, AltPart, UniqueId, Before, After : String;
-    AltLib, AltRef, AltFp, LinkJson : String;
-    Link : IComponentLibraryLink;
-    Workspace : IWorkspace;
-    Project : IProject;
-    Variant, V : IProjectVariant;
-    CompVar, Other : IComponentVariation;
-    FlatDoc : IDocument;
-    Comp : IComponent;
-    I, Kind, Found : Integer;
+    Old : String;
 Begin
-    ProjectPath := ExtractJsonValue(Params, 'project_path');
-    VarWanted := ExtractJsonValue(Params, 'variant');
-    Desig := ExtractJsonValue(Params, 'designator');
-    KindStr := LowerCase(ExtractJsonValue(Params, 'kind'));
-    AltPart := ExtractJsonValue(Params, 'alternate_part');
-    AltLib := ExtractJsonValue(Params, 'alternate_library');
-    AltRef := ExtractJsonValue(Params, 'alternate_lib_ref');
-    AltFp := ExtractJsonValue(Params, 'alternate_footprint');
-    If AltRef = '' Then AltRef := AltPart;
-    If (VarWanted = '') Or (Desig = '') Then
-    Begin
-        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'variant and designator are required');
-        Exit;
-    End;
-    If KindStr = 'fitted' Then Kind := 0
-    Else If KindStr = 'not_fitted' Then Kind := 1
-    Else If KindStr = 'alternate' Then Kind := 2
-    Else If KindStr = 'remove' Then Kind := -1
-    Else
-    Begin
-        Result := BuildErrorResponse(RequestId, 'INVALID_VALUE',
-            'kind is fitted, not_fitted, alternate or remove');
-        Exit;
-    End;
-    Workspace := GetWorkspace;
-    If Workspace = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace'); Exit; End;
-    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
-    Else Project := Workspace.DM_FocusedProject;
-    If Project = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found'); Exit; End;
-    SmartCompile(Project);
-
-    Variant := Nil;
-    For I := 0 To Project.DM_ProjectVariantCount - 1 Do
-    Begin
-        V := Project.DM_ProjectVariants(I);
-        If V = Nil Then Continue;
-        If (UpperCase(V.DM_Name) = UpperCase(VarWanted))
-            Or (UpperCase(V.DM_Description) = UpperCase(VarWanted)) Then
-        Begin
-            Variant := V;
-            Break;
-        End;
-    End;
-    If Variant = Nil Then
-    Begin
-        Result := BuildErrorResponse(RequestId, 'NO_VARIANT', 'No variant named ' + VarWanted);
-        Exit;
-    End;
-
-    UniqueId := '';
-    FlatDoc := Nil;
-    Try FlatDoc := Project.DM_DocumentFlattened; Except End;
-    If FlatDoc <> Nil Then
-    Begin
-        For I := 0 To FlatDoc.DM_ComponentCount - 1 Do
-        Begin
-            Comp := Nil;
-            Try Comp := FlatDoc.DM_Components(I); Except End;
-            If Comp = Nil Then Continue;
-            If UpperCase(Comp.DM_PhysicalDesignator) = UpperCase(Desig) Then
-            Begin
-                UniqueId := Comp.DM_UniqueId;
-                Break;
-            End;
-        End;
-    End;
-    If UniqueId = '' Then
-    Begin
-        Result := BuildErrorResponse(RequestId, 'NO_COMPONENT',
-            'No part ' + Desig + ' in the compiled project');
-        Exit;
-    End;
-
-    CompVar := Nil;
-    Try CompVar := Variant.DM_FindComponentVariationByUniqueId(UniqueId); Except End;
-    Before := 'none';
-    If CompVar <> Nil Then Before := VariationKindWord(CompVar.DM_VariationKind);
-
-    If Kind = -1 Then
-    Begin
-        If CompVar <> Nil Then
-        Begin
-            Found := -1;
-            For I := 0 To Variant.DM_VariationCount - 1 Do
-            Begin
-                Other := Variant.DM_Variations(I);
-                If Other = Nil Then Continue;
-                If Other.DM_UniqueId = UniqueId Then
-                Begin
-                    Found := I;
-                    Break;
-                End;
-            End;
-            If Found >= 0 Then Variant.DM_RemoveComponentVariation(Found);
-        End;
-    End
-    Else
-    Begin
-        If CompVar = Nil Then
-        Begin
-            CompVar := Variant.DM_AddComponentVariation;
-            CompVar.DM_SetUniqueId(UniqueId);
-            CompVar.DM_SetPhysicalDesignator(Desig);
-        End;
-        CompVar.DM_SetVariationKind(Kind);
-        If AltPart <> '' Then CompVar.DM_SetAlternatePart(AltPart);
-        { The alternate's library link. Without one Altium saves the entry
-          as an alternate but loads it back as fitted. Kind 2 is a library
-          named with its extension, as an IntLib or SchLib is. }
-        If (Kind = 2) And (AltLib <> '') Then
-        Begin
-            Link := Nil;
-            Try Link := CompVar.DM_AlternateLibraryLink; Except Link := Nil; End;
-            If Link <> Nil Then
-            Begin
-                Link.DM_SetLibIdentifierKind(2);
-                Link.DM_SetLibraryIdentifier(AltLib);
-                Link.DM_SetSourceLibraryName(AltLib);
-                Link.DM_SetUseLibraryName(True);
-                Link.DM_SetSymbolReference(AltRef);
-                Link.DM_SetDesignItemID(AltRef);
-                If AltFp <> '' Then
-                Begin
-                    Link.DM_SetFootprint(AltFp);
-                    Link.DM_SetIsSameFootprint(False);
-                End
-                Else Link.DM_SetIsSameFootprint(True);
-            End;
-        End;
-    End;
-
-    CompVar := Nil;
-    Try CompVar := Variant.DM_FindComponentVariationByUniqueId(UniqueId); Except End;
-    After := 'none';
-    AltPart := '';
-    LinkJson := '{}';
-    If CompVar <> Nil Then
-    Begin
-        After := VariationKindWord(CompVar.DM_VariationKind);
-        Try AltPart := CompVar.DM_AlternatePart; Except End;
-        If CompVar.DM_VariationKind = 2 Then LinkJson := AltLinkJson(CompVar);
-    End;
-    MarkDocDirtyByPath(Project.DM_ProjectFullPath);
-    Result := BuildSuccessResponse(RequestId, JsonObj(
-        JsonStr('variant', Variant.DM_Description) + ','
-        + JsonStr('designator', Desig) + ','
-        + JsonStr('unique_id', UniqueId) + ','
-        + JsonStr('before', Before) + ','
-        + JsonStr('after', After) + ','
-        + JsonStr('alternate_part', AltPart) + ','
-        + JsonRaw('alternate_link', LinkJson) + ','
-        + JsonBool('applied', ((Kind = -1) And (After = 'none'))
-            Or ((Kind >= 0) And (After = VariationKindWord(Kind))))));
+    Result := '';
+    If (CompVar = Nil) Or (Desig = '') Then Exit;
+    Old := '';
+    Try Old := CompVar.DM_PhysicalDesignator; Except Exit; End;
+    If Old = Desig Then Exit;
+    CompVar.DM_SetPhysicalDesignator(Desig);
+    Result := Old;
 End;
 
 {..............................................................................}
-{ FlatComponentNamed - the compiled project's part with this physical         }
-{ designator, ignoring case. Nil when there is none.                           }
+{ BaseComponentUniqueId - Comp.DM_UniqueId with any '@<Variant>' suffix        }
+{ stripped. When a project variant is active and a part already has an         }
+{ alternate entry, Altium's flattened document appends '@<VariantName>' to     }
+{ DM_UniqueId; variant lookups and writes must use the base unique id so       }
+{ they update the real entry instead of inserting a duplicate.                 }
 {..............................................................................}
-Function FlatComponentNamed(Project : IProject; Desig : String) : IComponent;
+Function BaseComponentUniqueId(RawId : String) : String;
 Var
-    FlatDoc : IDocument;
-    Comp : IComponent;
-    I : Integer;
+    AtPos : Integer;
 Begin
-    Result := Nil;
-    FlatDoc := Nil;
-    Try FlatDoc := Project.DM_DocumentFlattened; Except End;
-    If FlatDoc = Nil Then Exit;
-    For I := 0 To FlatDoc.DM_ComponentCount - 1 Do
+    AtPos := Pos('@', RawId);
+    If AtPos > 0 Then Result := Copy(RawId, 1, AtPos - 1)
+    Else Result := RawId;
+End;
+
+{..............................................................................}
+{ ResolveDbLibPath - resolve a .DbLib path or bare filename to its full path   }
+{ using the project's documents and the installed/available libraries.         }
+{..............................................................................}
+Function ResolveDbLibPath(Project : IProject; LibName : String) : String;
+Var
+    Want, Candidate : String;
+    Doc : IDocument;
+    I, Cnt : Integer;
+Begin
+    Result := '';
+    If LibName = '' Then Exit;
+    If FileExists(LibName) Then
     Begin
-        Comp := Nil;
-        Try Comp := FlatDoc.DM_Components(I); Except End;
-        If Comp = Nil Then Continue;
-        If UpperCase(Comp.DM_PhysicalDesignator) = UpperCase(Desig) Then
+        Result := LibName;
+        Exit;
+    End;
+    Want := UpperCase(ExtractFileName(LibName));
+    If Project <> Nil Then
+    Begin
+        For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
         Begin
-            Result := Comp;
-            Exit;
+            Doc := Nil;
+            Try Doc := Project.DM_LogicalDocuments(I); Except End;
+            If Doc = Nil Then Continue;
+            Candidate := '';
+            Try Candidate := Doc.DM_FullPath; Except End;
+            If (Candidate <> '') And (UpperCase(ExtractFileName(Candidate)) = Want) Then
+            Begin
+                Result := Candidate;
+                Exit;
+            End;
+        End;
+    End;
+    If IntegratedLibraryManager <> Nil Then
+    Begin
+        Cnt := 0;
+        Try Cnt := IntegratedLibraryManager.AvailableLibraryCount; Except Cnt := 0; End;
+        For I := 0 To Cnt - 1 Do
+        Begin
+            Candidate := '';
+            Try Candidate := IntegratedLibraryManager.AvailableLibraryPath(I); Except End;
+            If (Candidate <> '') And (UpperCase(ExtractFileName(Candidate)) = Want) Then
+            Begin
+                Result := Candidate;
+                Exit;
+            End;
+        End;
+        Cnt := 0;
+        Try Cnt := IntegratedLibraryManager.InstalledLibraryCount; Except Cnt := 0; End;
+        For I := 0 To Cnt - 1 Do
+        Begin
+            Candidate := '';
+            Try Candidate := IntegratedLibraryManager.InstalledLibraryPath(I); Except End;
+            If (Candidate <> '') And (UpperCase(ExtractFileName(Candidate)) = Want) Then
+            Begin
+                Result := Candidate;
+                Exit;
+            End;
         End;
     End;
 End;
@@ -15958,6 +16661,282 @@ Begin
 End;
 
 {..............................................................................}
+{ Proj_SetComponentVariation - add, change or remove one part's entry in a    }
+{ project variant: IProjectVariant.DM_AddComponentVariation,                  }
+{ DM_RemoveComponentVariation and the IComponentVariation DM_Set* writers     }
+{ The part is found by its physical designator in the         }
+{ compiled project, and its variation by the part's unique id, the way the    }
+{ not-fitted audit reads them. The entry is read back afterwards.             }
+{ Params: variant (name or description, required), designator (required),    }
+{ kind (fitted | not_fitted | alternate | remove), alternate_part,            }
+{ alternate_library, alternate_db_table, alternate_lib_ref,                   }
+{ alternate_footprint, set_parameters, project_path.                          }
+{..............................................................................}
+Function Proj_SetComponentVariation(Params : String; RequestId : String) : String;
+Var
+    ProjectPath, VarWanted, Desig, KindStr, AltPart, UniqueId, Before, After : String;
+    AltLib, AltDbTable, FullDbLib, AltRef, AltFp, SetParamsStr, LinkJson : String;
+    CompDesig, WasDesig, EmptyStr, Item, PName, PValue : String;
+    Link : IComponentLibraryLink;
+    Workspace : IWorkspace;
+    Project : IProject;
+    Variant, V : IProjectVariant;
+    CompVar, Other : IComponentVariation;
+    PV : IParameterVariation;
+    SetItems : TStringList;
+    FlatDoc : IDocument;
+    Comp : IComponent;
+    I, K, EqPos, Kind, Found : Integer;
+Begin
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    VarWanted := ExtractJsonValue(Params, 'variant');
+    Desig := ExtractJsonValue(Params, 'designator');
+    KindStr := LowerCase(ExtractJsonValue(Params, 'kind'));
+    AltPart := ExtractJsonValue(Params, 'alternate_part');
+    AltLib := ExtractJsonValue(Params, 'alternate_library');
+    AltDbTable := ExtractJsonValue(Params, 'alternate_db_table');
+    AltRef := ExtractJsonValue(Params, 'alternate_lib_ref');
+    AltFp := ExtractJsonValue(Params, 'alternate_footprint');
+    SetParamsStr := ExtractJsonValue(Params, 'set_parameters');
+    If AltRef = '' Then AltRef := AltPart;
+    If (VarWanted = '') Or (Desig = '') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'variant and designator are required');
+        Exit;
+    End;
+    If KindStr = 'fitted' Then Kind := 0
+    Else If KindStr = 'not_fitted' Then Kind := 1
+    Else If KindStr = 'alternate' Then Kind := 2
+    Else If KindStr = 'remove' Then Kind := -1
+    Else
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_VALUE',
+            'kind is fitted, not_fitted, alternate or remove');
+        Exit;
+    End;
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace'); Exit; End;
+    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
+    Else Project := Workspace.DM_FocusedProject;
+    If Project = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found'); Exit; End;
+    SmartCompile(Project);
+
+    FullDbLib := '';
+    If (Kind = 2) And (AltDbTable <> '') Then
+    Begin
+        If AltLib = '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MISSING_PARAM',
+                'alternate_db_table requires alternate_library');
+            Exit;
+        End;
+        FullDbLib := ResolveDbLibPath(Project, AltLib);
+        If FullDbLib = '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'DBLIB_NOT_FOUND',
+                'Database library not found in project or installed libraries: ' + AltLib);
+            Exit;
+        End;
+    End;
+
+    Variant := Nil;
+    For I := 0 To Project.DM_ProjectVariantCount - 1 Do
+    Begin
+        V := Project.DM_ProjectVariants(I);
+        If V = Nil Then Continue;
+        If (UpperCase(V.DM_Name) = UpperCase(VarWanted))
+            Or (UpperCase(V.DM_Description) = UpperCase(VarWanted)) Then
+        Begin
+            Variant := V;
+            Break;
+        End;
+    End;
+    If Variant = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_VARIANT', 'No variant named ' + VarWanted);
+        Exit;
+    End;
+
+    UniqueId := '';
+    CompDesig := '';
+    WasDesig := '';
+    FlatDoc := Nil;
+    Try FlatDoc := Project.DM_DocumentFlattened; Except End;
+    If FlatDoc <> Nil Then
+    Begin
+        For I := 0 To FlatDoc.DM_ComponentCount - 1 Do
+        Begin
+            Comp := Nil;
+            Try Comp := FlatDoc.DM_Components(I); Except End;
+            If Comp = Nil Then Continue;
+            If UpperCase(Comp.DM_PhysicalDesignator) = UpperCase(Desig) Then
+            Begin
+                UniqueId := BaseComponentUniqueId(Comp.DM_UniqueId);
+                CompDesig := Comp.DM_PhysicalDesignator;
+                Break;
+            End;
+        End;
+    End;
+    If UniqueId = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_COMPONENT',
+            'No part ' + Desig + ' in the compiled project');
+        Exit;
+    End;
+
+    CompVar := Nil;
+    Try CompVar := Variant.DM_FindComponentVariationByUniqueId(UniqueId); Except End;
+    Before := 'none';
+    If CompVar <> Nil Then Before := VariationKindWord(CompVar.DM_VariationKind);
+
+    If Kind = -1 Then
+    Begin
+        If CompVar <> Nil Then
+        Begin
+            Found := -1;
+            For I := 0 To Variant.DM_VariationCount - 1 Do
+            Begin
+                Other := Variant.DM_Variations(I);
+                If Other = Nil Then Continue;
+                If Other.DM_UniqueId = UniqueId Then
+                Begin
+                    Found := I;
+                    Break;
+                End;
+            End;
+            If Found >= 0 Then Variant.DM_RemoveComponentVariation(Found);
+        End;
+    End
+    Else
+    Begin
+        If CompVar = Nil Then
+        Begin
+            CompVar := Variant.DM_AddComponentVariation;
+            CompVar.DM_SetUniqueId(UniqueId);
+            CompVar.DM_SetPhysicalDesignator(CompDesig);
+        End
+        Else WasDesig := RefreshVariationDesignator(CompVar, CompDesig);
+        CompVar.DM_SetVariationKind(Kind);
+        If AltPart <> '' Then CompVar.DM_SetAlternatePart(AltPart);
+        { The alternate's library link. Without one Altium saves the entry
+          as an alternate but loads it back as fitted. Kind 2 is a file
+          library (IntLib/SchLib); kind 3 is a database library (DbLib)
+          whose identifier is '<FullDbLibPath>/<TableName>'. }
+        If (Kind = 2) And (AltLib <> '') Then
+        Begin
+            Link := Nil;
+            Try Link := CompVar.DM_AlternateLibraryLink; Except Link := Nil; End;
+            If Link <> Nil Then
+            Begin
+                If AltDbTable <> '' Then
+                Begin
+                    EmptyStr := '';
+                    Link.DM_SetLibIdentifierKind(3);
+                    Link.DM_SetLibraryIdentifier(FullDbLib + '/' + AltDbTable);
+                    Link.DM_SetSourceLibraryName(ExtractFileName(FullDbLib));
+                    Link.DM_SetDatabaseTableName(AltDbTable);
+                    Link.DM_SetUseLibraryName(False);
+                    Link.DM_SetUseDBTableName(False);
+                    Link.DM_SetSymbolReference(EmptyStr);
+                    Link.DM_SetDesignItemID(AltRef);
+                End
+                Else
+                Begin
+                    Link.DM_SetLibIdentifierKind(2);
+                    Link.DM_SetLibraryIdentifier(AltLib);
+                    Link.DM_SetSourceLibraryName(AltLib);
+                    Link.DM_SetUseLibraryName(True);
+                    Link.DM_SetSymbolReference(AltRef);
+                    Link.DM_SetDesignItemID(AltRef);
+                End;
+                If AltFp <> '' Then
+                Begin
+                    Link.DM_SetFootprint(AltFp);
+                    Link.DM_SetIsSameFootprint(False);
+                End
+                Else Link.DM_SetIsSameFootprint(True);
+            End;
+        End;
+        If (Kind = 2) And (SetParamsStr <> '') Then
+        Begin
+            SetItems := TStringList.Create;
+            Try
+                SplitTildes(SetParamsStr, SetItems);
+                For I := 0 To SetItems.Count - 1 Do
+                Begin
+                    Item := SetItems[I];
+                    EqPos := Pos('=', Item);
+                    If EqPos < 2 Then Continue;
+                    PName := Copy(Item, 1, EqPos - 1);
+                    PValue := Copy(Item, EqPos + 1, Length(Item));
+                    K := ParamVariationIndex(CompVar, PName);
+                    If K >= 0 Then PV := CompVar.DM_Variations(K)
+                    Else
+                    Begin
+                        PV := CompVar.DM_AddParameterVariation;
+                        PV.DM_SetParameterName(PName);
+                    End;
+                    PV.DM_SetVariedValue(PValue);
+                End;
+            Finally
+                SetItems.Free;
+            End;
+        End;
+    End;
+
+    CompVar := Nil;
+    Try CompVar := Variant.DM_FindComponentVariationByUniqueId(UniqueId); Except End;
+    After := 'none';
+    AltPart := '';
+    LinkJson := '{}';
+    If CompVar <> Nil Then
+    Begin
+        After := VariationKindWord(CompVar.DM_VariationKind);
+        Try AltPart := CompVar.DM_AlternatePart; Except End;
+        If CompVar.DM_VariationKind = 2 Then LinkJson := AltLinkJson(CompVar);
+    End;
+    MarkDocDirtyByPath(Project.DM_ProjectFullPath);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('variant', Variant.DM_Description) + ','
+        + JsonStr('designator', CompDesig) + ','
+        + JsonStr('unique_id', UniqueId) + ','
+        + JsonStr('designator_was', WasDesig) + ','
+        + JsonStr('before', Before) + ','
+        + JsonStr('after', After) + ','
+        + JsonStr('alternate_part', AltPart) + ','
+        + JsonRaw('alternate_link', LinkJson) + ','
+        + JsonBool('applied', ((Kind = -1) And (After = 'none'))
+            Or ((Kind >= 0) And (After = VariationKindWord(Kind))))));
+End;
+
+{..............................................................................}
+{ FlatComponentNamed - the compiled project's part with this physical         }
+{ designator, ignoring case. Nil when there is none.                           }
+{..............................................................................}
+Function FlatComponentNamed(Project : IProject; Desig : String) : IComponent;
+Var
+    FlatDoc : IDocument;
+    Comp : IComponent;
+    I : Integer;
+Begin
+    Result := Nil;
+    FlatDoc := Nil;
+    Try FlatDoc := Project.DM_DocumentFlattened; Except End;
+    If FlatDoc = Nil Then Exit;
+    For I := 0 To FlatDoc.DM_ComponentCount - 1 Do
+    Begin
+        Comp := Nil;
+        Try Comp := FlatDoc.DM_Components(I); Except End;
+        If Comp = Nil Then Continue;
+        If UpperCase(Comp.DM_PhysicalDesignator) = UpperCase(Desig) Then
+        Begin
+            Result := Comp;
+            Exit;
+        End;
+    End;
+End;
+
+{..............................................................................}
 { ParamVariationsJson - a variation's parameter variations as a JSON array.  }
 {..............................................................................}
 Function ParamVariationsJson(CompVar : IComponentVariation) : String;
@@ -15989,10 +16968,12 @@ Function FindVariationFor(Variant : IProjectVariant; Comp : IComponent) : ICompo
 Var
     I : Integer;
     CV : IComponentVariation;
+    BaseId : String;
 Begin
     Result := Nil;
     CV := Nil;
-    Try CV := Variant.DM_FindComponentVariationByUniqueId(Comp.DM_UniqueId); Except CV := Nil; End;
+    BaseId := BaseComponentUniqueId(Comp.DM_UniqueId);
+    Try CV := Variant.DM_FindComponentVariationByUniqueId(BaseId); Except CV := Nil; End;
     If CV <> Nil Then
     Begin
         Result := CV;
@@ -16103,7 +17084,7 @@ End;
 Function Proj_SetParameterVariation(Params : String; RequestId : String) : String;
 Var
     ProjectPath, VarWanted, Desig, SetStr, ClearStr, Item, PName, PValue : String;
-    Unknown, Missed, Response : String;
+    Unknown, Missed, Response, WasDesig : String;
     Workspace : IWorkspace;
     Project : IProject;
     Variant : IProjectVariant;
@@ -16155,6 +17136,12 @@ Begin
         Exit;
     End;
 
+    { Only an entry found by the part's own unique id is the part's: one    }
+    { found by designator text may be the entry of a part renamed away.    }
+    WasDesig := '';
+    If (CompVar <> Nil) And (CompVar.DM_UniqueId = BaseComponentUniqueId(Comp.DM_UniqueId)) Then
+        WasDesig := RefreshVariationDesignator(CompVar, Comp.DM_PhysicalDesignator);
+
     SetItems := TStringList.Create;
     ClearItems := TStringList.Create;
     Known := TStringList.Create;
@@ -16179,7 +17166,7 @@ Begin
         If (CompVar = Nil) And (SetItems.Count > 0) Then
         Begin
             CompVar := Variant.DM_AddComponentVariation;
-            CompVar.DM_SetUniqueId(Comp.DM_UniqueId);
+            CompVar.DM_SetUniqueId(BaseComponentUniqueId(Comp.DM_UniqueId));
             CompVar.DM_SetPhysicalDesignator(Comp.DM_PhysicalDesignator);
             CompVar.DM_SetVariationKind(0);
             Created := True;
@@ -16260,6 +17247,7 @@ Begin
         JsonStr('variant', VariantLabel(Variant)) + ','
         + JsonStr('designator', Comp.DM_PhysicalDesignator) + ','
         + JsonStr('unique_id', Comp.DM_UniqueId) + ','
+        + JsonStr('designator_was', WasDesig) + ','
         + JsonBool('entry_created', Created) + ','
         + JsonRaw('parameters', ParamVariationsJson(CompVar)) + ','
         + JsonRaw('not_on_part', '[' + Unknown + ']') + ','
@@ -19390,7 +20378,13 @@ Begin
     NeedsCompile := False;
     Try NeedsCompile := Project.DM_NeedsCompile; Except End;
     Violations := -1;
-    Try Violations := Project.DM_ExistingViolationCount; Except End;
+    { AD 25.7 and AD 26.1.1.7 do not declare DM_ExistingViolationCount, and   }
+    { an undeclared member stops the script past any Try, so check the full   }
+    { major/minor version first (confirmed present from AD 26.11 on).         }
+    If AltiumVersionCode(0) >= 2611 Then
+    Begin
+        Try Violations := Project.DM_ExistingViolationCount; Except End;
+    End;
 
     Result := BuildSuccessResponse(RequestId,
         '{"compile_age_ms":' + IntToStr(AgeMs) + ','
@@ -19801,6 +20795,155 @@ Begin
         + ',"note":"' + EscapeJsonString(Note) + '"}');
 End;
 
+{..............................................................................}
+{ The connections of a multi-board design (.PrjMbd): its multi-board           }
+{ schematic's connectors and the nets that join their pins, and the board     }
+{ projects it is built from. Read through Altium's compiled model only; the   }
+{ boards' own nets are read per board project by the caller.                 }
+{ Params: project_path (else the focused project)                            }
+{..............................................................................}
+
+Function Proj_MultiboardConnections(Params : String; RequestId : String) : String;
+Var
+    ProjectPath, Kind, CompsJson, NetsJson, BoardsJson, DocsJson, PinsJson, Sep : String;
+    Workspace : IWorkspace;
+    Project : IProject;
+    Doc : IDocument;
+    Comp : IComponent;
+    Net : INet;
+    Pin : INetItem;
+    I, J, K, SdDocs : Integer;
+Begin
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace');
+        Exit;
+    End;
+    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
+    Else Project := Workspace.DM_FocusedProject;
+    If Project = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT',
+            'No open project ' + ProjectPath + '; open it with proj_open first');
+        Exit;
+    End;
+    SmartCompile(Project);
+
+    CompsJson := '';
+    NetsJson := '';
+    BoardsJson := '';
+    DocsJson := '';
+    SdDocs := 0;
+    For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+    Begin
+        Doc := Project.DM_LogicalDocuments(I);
+        If Doc = Nil Then Continue;
+        Kind := Doc.DM_DocumentKind;
+        If Kind = 'PcbProject' Then
+        Begin
+            If BoardsJson <> '' Then BoardsJson := BoardsJson + ',';
+            BoardsJson := BoardsJson + '"' + EscapeJsonString(Doc.DM_FullPath) + '"';
+            Continue;
+        End;
+        If Kind <> 'SdDoc' Then Continue;
+        Inc(SdDocs);
+        If DocsJson <> '' Then DocsJson := DocsJson + ',';
+        DocsJson := DocsJson + '"' + EscapeJsonString(Doc.DM_FullPath) + '"';
+        For J := 0 To Doc.DM_ComponentCount - 1 Do
+        Begin
+            Comp := Doc.DM_Components(J);
+            If Comp = Nil Then Continue;
+            If CompsJson <> '' Then CompsJson := CompsJson + ',';
+            CompsJson := CompsJson + '{' + JsonStr('designator', Comp.DM_PhysicalDesignator)
+                + ',' + JsonStr('comment', Comp.DM_Comment)
+                + ',' + JsonStr('unique_id', Comp.DM_UniqueId)
+                + ',' + JsonInt('pin_count', Comp.DM_PinCount) + ',"parameters":{';
+            Sep := '';
+            For K := 0 To Comp.DM_ParameterCount - 1 Do
+            Begin
+                CompsJson := CompsJson + Sep + '"' + EscapeJsonString(Comp.DM_Parameters(K).DM_Name)
+                    + '":"' + EscapeJsonString(Comp.DM_Parameters(K).DM_Value) + '"';
+                Sep := ',';
+            End;
+            CompsJson := CompsJson + '}}';
+        End;
+        For J := 0 To Doc.DM_NetCount - 1 Do
+        Begin
+            Net := Doc.DM_Nets(J);
+            If Net = Nil Then Continue;
+            PinsJson := '';
+            For K := 0 To Net.DM_PinCount - 1 Do
+            Begin
+                Pin := Net.DM_Pins(K);
+                If Pin = Nil Then Continue;
+                If PinsJson <> '' Then PinsJson := PinsJson + ',';
+                PinsJson := PinsJson + '[' + '"' + EscapeJsonString(Pin.DM_LogicalPartDesignator)
+                    + '","' + EscapeJsonString(Pin.DM_PinNumber)
+                    + '","' + EscapeJsonString(Pin.DM_PinName)
+                    + '","' + EscapeJsonString(Pin.DM_PartUniqueId) + '"]';
+            End;
+            If NetsJson <> '' Then NetsJson := NetsJson + ',';
+            NetsJson := NetsJson + '{' + JsonStr('name', Net.DM_NetName)
+                + ',"pins":[' + PinsJson + ']}';
+        End;
+    End;
+
+    Result := BuildSuccessResponse(RequestId, '{'
+        + JsonStr('project', Project.DM_ProjectFullPath)
+        + ',' + JsonStr('kind', Project.DM_ObjectKindString)
+        + ',"documents":[' + DocsJson + ']'
+        + ',"boards":[' + BoardsJson + ']'
+        + ',"components":[' + CompsJson + ']'
+        + ',"nets":[' + NetsJson + ']'
+        + ',"pin_fields":["designator","pin","name","part_unique_id"]}');
+End;
+
+{..............................................................................}
+{ Export the multi-board assembly in front to STEP or Parasolid with Altium's }
+{ own exporter, the route its Export menu takes. With a file name given it    }
+{ writes there and shows no dialog (measured on AD 26.12).                   }
+{ Params: output_path, format ('step' or 'xt')                                }
+{..............................................................................}
+
+Function Proj_ExportMultiboard(Params : String; RequestId : String) : String;
+Var
+    OutputPath, Format, Kind : String;
+    View : IServerDocumentView;
+Begin
+    OutputPath := ExtractJsonValue(Params, 'output_path');
+    Format := LowerCase(ExtractJsonValue(Params, 'format'));
+    If OutputPath = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS', 'output_path is required');
+        Exit;
+    End;
+    If (Format <> 'step') And (Format <> 'xt') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM', 'format is step or xt');
+        Exit;
+    End;
+    Kind := '';
+    View := Client.GetCurrentView;
+    If View <> Nil Then
+        If View.OwnerDocument <> Nil Then Kind := View.OwnerDocument.Kind;
+    If Not SameText(Kind, 'MultiBoardAssembly') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_AN_ASSEMBLY',
+            'The document in front is not a multi-board assembly (' + Kind + '); nothing was exported');
+        Exit;
+    End;
+    ResetParameters;
+    If Format = 'step' Then AddStringParameter('Action', 'ExportToSTEP')
+    Else AddStringParameter('Action', 'ExportToXT');
+    AddStringParameter('FileName', OutputPath);
+    RunProcess('MultiBoardAssembly:ExportPart');
+    Result := BuildSuccessResponse(RequestId, '{' + JsonStr('output_path', OutputPath)
+        + ',' + JsonStr('format', Format)
+        + ',' + JsonStr('document', View.OwnerDocument.FileName) + '}');
+End;
+
 Function HandleProjectCommand(Action : String; Params : String; RequestId : String) : String;
 Begin
     Case Action Of
@@ -19821,6 +20964,8 @@ Begin
         'compile':           Result := Proj_Compile(Params, RequestId);
         'get_focused':       Result := Proj_GetFocused(RequestId);
         'get_nets':          Result := Proj_GetNets(Params, RequestId);
+        'multiboard_connections': Result := Proj_MultiboardConnections(Params, RequestId);
+        'export_multiboard': Result := Proj_ExportMultiboard(Params, RequestId);
         'get_bom':           Result := Proj_GetBOM(Params, RequestId);
         'get_component_info': Result := Proj_GetComponentInfo(Params, RequestId);
         'get_component_info_batch': Result := Proj_GetComponentInfoBatch(Params, RequestId);
@@ -19847,6 +20992,7 @@ Begin
         'step_options':      Result := Proj_StepOptions(Params, RequestId);
         'get_channels':      Result := Proj_GetChannels(Params, RequestId);
         'get_hierarchy':     Result := Proj_GetHierarchy(Params, RequestId);
+        'get_physical_designators': Result := Proj_GetPhysicalDesignators(Params, RequestId);
         'component_models':  Result := Proj_ComponentModels(Params, RequestId);
         'library_lookup':    Result := Proj_LibraryLookup(Params, RequestId);
         'output_panel':      Result := Proj_OutputPanel(Params, RequestId);
@@ -21897,9 +23043,9 @@ Function Lib_SetViaProperties(Params : String; RequestId : String) : String;
 Var
     LibPath, UnitsStr, TargetProblem, Addr, HoleStr, SizeStr, MidStr, BotStr : String;
     TentTopStr, TentBotStr, MaskStr, MaskBotStr, MaskSepStr, XStr, YStr : String;
-    StackStr, EdgeStr, ManualStr, ModeName, SourceName : String;
+    StackStr, EdgeStr, ManualStr, ModeName, SourceName, StructStr : String;
     MidUnverified : Boolean;
-    CacheState : Integer;
+    CacheState, StructCode : Integer;
     ServerDoc : IServerDocument;
     PcbLib : IPCB_Library;
     Footprint : IPCB_LibComponent;
@@ -21951,6 +23097,22 @@ Begin
             'mask_manual=false hands the mask to the design rule, so a mask '
             + 'value with it would be ignored; nothing was changed');
         Exit;
+    End;
+    { The IPC-4761 type: a number 0 .. 12 or a name (Utils.pas            }
+    { ViaStructureCode). -1 = not given.                                   }
+    StructStr := ExtractJsonValue(Params, 'structure_type');
+    StructCode := -1;
+    If StructStr <> '' Then
+    Begin
+        StructCode := ViaStructureCode(StructStr);
+        If StructCode < 0 Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+                'structure_type is 0 to 12 or a name: none, type1a, type1b, type2a, '
+                + 'type2b, type3a, type3b, type4a, type4b, type5, type6a, type6b, '
+                + 'type7; nothing was changed');
+            Exit;
+        End;
     End;
     If LibPath <> '' Then
     Begin
@@ -22095,6 +23257,10 @@ Begin
                 If Abs(Found.SizeOnLayer(eBottomLayer) - WantC) > Tol Then Ok := False;
             Except Ok := False; End;
         End;
+        { 3b. The IPC-4761 type (checked 0 .. 12 above), before tenting and
+          the mask, so the ones given in this call are what the via keeps. }
+        If StructCode >= 0 Then
+            If Not ViaStructureSet(Found, StructCode) Then Ok := False;
         { 4. Tenting. MEASURED (AD 26.11): the write is kept only while the
           via's mask expansion is manual. On a rule-driven via it is accepted
           and dropped, linked or unlinked. So a rule-driven mask is switched
@@ -22236,7 +23402,8 @@ Begin
         + ',"mask_from_hole_edge":' + EdgeStr
         + ',"stack_mode":"' + ModeName + '"'
         + ',"mid_unverified":' + BoolToJsonStr(MidUnverified)
-        + ',"mask_made_manual":' + BoolToJsonStr(MadeManual) + '}');
+        + ',"mask_made_manual":' + BoolToJsonStr(MadeManual)
+        + ',' + ViaStructureFields(ViaStructureOf(Found)) + '}');
 End;
 
 { Objects per layer across every footprint of a PcbLib (issue #81). Read     }
@@ -22548,8 +23715,9 @@ Begin
 End;
 
 { True when a mask field of the op is not what it may hold: a flag other than }
-{ true / false, an expansion that is not a number. Such an op is refused     }
-{ whole, so no via is left half made.                                        }
+{ true / false, an expansion that is not a number, an IPC-4761 type that is  }
+{ not 0 .. 12 or a type name. Such an op is refused whole, so no via is left }
+{ half made.                                                                 }
 Function ViaMaskOpBad(Op : String) : Boolean;
 Var
     F : String;
@@ -22567,6 +23735,8 @@ Begin
     If (F <> '') And (Not IsFloatStr(F)) Then Result := True;
     F := GetBatchField(Op, 'mask_bottom_expansion');
     If (F <> '') And (Not IsFloatStr(F)) Then Result := True;
+    F := GetBatchField(Op, 'structure_type');
+    If (F <> '') And (ViaStructureCode(F) < 0) Then Result := True;
 End;
 
 { Writes the mask fields of the op to a via just added, in the order               }
@@ -22664,6 +23834,9 @@ End;
 { read back (ApplyViaMaskOp); masked counts the vias that took them all,     }
 { property_failures the fields that did not. A bad mask field refuses the op }
 { like a bad number, so no via is left half made.                            }
+{ Optional structure_type per op (#511): the IPC-4761 type, 0 .. 12 or a name}
+{ (Utils.pas ViaStructureCode), written before the mask and read back;      }
+{ typed counts the vias that took it, a miss is a property failure.        }
 Function Lib_AddFootprintVias(Params : String; RequestId : String) : String;
 Var
     UnitsStr, TargetProblem, LibPath, ViasStr, Remaining, Op, F : String;
@@ -22671,7 +23844,8 @@ Var
     PcbLib : IPCB_Library;
     Footprint : IPCB_LibComponent;
     Via : IPCB_Via;
-    Total, Added, Failed, BadSize, BadNumber, Masked, PropFailed, Fails : Integer;
+    Total, Added, Failed, BadSize, BadNumber, Masked, PropFailed, Fails, Typed : Integer;
+    TypeOk : Boolean;
     NumbersOk : Boolean;
 Begin
     UnitsStr := ExtractJsonValue(Params, 'units');
@@ -22718,6 +23892,7 @@ Begin
     BadNumber := 0;
     Masked := 0;
     PropFailed := 0;
+    Typed := 0;
     Remaining := ViasStr;
     PcbBeginEdit(0);
     Try
@@ -22753,6 +23928,16 @@ Begin
             Else
             Begin
                 Inc(Added);
+                F := GetBatchField(Op, 'structure_type');
+                If F <> '' Then
+                Begin
+                    PCBServer.SendMessageToRobots(Via.I_ObjectAddress, c_Broadcast,
+                        PCBM_BeginModify, c_NoEventData);
+                    TypeOk := ViaStructureSet(Via, ViaStructureCode(F));
+                    PCBServer.SendMessageToRobots(Via.I_ObjectAddress, c_Broadcast,
+                        PCBM_EndModify, c_NoEventData);
+                    If TypeOk Then Inc(Typed) Else Inc(PropFailed);
+                End;
                 If ViaMaskFieldsGiven(Op) Then
                 Begin
                     Fails := ApplyViaMaskOp(Via, Op, UnitsStr);
@@ -22770,6 +23955,7 @@ Begin
         '{"added":' + IntToStr(Added) + ',"failed":' + IntToStr(Failed)
         + ',"bad_size":' + IntToStr(BadSize) + ',"bad_number":' + IntToStr(BadNumber)
         + ',"masked":' + IntToStr(Masked)
+        + ',"typed":' + IntToStr(Typed)
         + ',"property_failures":' + IntToStr(PropFailed)
         + ',"total":' + IntToStr(Total) + '}');
 End;
@@ -23255,6 +24441,346 @@ Begin
         Exit;
     End;
     Result := ',"keepout":' + BoolToJsonStr(IsKeep) + S;
+End;
+
+{ ---- SOLDER AND PASTE MASK ON A FILL OR A REGION ------------------------- }
+{ Altium's Properties panel gives a fill and a region a Solder Mask          }
+{ Expansion and a Paste Mask Expansion, each none, from the rule or manual   }
+{ with a value. Here they are SolderMaskExpansionMode and                    }
+{ PasteMaskExpansionMode, Altium's TMaskExpansionMode numbers as on pads and }
+{ vias (0 no mask, 1 the rule, 2 manual), and SolderMaskExpansion and        }
+{ PasteMaskExpansion in decimal mils, negative allowed. A pad or a via keeps }
+{ its own routes (PCBGetExtra, PCBGetMask): the caller asks by ObjectId      }
+{ first. Two callers: the generic layer on a board (GetPCBProperty,         }
+{ SetPCBProperty, PCBGeneric.pas) and library.set_footprint_mask on a        }
+{ footprint; here because this unit builds before PCBGeneric.pas.           }
+{                                                                            }
+{ THE MODE GOES IN BEFORE THE VALUE. A value counts only in manual mode, so  }
+{ a value written while the mode is anything else switches the mode to      }
+{ manual first, and in one set string the modes are applied before every    }
+{ other property whatever order the caller gave (ApplySetPropertiesPCB; the  }
+{ library action writes each object's modes first itself). A             }
+{ set string that asks for another mode AND a value for the same mask asks  }
+{ for two things that cannot both hold: the mode is written and the value   }
+{ refused (FillMaskValueContradicted).                                       }
+{                                                                            }
+{ THE VALUE GOES IN THROUGH ITS SetState_ METHOD, NEVER BY ASSIGNMENT. An    }
+{ old library script set the mode on a top-layer fill by assignment, which   }
+{ took, then assigned SolderMaskExpansion, and Altium stopped with an access }
+{ violation; the same assignment on a via faults too (see                    }
+{ PCB_SetViaSoldermaskRelief). The base primitive declares that property     }
+{ read only, which is most likely why. Third-party scripts write the modes   }
+{ with the SetState_ setters on regions, tracks, arcs and pads; the value    }
+{ setter had not been called from a script here before. So every write is   }
+{ in FillMaskWriteMode and FillMaskWriteValue alone and every write is read  }
+{ back: the live test of this change is what settles the route, and if it   }
+{ needs another one, only those two routines change.                         }
+
+{ True for the five names a fill or a region answers here. }
+Function FillMaskProperty(PropName : String) : Boolean;
+Begin
+    Result := (PropName = 'SolderMaskExpansionMode') Or
+        (PropName = 'PasteMaskExpansionMode') Or
+        (PropName = 'SolderMaskExpansion') Or (PropName = 'PasteMaskExpansion') Or
+        (PropName = 'PasteMaskEnabled');
+End;
+
+{ True for the objects whose mask is read and written here. }
+Function FillMaskOwner(Oid : Integer) : Boolean;
+Begin
+    Result := (Oid = eFillObject) Or (Oid = eRegionObject);
+End;
+
+{ True for the paste mask, False for the solder mask. }
+Function FillMaskIsPaste(PropName : String) : Boolean;
+Begin
+    Result := (PropName = 'PasteMaskExpansionMode') Or (PropName = 'PasteMaskExpansion') Or
+        (PropName = 'PasteMaskEnabled');
+End;
+
+{ The mode, Altium's number, or -1 on any other object. A fill through      }
+{ IPCB_Fill and a region through IPCB_Region, never one for the other, by    }
+{ the GetState_ getter third-party scripts read on regions.                  }
+Function FillMaskModeOf(Obj : IPCB_Primitive; Paste : Boolean) : Integer;
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    Result := -1;
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        If Paste Then Result := Fill.GetState_PasteMaskExpansionMode;
+        If Not Paste Then Result := Fill.GetState_SolderMaskExpansionMode;
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        If Paste Then Result := Rgn.GetState_PasteMaskExpansionMode;
+        If Not Paste Then Result := Rgn.GetState_SolderMaskExpansionMode;
+    End;
+End;
+
+{ The value in coordinates, 0 on any other object: the property the base    }
+{ primitive declares, read the way an object inspector script reads it on   }
+{ fills and regions.                                                         }
+Function FillMaskValueOf(Obj : IPCB_Primitive; Paste : Boolean) : TCoord;
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    Result := 0;
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        If Paste Then Result := Fill.PasteMaskExpansion;
+        If Not Paste Then Result := Fill.SolderMaskExpansion;
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        If Paste Then Result := Rgn.PasteMaskExpansion;
+        If Not Paste Then Result := Rgn.SolderMaskExpansion;
+    End;
+End;
+
+{ THE ONE ROUTE FOR THE MODE: the SetState_ setter, as the region builders  }
+{ in the third-party scripts call it.                                        }
+Procedure FillMaskWriteMode(Obj : IPCB_Primitive; Paste : Boolean; M : Integer);
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        If Paste Then Fill.SetState_PasteMaskExpansionMode(M);
+        If Not Paste Then Fill.SetState_SolderMaskExpansionMode(M);
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        If Paste Then Rgn.SetState_PasteMaskExpansionMode(M);
+        If Not Paste Then Rgn.SetState_SolderMaskExpansionMode(M);
+    End;
+End;
+
+{ THE ONE ROUTE FOR THE VALUE: the SetState_ setter, never an assignment to }
+{ the property (see the note above this section). C in coordinates.         }
+Procedure FillMaskWriteValue(Obj : IPCB_Primitive; Paste : Boolean; C : TCoord);
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        If Paste Then Fill.SetState_PasteMaskExpansion(C);
+        If Not Paste Then Fill.SetState_SolderMaskExpansion(C);
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        If Paste Then Rgn.SetState_PasteMaskExpansion(C);
+        If Not Paste Then Rgn.SetState_SolderMaskExpansion(C);
+    End;
+End;
+
+{ THE PASTE MASK HAS AN ON / OFF OF ITS OWN: the tick beside the value in  }
+{ Altium's Properties panel, PasteMaskEnabled. MEASURED on AD 26.12: a      }
+{ paste mask written manual with that tick off read back manual in the     }
+{ session, but the panel showed the tick off and Altium SAVED it as no     }
+{ paste mask (the saved mask record said None and a reopen read mode 0),   }
+{ while a paste on the rule and every solder mask were saved as set. So a  }
+{ manual paste write turns the tick on and reads it back; the tick is also }
+{ read and written by its own name. A fill and a region each through their }
+{ own interface, as the routines above.                                     }
+Function FillMaskPasteOn(Obj : IPCB_Primitive) : Boolean;
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    Result := False;
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        Result := Fill.GetState_PasteMaskEnabled;
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        Result := Rgn.GetState_PasteMaskEnabled;
+    End;
+End;
+
+{ Turns the paste mask tick on (IsOn) or off, through its SetState_ setter. }
+Procedure FillMaskSetPasteOn(Obj : IPCB_Primitive; IsOn : Boolean);
+Var
+    Fill : IPCB_Fill;
+    Rgn  : IPCB_Region;
+Begin
+    If Obj.ObjectId = eFillObject Then
+    Begin
+        Fill := Obj;
+        Fill.SetState_PasteMaskEnabled(IsOn);
+    End
+    Else If Obj.ObjectId = eRegionObject Then
+    Begin
+        Rgn := Obj;
+        Rgn.SetState_PasteMaskEnabled(IsOn);
+    End;
+End;
+
+{ One of the five names as text: a mode as its number, a value in decimal   }
+{ mils, the paste tick true or false; '' on any other object.               }
+Function FillMaskRead(Obj : IPCB_Primitive; PropName : String) : String;
+Var
+    Paste : Boolean;
+Begin
+    Result := '';
+    If Not FillMaskOwner(Obj.ObjectId) Then Exit;
+    Paste := FillMaskIsPaste(PropName);
+    If (PropName = 'SolderMaskExpansionMode') Or (PropName = 'PasteMaskExpansionMode') Then
+        Result := IntToStr(FillMaskModeOf(Obj, Paste))
+    Else If (PropName = 'SolderMaskExpansion') Or (PropName = 'PasteMaskExpansion') Then
+        Result := FloatToJsonStr(CoordToMilsF(FillMaskValueOf(Obj, Paste)))
+    Else If PropName = 'PasteMaskEnabled' Then
+        Result := BoolToJsonStr(FillMaskPasteOn(Obj));
+End;
+
+{ A mode as text: 0, 1 or 2, a whole number. }
+Function FillMaskModeOk(Value : String) : Boolean;
+Var
+    F : Double;
+Begin
+    Result := False;
+    If Not IsFloatStr(Value) Then Exit;
+    F := StrToFloatDef(Value, -1);
+    Result := (Round(F) = F) And (F >= 0) And (F <= 2);
+End;
+
+{ A value as text: decimal mils within 99999 either way. }
+Function FillMaskValueOk(Value : String) : Boolean;
+Var
+    F : Double;
+Begin
+    Result := False;
+    If Not IsFloatStr(Value) Then Exit;
+    F := StrToFloatDef(Value, 0);
+    Result := (F <= 99999) And (F >= -99999);
+End;
+
+{ 1 written and read back, -1 refused or not kept. A mode is 0, 1 or 2 (2  }
+{ is manual, FillMaskModeOk); a value is decimal mils (FillMaskValueOk),    }
+{ written after the mode is switched to manual when it was not, and only    }
+{ reported written when the value AND the manual mode read back. A manual  }
+{ paste (the mode 2, or a paste value) also turns the paste tick on, after }
+{ the mode and before the value, and needs it read back on (see           }
+{ FillMaskPasteOn). PasteMaskEnabled takes true or false. Nothing is       }
+{ written for a value that is refused.                                       }
+Function FillMaskWrite(Obj : IPCB_Primitive; PropName : String; Value : String) : Integer;
+Var
+    Paste, Want : Boolean;
+    M : Integer;
+    C, Back : TCoord;
+    W : String;
+Begin
+    Result := -1;
+    If Not FillMaskOwner(Obj.ObjectId) Then Exit;
+    Paste := FillMaskIsPaste(PropName);
+    If PropName = 'PasteMaskEnabled' Then
+    Begin
+        W := LowerCase(Trim(Value));
+        If (W <> 'true') And (W <> 'false') Then Exit;
+        Want := W = 'true';
+        FillMaskSetPasteOn(Obj, Want);
+        If FillMaskPasteOn(Obj) = Want Then Result := 1;
+        Exit;
+    End;
+    If (PropName = 'SolderMaskExpansionMode') Or (PropName = 'PasteMaskExpansionMode') Then
+    Begin
+        If Not FillMaskModeOk(Value) Then Exit;
+        M := Round(StrToFloatDef(Value, 0));
+        FillMaskWriteMode(Obj, Paste, M);
+        If FillMaskModeOf(Obj, Paste) <> M Then Exit;
+        If Paste And (M = 2) Then
+        Begin
+            FillMaskSetPasteOn(Obj, True);
+            If Not FillMaskPasteOn(Obj) Then Exit;
+        End;
+        Result := 1;
+        Exit;
+    End;
+    If (PropName <> 'SolderMaskExpansion') And (PropName <> 'PasteMaskExpansion') Then Exit;
+    If Not FillMaskValueOk(Value) Then Exit;
+    C := MilsToCoordF(StrToFloatDef(Value, 0));
+    { The mode first: a value counts only in manual (2). }
+    If FillMaskModeOf(Obj, Paste) <> 2 Then
+    Begin
+        FillMaskWriteMode(Obj, Paste, 2);
+        If FillMaskModeOf(Obj, Paste) <> 2 Then Exit;
+    End;
+    If Paste And (Not FillMaskPasteOn(Obj)) Then
+    Begin
+        FillMaskSetPasteOn(Obj, True);
+        If Not FillMaskPasteOn(Obj) Then Exit;
+    End;
+    FillMaskWriteValue(Obj, Paste, C);
+    Back := FillMaskValueOf(Obj, Paste);
+    If (Abs(Back - C) <= 1) And (FillMaskModeOf(Obj, Paste) = 2) Then Result := 1;
+End;
+
+{ True when a set string asked, for the same mask, for a mode other than    }
+{ manual (SolderModeAsked / PasteModeAsked, '' when it asked for none) and  }
+{ PropName is that mask's value: the value is then refused, not written.    }
+Function FillMaskValueContradicted(PropName : String; SolderModeAsked : String;
+    PasteModeAsked : String) : Boolean;
+Begin
+    Result := False;
+    If PropName = 'SolderMaskExpansion' Then
+        Result := (SolderModeAsked <> '') And (StrToFloatDef(Trim(SolderModeAsked), -1) <> 2)
+    Else If PropName = 'PasteMaskExpansion' Then
+        Result := (PasteModeAsked <> '') And (StrToFloatDef(Trim(PasteModeAsked), -1) <> 2);
+End;
+
+{ A mode by the name the library tool gives it: none, rule or manual; the }
+{ number when Altium answers another.                                      }
+Function FillMaskModeName(M : Integer) : String;
+Begin
+    If M = 0 Then Result := 'none'
+    Else If M = 1 Then Result := 'rule'
+    Else If M = 2 Then Result := 'manual'
+    Else Result := IntToStr(M);
+End;
+
+{ A coordinate length as JSON, in mm or in mils. }
+Function FillMaskLenJson(C : TCoord; InMM : Boolean) : String;
+Begin
+    If InMM Then Result := FloatToJsonStr(CoordToMM(C))
+    Else Result := FloatToJsonStr(CoordToMilsF(C));
+End;
+
+{ A fill's or a region's mask fields with a leading comma: solder_mode and  }
+{ paste_mode by name, paste_enabled (the paste tick, see FillMaskPasteOn),  }
+{ solder_expansion and paste_expansion in mils, or                           }
+{ with InMM in mm under _mm names (the footprint reader's unit). '' on any   }
+{ other object, or when a read raised.                                      }
+Function FillMaskFieldsJson(Obj : IPCB_Primitive; InMM : Boolean) : String;
+Var
+    Suffix : String;
+Begin
+    Result := '';
+    If Not FillMaskOwner(Obj.ObjectId) Then Exit;
+    If InMM Then Suffix := '_mm' Else Suffix := '';
+    Try
+        Result := ',"solder_mode":"' + FillMaskModeName(FillMaskModeOf(Obj, False)) + '"'
+            + ',"solder_expansion' + Suffix + '":' + FillMaskLenJson(FillMaskValueOf(Obj, False), InMM)
+            + ',"paste_mode":"' + FillMaskModeName(FillMaskModeOf(Obj, True)) + '"'
+            + ',"paste_expansion' + Suffix + '":' + FillMaskLenJson(FillMaskValueOf(Obj, True), InMM)
+            + ',"paste_enabled":' + BoolToJsonStr(FillMaskPasteOn(Obj));
+    Except
+        Result := '';
+    End;
 End;
 
 { Batch track authoring: same shape as Lib_AddFootprintPads. A `tracks` array }
@@ -31692,12 +33218,11 @@ Begin
     Begin
         Try
             If IntegratedLibraryManager.AvailableLibraryPath(I) = LibPath Then
-            Begin
                 Result := IntegratedLibraryManager.AvailableLibraryType(I);
-                Break;
-            End;
         Except
         End;
+        { A Break inside the Try would not leave the loop. }
+        If Result <> -1 Then Break;
     End;
 End;
 
@@ -34488,7 +36013,8 @@ End;
 { auditor rounds a 0.65 mm pitch by 10 um, which a tolerance-based comparison }
 { against the datasheet cannot afford). Coordinates are relative to the       }
 { footprint's own origin. Per pad: centre, size, shape (with roundrect        }
-{ corner percentage), rotation, hole (size / width / type / plated), layer,   }
+{ corner percentage), rotation, hole (size / width / type / plated), smd,     }
+{ layer,                                                                       }
 { and the paste / solder mask expansions with whether each is a manual        }
 { override (Cache.*Valid = eCacheManual) or rule-driven.                      }
 { Params: footprint_name (required), library_path (optional, focused).       }
@@ -34687,6 +36213,11 @@ Begin
             Except
                 PadsJson := PadsJson + ',"plated":true';
             End;
+            { Altium stores Plated = False on many surface-mount pads, so     }
+            { plated alone cannot tell a mounting hole from an SMD pad; the  }
+            { pad says which it is (issue #484).                              }
+            Try PadsJson := PadsJson + ',"smd":' + BoolToJsonStr(Pad.IsSurfaceMount);
+            Except PadsJson := PadsJson + ',"smd":null'; End;
             PadsJson := PadsJson + ',"layer":"' + LayerStr + '"';
             { Whether the pad is selected in the editor, so a caller can act on }
             { the pads the user picked; and the stack mode (0 simple, 1 top-    }
@@ -35673,6 +37204,252 @@ Begin
     End;
 End;
 
+{ One fill or region of a footprint as the mask action reports it, without   }
+{ its closing brace: kind, layer, its box in mils from the footprint origin  }
+{ (the frame get_footprint_primitives uses, in mils here) and its four mask }
+{ fields as they read now.                                                   }
+Function FillMaskRowJson(Prim : IPCB_Primitive; Board : IPCB_Board; XOrg : TCoord;
+    YOrg : TCoord) : String;
+Var
+    Box : TCoordRect;
+    KindName, LayerName : String;
+Begin
+    If Prim.ObjectId = eFillObject Then KindName := 'fill' Else KindName := 'region';
+    LayerName := '';
+    Try LayerName := ResolveLayerName(Board, Prim.Layer); Except End;
+    Result := '{"kind":"' + KindName + '","layer":"' + EscapeJsonString(LayerName) + '"';
+    Try
+        Box := Prim.BoundingRectangle;
+        Result := Result
+            + ',"x1":' + FloatToJsonStr(CoordToMilsF(Box.X1 - XOrg))
+            + ',"y1":' + FloatToJsonStr(CoordToMilsF(Box.Y1 - YOrg))
+            + ',"x2":' + FloatToJsonStr(CoordToMilsF(Box.X2 - XOrg))
+            + ',"y2":' + FloatToJsonStr(CoordToMilsF(Box.Y2 - YOrg));
+    Except End;
+    Result := Result + FillMaskFieldsJson(Prim, False);
+End;
+
+{..............................................................................}
+{ Lib_SetFootprintMask - the solder and paste mask of the fills and regions   }
+{ of one PcbLib footprint: the library side of what the generic layer gives   }
+{ a board (FillMaskWrite, shared). footprint_name, else the footprint on      }
+{ screen, made current and checked by PcbLibTarget. Only fills and regions    }
+{ are walked (one filtered group walk, each object once by its address),      }
+{ narrowed by kind (fill, region or both), layer and selected=true.           }
+{ solder_mode and paste_mode are 0 no mask, 1 the rule, 2 manual;             }
+{ solder_expansion_mils and paste_expansion_mils decimal mils, negative       }
+{ allowed. Every value is checked before the first write, and a value beside }
+{ another mode for its own mask refuses the call, since the value counts     }
+{ only in manual. Each object takes its modes first, then its values; a value }
+{ switches its mask to manual, and every write is read back. The reply lists }
+{ every object as it reads afterwards, and under failed the objects with a   }
+{ write that did not take (not_written names it).                            }
+{ Params: library_path (optional: the focused library), footprint_name,     }
+{ kind, layer, selected, solder_mode, solder_expansion_mils, paste_mode,     }
+{ paste_expansion_mils (one of the last four required).                      }
+{..............................................................................}
+Function Lib_SetFootprintMask(Params : String; RequestId : String) : String;
+Var
+    LibPath, TargetProblem, KindStr, LayerStr, SelStr : String;
+    SolderMode, PasteMode, SolderVal, PasteVal : String;
+    Addr, Row, Bad, RowsJson, FailedJson, FpName : String;
+    BySelection, WantFill, WantRegion, Take : Boolean;
+    ServerDoc : IServerDocument;
+    PcbLib : IPCB_Library;
+    Footprint : IPCB_LibComponent;
+    GrpIter : IPCB_GroupIterator;
+    Prim : IPCB_Primitive;
+    Seen : TStringList;
+    WantLayer : TLayer;
+    XOrg, YOrg, Oid, Matched, Changed, NFailed : Integer;
+Begin
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    KindStr := LowerCase(Trim(ExtractJsonValue(Params, 'kind')));
+    LayerStr := Trim(ExtractJsonValue(Params, 'layer'));
+    SelStr := LowerCase(Trim(ExtractJsonValue(Params, 'selected')));
+    BySelection := (SelStr = 'true') Or (SelStr = '1');
+    SolderMode := Trim(ExtractJsonValue(Params, 'solder_mode'));
+    PasteMode := Trim(ExtractJsonValue(Params, 'paste_mode'));
+    SolderVal := Trim(ExtractJsonValue(Params, 'solder_expansion_mils'));
+    PasteVal := Trim(ExtractJsonValue(Params, 'paste_expansion_mils'));
+
+    { Every value before anything is touched. }
+    If (SolderMode = '') And (PasteMode = '') And (SolderVal = '') And (PasteVal = '') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'give solder_mode, solder_expansion_mils, paste_mode or '
+            + 'paste_expansion_mils; nothing was changed');
+        Exit;
+    End;
+    If KindStr = '' Then KindStr := 'both';
+    If (KindStr <> 'both') And (KindStr <> 'fill') And (KindStr <> 'region') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'kind is fill, region or both; nothing was changed');
+        Exit;
+    End;
+    WantFill := (KindStr = 'both') Or (KindStr = 'fill');
+    WantRegion := (KindStr = 'both') Or (KindStr = 'region');
+    If ((SolderMode <> '') And (Not FillMaskModeOk(SolderMode)))
+        Or ((PasteMode <> '') And (Not FillMaskModeOk(PasteMode))) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'a mode is 0 (no mask), 1 (the rule) or 2 (manual); nothing was changed');
+        Exit;
+    End;
+    If ((SolderVal <> '') And (Not FillMaskValueOk(SolderVal)))
+        Or ((PasteVal <> '') And (Not FillMaskValueOk(PasteVal))) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'an expansion is a number of mils within 99999 either way; nothing was changed');
+        Exit;
+    End;
+    If ((SolderVal <> '') And FillMaskValueContradicted('SolderMaskExpansion', SolderMode, PasteMode))
+        Or ((PasteVal <> '') And FillMaskValueContradicted('PasteMaskExpansion', SolderMode, PasteMode)) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'an expansion counts only in manual mode (2), and the same call asks '
+            + 'for another mode for that mask; nothing was changed');
+        Exit;
+    End;
+
+    If LibPath <> '' Then
+    Begin
+        ServerDoc := Client.GetDocumentByPath(LibPath);
+        If ServerDoc = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NOT_OPEN',
+                'Open the PCB library in Altium first: the PCB server loads with it.');
+            Exit;
+        End;
+    End;
+    PcbLib := PCBServer.GetCurrentPCBLibrary;
+    If PcbLib = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCBLIB', 'No PCB library is active');
+        Exit;
+    End;
+    If PcbLibPathProblem(PcbLib, LibPath) <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'WRONG_LIBRARY', PcbLibPathProblem(PcbLib, LibPath));
+        Exit;
+    End;
+    Footprint := PcbLibTarget(PcbLib, ExtractJsonValue(Params, 'footprint_name'), TargetProblem);
+    If Footprint = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_FOOTPRINT', TargetProblem);
+        Exit;
+    End;
+    WantLayer := eNoLayer;
+    If LayerStr <> '' Then
+    Begin
+        WantLayer := ResolveLayerId(PcbLib.Board, LayerStr);
+        If WantLayer = eNoLayer Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'UNKNOWN_LAYER',
+                'Unknown layer name: ' + LayerStr + '; nothing was changed');
+            Exit;
+        End;
+    End;
+    FpName := '';
+    Try FpName := Footprint.Name; Except End;
+    XOrg := FootprintOriginX(Footprint);
+    YOrg := FootprintOriginY(Footprint);
+
+    Matched := 0;
+    Changed := 0;
+    NFailed := 0;
+    RowsJson := '';
+    FailedJson := '';
+    Seen := TStringList.Create;
+    PcbBeginEdit(0);
+    Try
+        GrpIter := Footprint.GroupIterator_Create;
+        Try
+            GrpIter.AddFilter_ObjectSet(MkSet(eFillObject, eRegionObject));
+            Prim := GrpIter.FirstPCBObject;
+            While Prim <> Nil Do
+            Begin
+                { The same object can be listed twice until the next        }
+                { footprint switch: each is taken once, by its address.      }
+                Addr := '';
+                Try Addr := IntToStr(Prim.I_ObjectAddress); Except End;
+                Oid := Prim.ObjectId;
+                Take := ((Oid = eFillObject) And WantFill) Or ((Oid = eRegionObject) And WantRegion);
+                If Take And (Addr <> '') And (Seen.IndexOf(Addr) >= 0) Then Take := False;
+                If Take And (WantLayer <> eNoLayer) Then Take := (Prim.Layer = WantLayer);
+                If Take And BySelection Then Take := Prim.Selected;
+                If Take Then
+                Begin
+                    If Addr <> '' Then Seen.Add(Addr);
+                    Inc(Matched);
+                    Bad := '';
+                    PCBServer.SendMessageToRobots(Prim.I_ObjectAddress, c_Broadcast,
+                        PCBM_BeginModify, c_NoEventData);
+                    Try
+                        { The modes first, then the values. }
+                        If SolderMode <> '' Then
+                        Begin
+                            If FillMaskWrite(Prim, 'SolderMaskExpansionMode', SolderMode) < 0 Then
+                                Bad := Bad + ',"solder_mode"';
+                        End;
+                        If PasteMode <> '' Then
+                        Begin
+                            If FillMaskWrite(Prim, 'PasteMaskExpansionMode', PasteMode) < 0 Then
+                                Bad := Bad + ',"paste_mode"';
+                        End;
+                        If SolderVal <> '' Then
+                        Begin
+                            If FillMaskWrite(Prim, 'SolderMaskExpansion', SolderVal) < 0 Then
+                                Bad := Bad + ',"solder_expansion"';
+                        End;
+                        If PasteVal <> '' Then
+                        Begin
+                            If FillMaskWrite(Prim, 'PasteMaskExpansion', PasteVal) < 0 Then
+                                Bad := Bad + ',"paste_expansion"';
+                        End;
+                    Except
+                        Bad := Bad + ',"raised"';
+                    End;
+                    PCBServer.SendMessageToRobots(Prim.I_ObjectAddress, c_Broadcast,
+                        PCBM_EndModify, c_NoEventData);
+                    Row := FillMaskRowJson(Prim, PcbLib.Board, XOrg, YOrg);
+                    If RowsJson <> '' Then RowsJson := RowsJson + ',';
+                    RowsJson := RowsJson + Row + '}';
+                    If Bad = '' Then
+                        Inc(Changed)
+                    Else
+                    Begin
+                        Inc(NFailed);
+                        If FailedJson <> '' Then FailedJson := FailedJson + ',';
+                        FailedJson := FailedJson + Row + ',"not_written":['
+                            + Copy(Bad, 2, Length(Bad)) + ']}';
+                    End;
+                End;
+                Prim := GrpIter.NextPCBObject;
+            End;
+        Finally
+            Footprint.GroupIterator_Destroy(GrpIter);
+        End;
+    Finally
+        PcbEndEdit(0);
+        Try Seen.Free; Except End;
+    End;
+    If Matched > 0 Then
+    Begin
+        Try PcbLib.Board.ViewManager_FullUpdate; Except End;
+        MarkDocDirtyByPath(PcbLib.Board.FileName);
+    End;
+
+    Result := BuildSuccessResponse(RequestId,
+        '{"footprint":"' + EscapeJsonString(FpName) + '"'
+        + ',"matched":' + IntToStr(Matched)
+        + ',"changed":' + IntToStr(Changed)
+        + ',"all_writes_ran":' + BoolToJsonStr(NFailed = 0)
+        + ',"objects":[' + RowsJson + ']'
+        + ',"failed":[' + FailedJson + ']}');
+End;
+
 { Whether a footprint read was asked for this kind: kinds is a '|' list such }
 { as 'via|body'; empty asks for every kind. Each kind is its own FILTERED    }
 { pass, so leaving one out skips its walk entirely.                          }
@@ -35686,6 +37463,7 @@ End;
 { with a leading comma (issue #109). The mask is read through the pad cache, }
 { as every via mask in this project is: assigning on the via faults.         }
 { The testpoint flags are the designer's statement and are only read here.   }
+{ The IPC-4761 type comes with its name (Utils.pas ViaStructureFields).     }
 Function LibViaDetailJson(Via : IPCB_Via) : String;
 Var
     Cache : TPadCache;
@@ -35735,6 +37513,7 @@ Begin
             + ',"diameter_mid":' + MidJson
             + ',"diameter_bottom":' + FloatToJsonStr(CoordToMM(Via.SizeOnLayer(eBottomLayer)));
     Except End;
+    Result := Result + ',' + ViaStructureFields(ViaStructureOf(Via));
 End;
 
 { Lib_SelectFootprintPrimitives (#120) - select primitives of ONE footprint }
@@ -36081,11 +37860,16 @@ Var
     OriginX, OriginY : Double;
     IsCurrent : Boolean;
     OriginJson : String;
+    WithMask : Boolean;
 Begin
     BodyModelsJson := '';
     SelStr := 'null';
     LibPath := ExtractJsonValue(Params, 'library_path');
     Kinds := ExtractJsonValue(Params, 'kinds');
+    { mask=true adds each fill's and region's solder and paste mask        }
+    { (FillMaskFieldsJson). Asked for, not by default: no other read here  }
+    { reaches those members.                                               }
+    WithMask := LowerCase(Trim(ExtractJsonValue(Params, 'mask'))) = 'true';
     FpWanted := ExtractJsonValue(Params, 'footprint_name');
     If FpWanted = '' Then
     Begin
@@ -36334,6 +38118,7 @@ Begin
                             + ',"arc_edges":' + IntToStr(RegionArcs)
                             + ',"selected":' + BoolToJsonStr(Region.Selected);
                         Rec := Rec + KeepoutFieldsJson(Region, LayerId);
+                        If WithMask Then Rec := Rec + FillMaskFieldsJson(Region, True);
                         RgnShape := RegionShapeJson(Region, 10000000.0 / 25.4, XOrg, YOrg, RgnArc);
                         If RgnShape <> '' Then Rec := Rec + ',"shape_mm":' + RgnShape;
                         Rec := Rec + '}';
@@ -36384,7 +38169,9 @@ Begin
                             + ',"x2":' + FloatToJsonStr(CoordToMM(FillObj.X2Location - XOrg))
                             + ',"y2":' + FloatToJsonStr(CoordToMM(FillObj.Y2Location - YOrg))
                             + ',"selected":' + SelStr
-                            + KeepoutFieldsJson(FillObj, LayerId) + '}';
+                            + KeepoutFieldsJson(FillObj, LayerId);
+                        If WithMask Then Rec := Rec + FillMaskFieldsJson(FillObj, True);
+                        Rec := Rec + '}';
                     Except
                         Rec := '';
                     End;
@@ -43656,7 +45443,7 @@ Function DbLibPlaceOne(SchDoc : ISch_Document; LibPath, Declared, KeyValue,
     DesigStr : String; X, Y : Double; Rotation, PartId : Integer; Var Msg : String) : String;
 Var
     Comp : ISch_Component;
-    LibRef, DbTable : String;
+    LibRef, DbTable, BBoxJson : String;
     OrientationVal, PartBack, PartCount : Integer;
 Begin
     Result := '';
@@ -43728,6 +45515,8 @@ Begin
         Try DesigStr := Comp.Designator.Text; Except End;
     End;
 
+    BBoxJson := SchComponentBBoxFieldsJson(Comp);
+
     Result := '"placed":true'
         + ',"library_path":"' + EscapeJsonString(LibPath) + '"'
         + ',"table":"' + EscapeJsonString(Declared) + '"'
@@ -43741,6 +45530,8 @@ Begin
         + ',"part_count":' + IntToStr(PartCount)
         + ',"part_id_applied":' + BoolToJsonStr(PartBack = PartId)
         + ',"designator":"' + EscapeJsonString(DesigStr) + '"';
+    If BBoxJson <> '' Then
+        Result := Result + ',' + BBoxJson;
     { On the sheet, but not as the part asked for: said, never silent. }
     If PartBack <> PartId Then
         Result := Result + ',"reason":"PART_REFUSED","part_id_asked":' + IntToStr(PartId);
@@ -44243,6 +46034,7 @@ Begin
         'get_vault_name':       Result := Lib_GetVaultName(Params, RequestId);
         'set_pad_properties':   Result := Lib_SetPadProperties(Params, RequestId);
         'get_symbol_geometry':  Result := Lib_GetSymbolGeometry(Params, RequestId);
+        'set_footprint_mask':   Result := Lib_SetFootprintMask(Params, RequestId);
         'set_pad_geometry':     Result := Lib_SetPadGeometry(Params, RequestId);
         'get_vault_component':  Result := Lib_GetVaultComponent(Params, RequestId);
         'find_vault_components': Result := Lib_FindVaultComponents(Params, RequestId);
@@ -44410,7 +46202,12 @@ Begin
             (PropName = 'IsVirtualPin') Then Result := 7
     Else If (PropName = 'OverrideColor') Or (PropName = 'Texture') Or
             (PropName = 'TextureRotation') Then Result := 8
-    Else If (PropName = 'IsPreRoute') Or (PropName = 'UserRouted') Then Result := 9;
+    Else If (PropName = 'IsPreRoute') Or (PropName = 'UserRouted') Then Result := 9
+    { The own fields of an embedded board array, the ones pcb_place_embedded_board }
+    { writes. RowSpacing / ColSpacing are the PITCH, cell to cell (#503).    }
+    Else If (PropName = 'DocumentPath') Or (PropName = 'RowCount') Or
+            (PropName = 'ColCount') Or (PropName = 'RowSpacing') Or
+            (PropName = 'ColSpacing') Then Result := 10;
 End;
 
 { True when Obj is the type that carries PropName. }
@@ -44427,7 +46224,8 @@ Begin
         Or ((Owner = 6) And (Oid = eComponentObject))
         Or ((Owner = 7) And (Oid = ePadObject))
         Or ((Owner = 8) And (Oid = eComponentBodyObject))
-        Or ((Owner = 9) And ((Oid = eTrackObject) Or (Oid = eArcObject) Or (Oid = eViaObject)));
+        Or ((Owner = 9) And ((Oid = eTrackObject) Or (Oid = eArcObject) Or (Oid = eViaObject)))
+        Or ((Owner = 10) And (Oid = eEmbeddedBoardObject));
 End;
 
 { The value, '' when Obj is not the type that carries it. }
@@ -44440,11 +46238,22 @@ Var
     Poly : IPCB_Polygon;
     Comp : IPCB_Component;
     Body : IPCB_ComponentBody;
+    Emb : IPCB_EmbeddedBoard;
     Oid, Tol : Integer;
 Begin
     Result := '';
     Oid := Obj.ObjectId;
     If Not ExtraPCBPropertyFits(Oid, PropName) Then Exit;
+    If ExtraPCBPropertyOwner(PropName) = 10 Then
+    Begin
+        Emb := Obj;
+        If PropName = 'DocumentPath' Then Result := Emb.DocumentPath
+        Else If PropName = 'RowCount' Then Result := IntToStr(Emb.RowCount)
+        Else If PropName = 'ColCount' Then Result := IntToStr(Emb.ColCount)
+        Else If PropName = 'RowSpacing' Then Result := FloatToJsonStr(CoordToMilsF(Emb.RowSpacing))
+        Else Result := FloatToJsonStr(CoordToMilsF(Emb.ColSpacing));
+        Exit;
+    End;
     If ExtraPCBPropertyOwner(PropName) = 9 Then
     Begin
         If PropName = 'IsPreRoute' Then Result := BoolToJsonStr(Obj.IsPreRoute)
@@ -44620,6 +46429,7 @@ Var
     Poly : IPCB_Polygon;
     Comp : IPCB_Component;
     Body : IPCB_ComponentBody;
+    Emb : IPCB_EmbeddedBoard;
     Oid, Owner, N : Integer;
     F : Double;
     B, IsBool, IsText, IsInt : Boolean;
@@ -44673,7 +46483,7 @@ Begin
         (PropName = 'FootprintDescription') Or (PropName = 'DefaultPCB3DModel') Or
         (PropName = 'SwapID_Pad') Or (PropName = 'SwapID_Part') Or
         (PropName = 'SourceDescription') Or (PropName = 'SwappedPadName') Or
-        (PropName = 'Texture');
+        (PropName = 'Texture') Or (PropName = 'DocumentPath');
     IsInt := (PropName = 'BarCodeKind') Or (PropName = 'BarCodeRenderMode') Or
         (PropName = 'MultilineTextAutoPosition') Or (PropName = 'TextPosition') Or
         (PropName = 'TextDimensionUnit') Or (PropName = 'TextPrecision') Or
@@ -44684,7 +46494,7 @@ Begin
         (PropName = 'OwnerPart_ID') Or (PropName = 'PasteMaskExpansionMode') Or
         (PropName = 'SolderMaskExpansionMode') Or (PropName = 'DrillType') Or
         (PropName = 'BorderSpaceType') Or (PropName = 'TextKind') Or
-        (PropName = 'FontID');
+        (PropName = 'FontID') Or (PropName = 'RowCount') Or (PropName = 'ColCount');
     B := False;
     F := 0;
     N := 0;
@@ -44705,7 +46515,21 @@ Begin
         Else If (F < 0) And (Owner <> 1) Then Exit;
     End;
 
-    If Owner = 9 Then
+    If Owner = 10 Then
+    Begin
+        { An array has at least one cell, a pitch above zero and a child   }
+        { document; anything else is refused, not written.                 }
+        If (PropName = 'DocumentPath') And (Trim(Value) = '') Then Exit;
+        If ((PropName = 'RowCount') Or (PropName = 'ColCount')) And (N < 1) Then Exit;
+        If ((PropName = 'RowSpacing') Or (PropName = 'ColSpacing')) And (F <= 0) Then Exit;
+        Emb := Obj;
+        If PropName = 'DocumentPath' Then Emb.DocumentPath := Value
+        Else If PropName = 'RowCount' Then Emb.RowCount := N
+        Else If PropName = 'ColCount' Then Emb.ColCount := N
+        Else If PropName = 'RowSpacing' Then Emb.RowSpacing := MilsToCoordF(F)
+        Else Emb.ColSpacing := MilsToCoordF(F);
+    End
+    Else If Owner = 9 Then
     Begin
         If PropName = 'IsPreRoute' Then Obj.IsPreRoute := B
         Else Obj.UserRouted := B;
@@ -44936,6 +46760,7 @@ Var
     Arc   : IPCB_Arc;
     Fill  : IPCB_Fill;
     Body  : IPCB_ComponentBody;
+    Emb   : IPCB_EmbeddedBoard;
 Begin
     Result := 0;
     Found := False;
@@ -44988,6 +46813,13 @@ Begin
         Begin
             Fill := Obj;
             If WantY Then Result := Fill.Y1Location Else Result := Fill.X1Location;
+            Found := True;
+        End
+        { The members PCB_PlaceEmbeddedBoard writes the array place to. }
+        Else If Oid = eEmbeddedBoardObject Then
+        Begin
+            Emb := Obj;
+            If WantY Then Result := Emb.YLocation Else Result := Emb.XLocation;
             Found := True;
         End;
     Except
@@ -45110,6 +46942,40 @@ Begin
     Else Exit;
     AsPrim.SetState_Cache := Cache;
     Result := True;
+End;
+
+{ A rule-driven via drops tenting writes on AD 26.11 (see PCB_SetViaTenting); }
+{ switch its mask cache to manual first so the flag sticks.                   }
+Procedure PCBManualMask(Via : IPCB_Via);
+Var
+    AsPad  : IPCB_Pad;
+    AsPrim : IPCB_Primitive;
+    Cache  : TPadCache;
+Begin
+    AsPad := Via;
+    AsPrim := AsPad;
+    Cache := AsPrim.GetState_Cache;
+    If Cache.SolderMaskExpansionValid <> eCacheManual Then
+    Begin
+        Cache.SolderMaskExpansionValid := eCacheManual;
+        AsPrim.SetState_Cache := Cache;
+    End;
+End;
+
+Function PCBTentOk(Via : IPCB_Via; IsTop : Boolean; Value : String) : Boolean;
+Var
+    Low : String;
+    Want : Boolean;
+Begin
+    Low := LowerCase(Value);
+    If (Low <> 'true') And (Low <> 'false') And (Low <> '1') And (Low <> '0') Then
+    Begin
+        Result := False;
+        Exit;
+    End;
+    Want := StrToBool(Value);
+    If IsTop Then Result := (Via.IsTenting_Top = Want)
+    Else Result := (Via.IsTenting_Bottom = Want);
 End;
 
 { The four testpoint flags (fabrication / assembly x top / bottom) on a via  }
@@ -45604,6 +47470,42 @@ Begin
     Else Result := '';
 End;
 
+{ THE TURN AND MIRROR OF AN EMBEDDED BOARD ARRAY, each in its own routine. }
+{ Rotation was never read or written on an array before #503, and a member }
+{ the script engine does not know halts the polling loop where no Try      }
+{ catches it: kept apart, only a call that asks for the array rotation    }
+{ can reach it. MirrorFlag is the member PCB_PlaceEmbeddedBoard writes.    }
+Function EmbeddedBoardRotation(Obj : IPCB_Primitive) : String;
+Var
+    Emb : IPCB_EmbeddedBoard;
+Begin
+    Emb := Obj;
+    Result := FloatToJsonStr(Emb.Rotation);
+End;
+
+Function EmbeddedBoardMirror(Obj : IPCB_Primitive) : String;
+Var
+    Emb : IPCB_EmbeddedBoard;
+Begin
+    Emb := Obj;
+    Result := BoolToJsonStr(Emb.MirrorFlag);
+End;
+
+{ The array rotation: 0, 90, 180 or 270 (Altium turns an array in steps  }
+{ of 90 only). False, and nothing written, for any other value.          }
+Function SetEmbeddedBoardRotation(Obj : IPCB_Primitive; Value : String) : Boolean;
+Var
+    Emb : IPCB_EmbeddedBoard;
+    A : Integer;
+Begin
+    Result := False;
+    If Not IsQuarterTurn(Value) Then Exit;
+    A := Round(StrToFloatDef(Value, 0));
+    Emb := Obj;
+    Emb.Rotation := A;
+    Result := True;
+End;
+
 Function GetPCBProperty(Obj : IPCB_Primitive; PropName : String) : String;
 Var
     Track : IPCB_Track;
@@ -45619,7 +47521,7 @@ Var
     Conn  : IPCB_Connection;
     Oid   : Integer;
     PosVal : Integer;
-    PosFound : Boolean;
+    PosFound, FreeFlag : Boolean;
     Have : Boolean;
 Begin
     Result := '';
@@ -45649,11 +47551,20 @@ Begin
         Else If PropName = 'DetailString' Then Result := Obj.GetState_DetailString
         Else If PropName = 'DRCError' Then Result := BoolToJsonStr(Obj.DRCError)
         Else If PropName = 'UniqueID' Then Result := Obj.UniqueID
+        Else If PropName = 'UniqueId' Then Result := Obj.UniqueID
         Else If PropName = 'IsElectricalPrim' Then Result := BoolToJsonStr(Obj.IsElectricalPrim)
         Else If PropName = 'Selected'   Then Result := BoolToJsonStr(Obj.Selected)
         { Hidden from view (a component's designator or comment switched  }
         { off, say); read only.                                           }
         Else If PropName = 'IsHidden'   Then Result := BoolToJsonStr(Obj.IsHidden)
+        { Owned by no placed part or other group object, by Altium's own     }
+        { test (an IPCB_Primitive member, so any board object answers it);  }
+        { read only.                                                         }
+        Else If PropName = 'IsFreePrimitive' Then
+        Begin
+            FreeFlag := Obj.IsFreePrimitive;
+            Result := BoolToJsonStr(FreeFlag);
+        End
         { 'Net.Name' is accepted as well as 'Net'. Designator.Text and
           Comment.Text are already accepted alongside their bare forms,
           so a caller who used one of those infers a dotted rule that
@@ -45777,6 +47688,10 @@ Begin
         Else If (PropName = 'SizeTop') Or (PropName = 'SizeMid') Or
                 (PropName = 'SizeBottom') Then
             Result := PCBGetStack(Obj, PropName)
+        { A fill's or a region's solder and paste mask, by ObjectId first: }
+        { the same names on a pad or a via take the routes below.          }
+        Else If FillMaskOwner(Oid) And FillMaskProperty(PropName) Then
+            Result := FillMaskRead(Obj, PropName)
         Else If (PropName = 'SolderMaskExpansion') Or
                 (PropName = 'SolderMaskBottomExpansion') Or
                 (PropName = 'SolderMaskSeparate') Or
@@ -45898,15 +47813,18 @@ Begin
         Begin
             If Oid = eComponentObject Then Begin Comp := Obj; Result := FloatToJsonStr(Comp.Rotation); End
             Else If Oid = ePadObject Then Begin Pad := Obj; Result := FloatToJsonStr(Pad.Rotation); End
-            Else If Oid = eTextObject Then Begin Txt := Obj; Result := FloatToJsonStr(Txt.Rotation); End;
+            Else If Oid = eTextObject Then Begin Txt := Obj; Result := FloatToJsonStr(Txt.Rotation); End
+            Else If Oid = eEmbeddedBoardObject Then Result := EmbeddedBoardRotation(Obj);
         End
         Else If PropName = 'Pattern' Then
         Begin
             If Oid = eComponentObject Then Begin Comp := Obj; Result := Comp.Pattern; End;
         End
+        { A placed component's Component Type (Standard, Graphical ...) by }
+        { the name obj_modify takes (ComponentKindName).                   }
         Else If PropName = 'ComponentKind' Then
         Begin
-            If Oid = eComponentObject Then Begin Comp := Obj; Result := IntToStr(Comp.ComponentKind); End;
+            If Oid = eComponentObject Then Begin Comp := Obj; Result := ComponentKindName(Comp.ComponentKind); End;
         End
         Else If PropName = 'SourceDesignator' Then
         Begin
@@ -45999,7 +47917,8 @@ Begin
         End
         Else If PropName = 'MirrorFlag' Then
         Begin
-            If Oid = eTextObject Then Begin Txt := Obj; Result := BoolToJsonStr(Txt.MirrorFlag); End;
+            If Oid = eTextObject Then Begin Txt := Obj; Result := BoolToJsonStr(Txt.MirrorFlag); End
+            Else If Oid = eEmbeddedBoardObject Then Result := EmbeddedBoardMirror(Obj);
         End
         { WRITABLE AND UNREADABLE IS THE SAME BUG IN THE OTHER DIRECTION.
           These three were added to the writer and not to this reader, so
@@ -46156,11 +48075,13 @@ Begin
         (PropName = 'SizeTop') Or (PropName = 'SizeMid') Or
         (PropName = 'SizeBottom') Or (PropName = 'SolderMaskExpansion') Or
         (PropName = 'SolderMaskBottomExpansion') Or
+        (PropName = 'PasteMaskExpansion') Or
         (PropName = 'BoundsLeft') Or (PropName = 'BoundsBottom') Or
         (PropName = 'BoundsRight') Or (PropName = 'BoundsTop') Or
         (PropName = 'Grid') Or (PropName = 'TrackSize') Or
         (PropName = 'MinTrack') Or (PropName = 'ArcApproximation') Or
-        (PropName = 'NeckWidthThreshold');
+        (PropName = 'NeckWidthThreshold') Or
+        (PropName = 'RowSpacing') Or (PropName = 'ColSpacing');
 End;
 
 { A text's height or stroke width, inside the modify bracket Altium wants: }
@@ -46296,6 +48217,13 @@ Begin
         Begin
             Matched := True;
         End
+        { A fill's or a region's solder and paste mask, by ObjectId first   }
+        { (see FillMaskWrite: the mode before the value, a value switching   }
+        { the mode to manual, every write read back).                        }
+        Else If FillMaskOwner(Oid) And FillMaskProperty(PropName) Then
+        Begin
+            If FillMaskWrite(Obj, PropName, Value) < 0 Then Refused := True;
+        End
         Else If (PropName = 'X') Or (PropName = 'Y') Then
         Begin
             { Moved as a DELTA off wherever the primitive currently is, so   }
@@ -46323,6 +48251,13 @@ Begin
         Else If PropName = 'Selected' Then Obj.Selected := StrToBool(Value)
         { Read only: a designator or comment is shown with NameOn / CommentOn. }
         Else If PropName = 'IsHidden' Then
+        Begin
+            NotePropertyDiag('failed', PropName);
+            Result := -1;
+            Exit;
+        End
+        { Read only: what owns an object is not a flag to set. }
+        Else If PropName = 'IsFreePrimitive' Then
         Begin
             NotePropertyDiag('failed', PropName);
             Result := -1;
@@ -46393,6 +48328,23 @@ Begin
             If Oid = eArcObject Then Begin Arc := Obj; Arc.EndAngle := StrToFloatDef(Value, 0); End
             Else Matched := False;
         End
+        { A placed component's Component Type by name (ComponentKindOf), as }
+        { Graphical keeps a board-only part out of the BOM and pick-and-    }
+        { place. Read back; an unknown name is refused, writing nothing.    }
+        Else If PropName = 'ComponentKind' Then
+        Begin
+            If Oid = eComponentObject Then
+            Begin
+                Comp := Obj;
+                If ComponentKindOf(Value) < 0 Then Refused := True
+                Else
+                Begin
+                    Comp.ComponentKind := ComponentKindOf(Value);
+                    If Comp.ComponentKind <> ComponentKindOf(Value) Then Refused := True;
+                End;
+            End
+            Else Matched := False;
+        End
         Else If PropName = 'Rotation' Then
         Begin
             If Oid = eComponentObject Then Begin Comp := Obj; Comp.Rotation := StrToFloatDef(Value, 0); End
@@ -46412,6 +48364,11 @@ Begin
                 Txt := Obj;
                 Txt.Rotation := StrToFloatDef(Value, 0);
                 Txt.MoveByXY(0, 0);
+            End
+            { An array turns in steps of 90 only; any other angle is refused. }
+            Else If Oid = eEmbeddedBoardObject Then
+            Begin
+                If Not SetEmbeddedBoardRotation(Obj, Value) Then Refused := True;
             End
             Else Matched := False;
         End
@@ -46521,13 +48478,15 @@ Begin
         { then relink -- the order is the caller's, in one set string.       }
         Else If PropName = 'IsTenting_Top' Then
         Begin
-            If Oid = eViaObject Then Begin Via := Obj; Via.IsTenting_Top := StrToBool(Value); End
-            Else Matched := False;
+            If Oid = eViaObject Then Begin Via := Obj; PCBManualMask(Via);
+                Via.IsTenting_Top := StrToBool(Value); Refused := Not PCBTentOk(Via, True, Value);
+            End Else Matched := False;
         End
         Else If PropName = 'IsTenting_Bottom' Then
         Begin
-            If Oid = eViaObject Then Begin Via := Obj; Via.IsTenting_Bottom := StrToBool(Value); End
-            Else Matched := False;
+            If Oid = eViaObject Then Begin Via := Obj; PCBManualMask(Via);
+                Via.IsTenting_Bottom := StrToBool(Value); Refused := Not PCBTentOk(Via, False, Value);
+            End Else Matched := False;
         End
         Else If (PropName = 'Mode') Or (PropName = 'SizeTop') Or
                 (PropName = 'SizeMid') Or (PropName = 'SizeBottom') Then
@@ -46995,7 +48954,7 @@ Begin
         (PropName = 'ObjectId') Or (PropName = 'X') Or (PropName = 'Y') Or
         (PropName = 'Layer') Or (PropName = 'Descriptor') Or
         (PropName = 'DetailString') Or (PropName = 'DRCError') Or
-        (PropName = 'UniqueID') Or (PropName = 'IsElectricalPrim') Or
+        (PropName = 'UniqueID') Or (PropName = 'UniqueId') Or (PropName = 'IsElectricalPrim') Or
         (PropName = 'Selected') Or (PropName = 'IsHidden') Or (PropName = 'Net') Or
         (PropName = 'Net.Name') Or (PropName = 'X1') Or (PropName = 'Y1') Or
         (PropName = 'X2') Or (PropName = 'Y2') Or (PropName = 'Width') Or
@@ -47005,7 +48964,7 @@ Begin
         (PropName = 'Size') Or (PropName = 'TopShape') Or
         (PropName = 'TopXSize') Or (PropName = 'TopYSize') Or
         (PropName = 'Rotation') Or (PropName = 'Name') Or
-        (PropName = 'Text') Or (PropName = 'Pattern') Or
+        (PropName = 'Text') Or (PropName = 'Pattern') Or (PropName = 'ComponentKind') Or
         (PropName = 'Designator') Or (PropName = 'Designator.Text') Or
         (PropName = 'Comment') Or (PropName = 'Comment.Text') Or
         (PropName = 'SourceDesignator') Or (PropName = 'ComponentKind') Or
@@ -47040,6 +48999,8 @@ Begin
         (PropName = 'SolderMaskBottomExpansion') Or
         (PropName = 'SolderMaskSeparate') Or (PropName = 'SolderMaskManual') Or
         (PropName = 'SolderMaskFromHoleEdge') Or
+        (PropName = 'PasteMaskExpansion') Or (PropName = 'IsFreePrimitive') Or
+        (PropName = 'PasteMaskEnabled') Or
         (PropName = 'IsTenting_Top') Or (PropName = 'IsTenting_Bottom') Or
         (PropName = 'IsTestpoint_Top') Or (PropName = 'IsTestpoint_Bottom') Or
         (PropName = 'IsAssyTestpoint_Top') Or
@@ -47093,7 +49054,7 @@ End;
   Reported by a user as too many functions listed to find the right one. }
 Function KnownPCBPropertyList(Dummy : Integer) : String;
 Begin
-    Result := 'XCenter_mm, YCenter_mm, Radius_mm, BoundsLeft_mm, BoundsBottom_mm, BoundsRight_mm, BoundsTop_mm, IsHidden, Address, ComponentDesignator, PadName, X1_mm, Y1_mm, X2_mm, Y2_mm, Width_mm, X_mm, Y_mm, TopXSize_mm, TopYSize_mm, HoleSize_mm, SolderMaskExpansion_mm, SolderMaskExpansionMode, ObjectId, X, Y, Layer, Descriptor, DetailString, DRCError, UniqueID, IsElectricalPrim, Selected, Net, X1, Y1, '
+    Result := 'XCenter_mm, YCenter_mm, Radius_mm, BoundsLeft_mm, BoundsBottom_mm, BoundsRight_mm, BoundsTop_mm, IsHidden, Address, ComponentDesignator, PadName, X1_mm, Y1_mm, X2_mm, Y2_mm, Width_mm, X_mm, Y_mm, TopXSize_mm, TopYSize_mm, HoleSize_mm, SolderMaskExpansion_mm, SolderMaskExpansionMode, ObjectId, X, Y, Layer, Descriptor, DetailString, DRCError, UniqueID, UniqueId, IsElectricalPrim, Selected, Net, X1, Y1, '
         + 'X2, Y2, Width, Radius, StartAngle, EndAngle, XCenter, YCenter, '
         + 'HoleSize, Size, TopShape, TopXSize, TopYSize, Rotation, Name, '
         + 'Text, Pattern, Designator, Comment, SourceDesignator, ComponentKind, '
@@ -47113,6 +49074,7 @@ Begin
         + 'SizeTop, SizeMid, SizeBottom, SolderMaskExpansion, '
         + 'SolderMaskBottomExpansion, SolderMaskSeparate, SolderMaskManual, '
         + 'SolderMaskFromHoleEdge, IsTenting_Top, IsTenting_Bottom, '
+        + 'PasteMaskExpansion, PasteMaskEnabled, IsFreePrimitive, '
         + 'IsTestpoint_Top, IsTestpoint_Bottom, IsAssyTestpoint_Top, '
         + 'IsAssyTestpoint_Bottom, BoundsLeft, BoundsBottom, BoundsRight, '
         + 'BoundsTop, UnionIndex, Identifier, Grid, TrackSize, MinTrack, '
@@ -47140,7 +49102,7 @@ Begin
         + 'TextureRotation, IsPreRoute, UserRouted, PasteMaskExpansionMode, '
         + 'SolderMaskExpansionMode, PasteMaskUsePercent, PasteMaskPercent, '
         + 'PasteMaskEnabled, DrillType, IsVirtualPin, FlippedOnLayer, '
-        + 'BorderSpaceType, '
+        + 'BorderSpaceType, DocumentPath, RowCount, ColCount, RowSpacing, ColSpacing, '
         { The generated reads, from the generator rather than retyped. }
         + GeneratedPCBPropertyList(0);
 End;
@@ -47168,31 +49130,60 @@ Begin
     Result := Result + '}';
 End;
 
+{ ON A FILL OR A REGION THE MASK MODES GO IN FIRST. Pass 1 writes only the }
+{ SolderMaskExpansionMode / PasteMaskExpansionMode assignments, pass 2     }
+{ everything else in the order given, so a value given before its mode is  }
+{ still written in manual mode. A value whose mask the same set string     }
+{ puts in another mode is refused (FillMaskValueContradicted). Every other }
+{ object takes one pass, in the caller's order, as before.                 }
 Procedure ApplySetPropertiesPCB(Obj : IPCB_Primitive; SetStr : String);
 Var
     Remaining, Assignment, PropName, PropValue : String;
-    PipePos, EqPos : Integer;
+    SolderModeAsked, PasteModeAsked : String;
+    PipePos, EqPos, Pass, Passes : Integer;
+    ModesFirst, IsMode : Boolean;
 Begin
-    Remaining := SetStr;
-    While Remaining <> '' Do
+    ModesFirst := FillMaskOwner(Obj.ObjectId);
+    If ModesFirst Then Passes := 2 Else Passes := 1;
+    SolderModeAsked := '';
+    PasteModeAsked := '';
+    For Pass := 1 To Passes Do
     Begin
-        PipePos := Pos('|', Remaining);
-        If PipePos > 0 Then
-        Begin Assignment := Copy(Remaining, 1, PipePos - 1); Remaining := Copy(Remaining, PipePos + 1, Length(Remaining)); End
-        Else Begin Assignment := Remaining; Remaining := ''; End;
-        EqPos := Pos('=', Assignment);
-        If EqPos = 0 Then Continue;
-        PropName := Copy(Assignment, 1, EqPos - 1);
-        PropValue := Copy(Assignment, EqPos + 1, Length(Assignment));
-        SetPCBProperty(Obj, PropName, PropValue);
-        { A lone SolderMaskExpansion is for both sides (issue #61): it is  }
-        { the top value once the sides are separate, so on such a via or   }
-        { pad the old bottom would stay behind. As set_pad_properties does, }
-        { the bottom follows unless the same set string gives it a value.  }
-        If (PropName = 'SolderMaskExpansion') And IsFloatStr(PropValue)
-            And (Pos('SolderMaskBottomExpansion=', SetStr) = 0) Then
+        Remaining := SetStr;
+        While Remaining <> '' Do
         Begin
-            Try PCBSetMask(Obj, 'SolderMaskBottomExpansion', PropValue); Except End;
+            PipePos := Pos('|', Remaining);
+            If PipePos > 0 Then
+            Begin Assignment := Copy(Remaining, 1, PipePos - 1); Remaining := Copy(Remaining, PipePos + 1, Length(Remaining)); End
+            Else Begin Assignment := Remaining; Remaining := ''; End;
+            EqPos := Pos('=', Assignment);
+            If EqPos = 0 Then Continue;
+            PropName := Copy(Assignment, 1, EqPos - 1);
+            PropValue := Copy(Assignment, EqPos + 1, Length(Assignment));
+            If ModesFirst Then
+            Begin
+                IsMode := (PropName = 'SolderMaskExpansionMode') Or
+                    (PropName = 'PasteMaskExpansionMode');
+                If (Pass = 1) And (Not IsMode) Then Continue;
+                If (Pass = 2) And IsMode Then Continue;
+                If PropName = 'SolderMaskExpansionMode' Then SolderModeAsked := PropValue;
+                If PropName = 'PasteMaskExpansionMode' Then PasteModeAsked := PropValue;
+                If FillMaskValueContradicted(PropName, SolderModeAsked, PasteModeAsked) Then
+                Begin
+                    NotePropertyDiag('failed', PropName);
+                    Continue;
+                End;
+            End;
+            SetPCBProperty(Obj, PropName, PropValue);
+            { A lone SolderMaskExpansion is for both sides (issue #61): it is  }
+            { the top value once the sides are separate, so on such a via or   }
+            { pad the old bottom would stay behind. As set_pad_properties does, }
+            { the bottom follows unless the same set string gives it a value.  }
+            If (PropName = 'SolderMaskExpansion') And IsFloatStr(PropValue)
+                And (Pos('SolderMaskBottomExpansion=', SetStr) = 0) Then
+            Begin
+                Try PCBSetMask(Obj, 'SolderMaskBottomExpansion', PropValue); Except End;
+            End;
         End;
     End;
 End;
@@ -47719,6 +49710,44 @@ End;
 { '' when every one of them resolves. Checked before the iteration starts so   }
 { a bad name costs nothing rather than relocating half the matched objects.    }
 
+{ First read-only PCB property assigned in SetStr, or '' when none.         }
+{ Used by BatchModifyPreflight so read-only writes like Poured=true fail    }
+{ before earlier batch operations mutate the board.                         }
+Function ReadOnlyPCBPropertyInSet(SetStr : String) : String;
+Var
+    Remaining, Assignment, PropName : String;
+    PipePos, EqPos : Integer;
+Begin
+    Result := '';
+    Remaining := SetStr;
+    While Remaining <> '' Do
+    Begin
+        PipePos := Pos('|', Remaining);
+        If PipePos > 0 Then
+        Begin Assignment := Copy(Remaining, 1, PipePos - 1); Remaining := Copy(Remaining, PipePos + 1, Length(Remaining)); End
+        Else Begin Assignment := Remaining; Remaining := ''; End;
+        EqPos := Pos('=', Assignment);
+        If EqPos <= 1 Then Continue;
+        PropName := Trim(Copy(Assignment, 1, EqPos - 1));
+        If (PropName = 'Poured') Or (PropName = 'PourIndex') Or
+           (PropName = 'ObjectId') Or (PropName = 'Descriptor') Or
+           (PropName = 'DetailString') Or (PropName = 'DRCError') Or
+           (PropName = 'UniqueID') Or (PropName = 'UniqueId') Or
+           (PropName = 'IsElectricalPrim') Or (PropName = 'InComponent') Or
+           (PropName = 'Component') Or (PropName = 'InPolygon') Or
+           (PropName = 'IsRedundant') Or (PropName = 'TopShapeName') Or
+           (PropName = 'IsTestpoint_Top') Or (PropName = 'IsTestpoint_Bottom') Or
+           (PropName = 'IsAssyTestpoint_Top') Or (PropName = 'IsAssyTestpoint_Bottom') Or
+           (PropName = 'BoundsLeft') Or (PropName = 'BoundsBottom') Or
+           (PropName = 'BoundsRight') Or (PropName = 'BoundsTop') Or
+           (PropName = 'Identifier') Then
+        Begin
+            Result := PropName;
+            Exit;
+        End;
+    End;
+End;
+
 Function UnresolvedLayerAssignment(Board : IPCB_Board; SetStr : String) : String;
 Var
     Remaining, Assignment, PropName, PropValue : String;
@@ -47821,6 +49850,117 @@ Begin
     T := Round(MaxY);
 End;
 
+{ Whether the board uses Advanced rigid-flex mode. There the board keeps   }
+{ every bend line in one list of its own, and Altium empties the regions'   }
+{ lists whenever it brings them up to date (measured on AD 26.11: Board    }
+{ Planning Mode's bend line command did so, keeping the board's list).     }
+Function FlexAdvanced(Board : IPCB_Board) : Boolean;
+Begin
+    Result := False;
+    Try Result := Board.GetState_RigidFlexAdvanced; Except Result := False; End;
+End;
+
+{ The board's own bend lines, seven entries each in L: from x, from y, to }
+{ x, to y, fold index, radius, angle in thousandths of a degree.          }
+Procedure FlexSaveBends(Board : IPCB_Board; L : TStringList);
+Var
+    Outline : IPCB_BoardOutline;
+    BL : IPCB_BendingLine;
+    I : Integer;
+    P, Q : TPoint;
+Begin
+    Outline := Board.BoardOutline;
+    For I := 0 To Outline.GetState_BendingLinesCount - 1 Do
+    Begin
+        BL := Outline.GetState_BendingLine(I);
+        P := BL.FromPoint;
+        Q := BL.ToPoint;
+        L.Add(IntToStr(P.X));
+        L.Add(IntToStr(P.Y));
+        L.Add(IntToStr(Q.X));
+        L.Add(IntToStr(Q.Y));
+        L.Add(IntToStr(BL.FoldIndex));
+        L.Add(IntToStr(BL.Radius));
+        L.Add(IntToStr(Round(BL.Angle * 1000)));
+    End;
+End;
+
+{ Whether the board's own list holds a bend line from P to Q. }
+Function FlexHasBend(Board : IPCB_Board; P : TPoint; Q : TPoint) : Boolean;
+Var
+    Outline : IPCB_BoardOutline;
+    BL : IPCB_BendingLine;
+    I : Integer;
+    A, B : TPoint;
+Begin
+    Result := False;
+    Outline := Board.BoardOutline;
+    For I := 0 To Outline.GetState_BendingLinesCount - 1 Do
+    Begin
+        BL := Outline.GetState_BendingLine(I);
+        A := BL.FromPoint;
+        B := BL.ToPoint;
+        If (A.X = P.X) And (A.Y = P.Y) And (B.X = Q.X) And (B.Y = Q.Y) Then
+        Begin
+            Result := True;
+            Exit;
+        End;
+    End;
+End;
+
+{ Puts back the saved bend lines a region rebuild took out of the board's }
+{ own list (it empties it, measured on AD 26.11). A region's              }
+{ CreateBendingLine adds to that list in Advanced mode. Answers how many  }
+{ saved lines are still missing.                                          }
+Function FlexRestoreBends(Board : IPCB_Board; L : TStringList) : Integer;
+Var
+    Reg : IPCB_BoardRegion;
+    I : Integer;
+    P, Q : TPoint;
+Begin
+    Result := 0;
+    Reg := Nil;
+    Try Reg := Board.GetState_BoardRegionManager.GetProperty_BoardRegion(0); Except Reg := Nil; End;
+    I := 0;
+    While I + 6 < L.Count Do
+    Begin
+        P := Point(StrToInt(L.Strings[I]), StrToInt(L.Strings[I + 1]));
+        Q := Point(StrToInt(L.Strings[I + 2]), StrToInt(L.Strings[I + 3]));
+        If Not FlexHasBend(Board, P, Q) Then
+        Begin
+            If Reg <> Nil Then
+                Reg.CreateBendingLine(P, Q, StrToInt(L.Strings[I + 4]),
+                    StrToInt(L.Strings[I + 5]), StrToInt(L.Strings[I + 6]) / 1000);
+            If Not FlexHasBend(Board, P, Q) Then Inc(Result);
+        End;
+        I := I + 7;
+    End;
+End;
+
+{ Rebuilds the layer stack regions (Full: from the outline as well as the  }
+{ split lines). In Advanced mode the rebuild empties the board's own bend  }
+{ line list (measured on AD 26.11), so the lines are saved first and put  }
+{ back. Answers how many could not be put back.                           }
+Function FlexRebuildRegions(Board : IPCB_Board; Full : Boolean) : Integer;
+Var
+    L : TStringList;
+Begin
+    Result := 0;
+    If Not FlexAdvanced(Board) Then
+    Begin
+        Board.RebuildSplitBoardRegions(Full);
+        Exit;
+    End;
+    L := TStringList.Create;
+    Try
+        FlexSaveBends(Board, L);
+        Board.RebuildSplitBoardRegions(Full);
+        Result := FlexRestoreBends(Board, L);
+    Finally
+        L.Free;
+    End;
+End;
+
 { After the outline is rewritten: Altium's own refresh of the cached size,   }
 { as the community outline scripts do (PolygonReFitBO.pas). Apart from the  }
 { caller, so these two calls are the only new identifiers in one place.      }
@@ -47832,7 +49972,7 @@ Begin
     Board.BoardOutline.SetState_XSizeYSize;
     Board.BoardOutline.GraphicallyInvalidate;
     Board.UpdateBoardOutline;
-    Board.RebuildSplitBoardRegions(True);
+    FlexRebuildRegions(Board, True);
 End;
 
 { A polygon or board outline holds one segment past PointCount: the closing }
@@ -51367,10 +53507,45 @@ Begin
         + 'Checker dialog instead, which needs a person to press Run."';
 End;
 
+{ Shelved polygons on Board, comma-separated, or '' when none are shelved.   }
+{ Measured on AD 26.11: Board.RunBatchDesignRuleCheck pops a blocking modal  }
+{ "Design Rule Check" ("Design contains shelved or modified (but not         }
+{ repoured) polygons.") whenever any polygon is shelved, freezing the single-}
+{ threaded script polling loop indefinitely. Checking here fails fast.       }
+Function DrcShelvedPolygons(Board : IPCB_Board) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    Poly : IPCB_Polygon;
+    PolyName : String;
+Begin
+    Result := '';
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(ePolyObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        Poly := Iter.FirstPCBObject;
+        While Poly <> Nil Do
+        Begin
+            If Not Poly.Poured Then
+            Begin
+                PolyName := '';
+                Try PolyName := Poly.Name; Except PolyName := ''; End;
+                If PolyName = '' Then PolyName := '(unnamed)';
+                If Result <> '' Then Result := Result + ', ';
+                Result := Result + PolyName;
+            End;
+            Poly := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+End;
+
 Function PCB_RunDRC(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
-    JsonItems, ReportPath, AllowStr, OutputsPath : String;
+    JsonItems, ReportPath, AllowStr, OutputsPath, ShelvedPolys : String;
     ReportPresent, AllowModal, ReportFresh, BatchOk : Boolean;
     ReportBefore, ReportAfter, OutputsBefore, OutputsAfter : Integer;
     BoardDoc : IServerDocument;
@@ -51407,26 +53582,38 @@ Begin
     { deleted first: a report present afterwards is this run's.             }
     If Not AllowModal Then
     Begin
-        ReportPath := WorkspaceDir + 'drc_batch_report.html';
-        Try If FileExists(ReportPath) Then DeleteFile(ReportPath); Except End;
-        BatchOk := False;
-        Try
-            BatchOk := Board.RunBatchDesignRuleCheck(ReportPath, 0, False, False);
-        Except
+        ShelvedPolys := DrcShelvedPolygons(Board);
+        If ShelvedPolys <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'SHELVED_POLYGONS',
+                'Batch DRC refused because shelved polygon(s) trigger a blocking '
+                + 'modal dialog in Altium: ' + ShelvedPolys
+                + '. Call pcb_repour_polygons(restore_shelved=True) first, '
+                + 'or pass allow_modal=true.');
+        End
+        Else
+        Begin
+            ReportPath := WorkspaceDir + 'drc_batch_report.html';
+            Try If FileExists(ReportPath) Then DeleteFile(ReportPath); Except End;
             BatchOk := False;
+            Try
+                BatchOk := Board.RunBatchDesignRuleCheck(ReportPath, 0, False, False);
+            Except
+                BatchOk := False;
+            End;
+            ReportPresent := False;
+            Try ReportPresent := FileExists(ReportPath); Except End;
+            Result := BuildSuccessResponse(RequestId,
+                '{' + DrcViolationsJson(Board) + ','
+                + '"mode":"batch",'
+                + '"board_path":"' + EscapeJsonString(Board.FileName) + '",'
+                + '"drc_triggered":true,'
+                + '"drc_confirmed":' + BoolToJsonStr(ReportPresent) + ','
+                + '"batch_returned":' + BoolToJsonStr(BatchOk) + ','
+                + '"report_present":' + BoolToJsonStr(ReportPresent) + ','
+                + '"report_path":"' + EscapeJsonString(ReportPath) + '"'
+                + DrcBatchReason(ReportPresent) + '}');
         End;
-        ReportPresent := False;
-        Try ReportPresent := FileExists(ReportPath); Except End;
-        Result := BuildSuccessResponse(RequestId,
-            '{' + DrcViolationsJson(Board) + ','
-            + '"mode":"batch",'
-            + '"board_path":"' + EscapeJsonString(Board.FileName) + '",'
-            + '"drc_triggered":true,'
-            + '"drc_confirmed":' + BoolToJsonStr(ReportPresent) + ','
-            + '"batch_returned":' + BoolToJsonStr(BatchOk) + ','
-            + '"report_present":' + BoolToJsonStr(ReportPresent) + ','
-            + '"report_path":"' + EscapeJsonString(ReportPath) + '"'
-            + DrcBatchReason(ReportPresent) + '}');
         Exit;
     End;
 
@@ -56082,6 +58269,7 @@ End;
 { type, and each feature: its type, side and material, the IPC-4761 tenting, }
 { plugging, filling and capping) and back drilling (stubs, oversize). Vias   }
 { that agree are counted together. Params: limit (vias listed, default 200).  }
+{ The type comes with its name and Altium's words for it (0 = none).        }
 {..............................................................................}
 Function ViaStructureJson(Via : IPCB_Via) : String;
 Var
@@ -56104,10 +58292,11 @@ Begin
             Feats := Feats + JsonObj(JsonInt('type', F.FeatureType) + ','
                 + JsonInt('side', F.Side) + ',' + JsonStr('material', F.Material));
         End;
-        Result := JsonInt('structure_type', VS.StructureType);
-    End
-    Else
-        Result := JsonInt('structure_type', -1);
+    End;
+    { The type with its name (Utils.pas ViaStructureFields). A via with no   }
+    { structure object is type 0, None, as Altium shows it: this read gave   }
+    { -1 for it before, a number no via can be written to.                  }
+    Result := ViaStructureFields(ViaStructureOf(Via));
     BD := Via;
     Result := Result + ',' + JsonRaw('features', '[' + Feats + ']') + ','
         + JsonBool('back_drilled', BD.IsBackdrill) + ','
@@ -57037,12 +59226,9 @@ Begin
         Exit;
     End;
 
-    Try
-        Outline.Invalidate;
-        Outline.Rebuild;
-        Outline.Validate;
-    Except
-    End;
+    { A read never rebuilds the outline: on a rigid-flex board the rebuild  }
+    { remade the board regions from the outline alone, one region with no  }
+    { split or bend lines, and a save kept the loss (#544).                 }
 
     // Bounding rectangle, from the vertices it is reported with (see
     // OutlineExtents): the cached one went stale after a reshape.
@@ -57762,6 +59948,203 @@ Begin
     Result := Kind = 'PCBLIB';
 End;
 
+{..............................................................................}
+{ pcb.layer_info: plain facts about the layers of the board in front, or of  }
+{ the library in front (its own board, as pcb.layer_view). Read only.        }
+{   signal_layer_count  the layer stack SignalLayerCount                     }
+{   electrical_layers   Board.ElectricalLayerIterator, in its order          }
+{   names               a comma list, each converted with String2Layer. A     }
+{                       name Altium knows no layer by reads eNoLayer and is   }
+{                       reported unknown, not refused.                        }
+{   used_layers         true: every layer Board.LayerIsUsed says holds a      }
+{                       primitive, the legacy range and every mechanical      }
+{                       layer up to 1024.                                     }
+{ Each layer: id (the layer number), token (Layer2String), layer (the name   }
+{ the other commands take), name (the user name), plane, and used.          }
+{..............................................................................}
+
+Function LiIsPlane(Lyr : TLayer) : Boolean;
+Begin
+    Result := (Lyr >= eInternalPlane1) And (Lyr <= eInternalPlane16);
+End;
+
+{ The user name of a layer, or empty. }
+Function LiUserName(LayerStack : IPCB_LayerStack_V7; Lyr : TLayer) : String;
+Var
+    Obj : IPCB_LayerObject_V7;
+Begin
+    Result := '';
+    If LayerStack = Nil Then Exit;
+    Obj := Nil;
+    Try Obj := LayerStack.LayerObject_V7[Lyr]; Except Obj := Nil; End;
+    If Obj <> Nil Then
+        Try Result := Obj.Name; Except Result := ''; End;
+End;
+
+{ Whether a primitive sits on the layer; False when Altium cannot say. }
+Function LiUsed(Board : IPCB_Board; Lyr : TLayer) : Boolean;
+Begin
+    Result := False;
+    Try Result := Board.LayerIsUsed[Lyr]; Except Result := False; End;
+End;
+
+{ The fields of one layer of the reply, without the braces. }
+Function LiLayerFields(Board : IPCB_Board; LayerStack : IPCB_LayerStack_V7;
+    Lyr : TLayer) : String;
+Var
+    Token : String;
+Begin
+    Token := '';
+    Try Token := Layer2String(Lyr); Except Token := ''; End;
+    Result := '"id":' + IntToStr(Lyr) + ','
+        + '"token":"' + EscapeJsonString(Token) + '",'
+        + '"layer":"' + EscapeJsonString(LayerDisplayName(Lyr)) + '",'
+        + '"name":"' + EscapeJsonString(LiUserName(LayerStack, Lyr)) + '",'
+        + '"plane":' + BoolToJsonStr(LiIsPlane(Lyr)) + ','
+        + '"used":' + BoolToJsonStr(LiUsed(Board, Lyr));
+End;
+
+{ One entry of the names list: what String2Layer makes of the name. matches }
+{ says whether the name is that layer token, bridge name or user name,     }
+{ spaces and case aside; false means Altium read it some other way.        }
+Function LiNameJson(Board : IPCB_Board; LayerStack : IPCB_LayerStack_V7;
+    Name : String) : String;
+Var
+    Lyr : TLayer;
+    Token, Wanted : String;
+    Matches : Boolean;
+Begin
+    Lyr := eNoLayer;
+    Try Lyr := String2Layer(Name); Except Lyr := eNoLayer; End;
+    Result := '{"asked":"' + EscapeJsonString(Name) + '",';
+    If Lyr = eNoLayer Then
+    Begin
+        Result := Result + '"id":' + IntToStr(Lyr) + ',"unknown":true}';
+        Exit;
+    End;
+    Token := '';
+    Try Token := Layer2String(Lyr); Except Token := ''; End;
+    Wanted := NormalizeLayerName(Name);
+    Matches := (Wanted = NormalizeLayerName(Token))
+        Or (Wanted = NormalizeLayerName(LayerDisplayName(Lyr)))
+        Or (Wanted = NormalizeLayerName(LiUserName(LayerStack, Lyr)));
+    Result := Result + '"unknown":false,"matches":' + BoolToJsonStr(Matches) + ','
+        + LiLayerFields(Board, LayerStack, Lyr) + '}';
+End;
+
+Function PCB_LayerInfo(Params : String; RequestId : String) : String;
+Var
+    PcbLib : IPCB_Library;
+    Board : IPCB_Board;
+    LayerStack : IPCB_LayerStack_V7;
+    Iter : IPCB_LayerObjectIterator;
+    Lyr : TLayer;
+    N, SignalCount, Count, Planes : Integer;
+    Rest, Item, Electrical, Named, UsedList, UsedTail, SignalJson, BoardFile : String;
+    More : Boolean;
+Begin
+    { A library in front: its own board, the footprint being edited, and    }
+    { never another open board, also when the library cannot be had.       }
+    PcbLib := Nil;
+    Board := Nil;
+    If LvPcbLibInFront(0) Then
+    Begin
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then
+            Try Board := PcbLib.Board; Except Board := Nil; End;
+    End
+    Else
+        Board := GetPCBBoardAnywhere(0);
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB',
+            'No PCB document or PCB library is active');
+        Exit;
+    End;
+    LayerStack := Nil;
+    Try LayerStack := Board.LayerStack_V7; Except LayerStack := Nil; End;
+
+    SignalCount := -1;
+    If LayerStack <> Nil Then
+        Try SignalCount := LayerStack.SignalLayerCount; Except SignalCount := -1; End;
+    If SignalCount < 0 Then SignalJson := 'null'
+    Else SignalJson := IntToStr(SignalCount);
+
+    { The electrical layers in the order the iterator hands them out. The   }
+    { iterator is a plain interface with no Destroy: nothing to give back.  }
+    Electrical := '';
+    Count := 0;
+    Planes := 0;
+    Iter := Nil;
+    Try Iter := Board.ElectricalLayerIterator; Except Iter := Nil; End;
+    If Iter <> Nil Then
+    Begin
+        Try
+            Iter.SetBeforeFirst;
+            More := Iter.Next;
+            While More And (Count < 1024) Do
+            Begin
+                Lyr := Iter.Layer;
+                If Electrical <> '' Then Electrical := Electrical + ',';
+                Electrical := Electrical + '{' + LiLayerFields(Board, LayerStack, Lyr) + '}';
+                Inc(Count);
+                If LiIsPlane(Lyr) Then Inc(Planes);
+                More := Iter.Next;
+            End;
+        Except
+            { the layers read so far stand }
+        End;
+        Iter := Nil;
+    End;
+
+    Named := '';
+    Rest := ExtractJsonValue(Params, 'names');
+    While Rest <> '' Do
+    Begin
+        Item := LvNextItem(Rest);
+        If Item = '' Then Continue;
+        If Named <> '' Then Named := Named + ',';
+        Named := Named + LiNameJson(Board, LayerStack, Item);
+    End;
+
+    { Only the layers something sits on, so the reply stays small: the     }
+    { legacy range as pcb.layer_view lists it, then every mechanical layer  }
+    { from 17 up, enabled or not (a disabled layer can still hold objects). }
+    UsedTail := '';
+    If LowerCase(Trim(ExtractJsonValue(Params, 'used_layers'))) = 'true' Then
+    Begin
+        UsedList := '';
+        For Lyr := eTopLayer To eMultiLayer Do
+        Begin
+            If GetLayerString(Lyr) = 'Unknown' Then Continue;
+            If Not LiUsed(Board, Lyr) Then Continue;
+            If UsedList <> '' Then UsedList := UsedList + ',';
+            UsedList := UsedList + '{' + LiLayerFields(Board, LayerStack, Lyr) + '}';
+        End;
+        For N := 17 To 1024 Do
+        Begin
+            Lyr := MechLayerFromNumber(N);
+            If Lyr = eNoLayer Then Break;
+            If Not LiUsed(Board, Lyr) Then Continue;
+            If UsedList <> '' Then UsedList := UsedList + ',';
+            UsedList := UsedList + '{' + LiLayerFields(Board, LayerStack, Lyr) + '}';
+        End;
+        UsedTail := ',"used_layers":[' + UsedList + ']';
+    End;
+
+    BoardFile := '';
+    Try BoardFile := Board.FileName; Except BoardFile := ''; End;
+    Result := BuildSuccessResponse(RequestId, '{'
+        + '"board_path":"' + EscapeJsonString(BoardFile) + '",'
+        + '"library":' + BoolToJsonStr(PcbLib <> Nil) + ','
+        + '"signal_layer_count":' + SignalJson + ','
+        + '"electrical_layer_count":' + IntToStr(Count) + ','
+        + '"plane_layer_count":' + IntToStr(Planes) + ','
+        + '"electrical_layers":[' + Electrical + '],'
+        + '"names":[' + Named + ']'
+        + UsedTail + '}');
+End;
+
 Function PCB_LayerView(Params : String; RequestId : String) : String;
 Var
     PcbLib : IPCB_Library;
@@ -57933,6 +60316,356 @@ Begin
         + '"layers":[' + Items + '],'
         + '"not_applied":[' + NotApplied + '],'
         + '"unknown_layers":[' + Unknown + ']}');
+End;
+
+{..............................................................................}
+{ PCB_Pick - The person at Altium picks a point or an object in the board or  }
+{ the PCB library in front, and the reply says what was picked.               }
+{                                                                              }
+{ Params:                                                                      }
+{   action  location | object | object_at (default object)                    }
+{   prompt  the status bar text Altium shows while it waits                   }
+{   x, y    object_at only: the point, absolute board coordinates in mils     }
+{   kinds   comma list of the object kinds a pick may return: track, arc,    }
+{           via, pad, fill, region, text, polygon, component, body,           }
+{           dimension, connection, split_plane. Empty: every drawn kind but   }
+{           the last two (a plane covers the whole board and would make every }
+{           click ambiguous).                                                  }
+{                                                                              }
+{ location   Board.ChooseLocation shows the prompt and waits for a click.     }
+{            False means the user pressed Esc: cancelled true.                }
+{ object     Board.GetObjectAtCursor waits for a click on an object of the    }
+{            kinds asked. No object comes back for a click that hit none of   }
+{            them, nor for Esc: found false, the two cannot be told apart.    }
+{ object_at  Board.GetObjectAtXYAskUserIfAmbiguous gives the object at x, y;  }
+{            Altium asks the user only when several are there.                }
+{                                                                              }
+{ The first two WAIT FOR THE USER. The handler does not return, and the       }
+{ bridge answers nothing else, until the click or Esc. Nothing is changed.   }
+{                                                                              }
+{ Only the document in front will do: the person clicks in that editor, and   }
+{ a board behind another document cannot be clicked. A board comes from      }
+{ GetPCBBoardAnywhere only while a board is focused, and only when it is the  }
+{ focused document: its fallback can answer from a board that is not in      }
+{ front. With a PcbLib in front the pick acts on the library board, the       }
+{ footprint being edited.                                                    }
+{                                                                              }
+{ The layer set is the legacy AllLayers (TV6_LayerSet), the type these three  }
+{ calls take. It ends at Mechanical16, so an object on Mechanical17 and up   }
+{ may not be pickable through it.                                            }
+{                                                                              }
+{ A picked object is described through GetPCBProperty and PCBPrimitivePos,   }
+{ which ask each member only of the kinds that carry it, so no read here     }
+{ can reach a member the object lacks. BoundsLeft and BoundsBottom come back  }
+{ as the generic query prints them, so filter finds the object again.        }
+{..............................................................................}
+
+{ The kind of the focused document, read through the DM layer, which never   }
+{ loads a server: PCBServer is named only after this says PCB or PCBLIB.     }
+Function PkFocusedKind(Dummy : Integer) : String;
+Var
+    Workspace : IWorkspace;
+    Doc : IDocument;
+Begin
+    Result := '';
+    Workspace := Nil;
+    Try Workspace := GetWorkspace; Except Workspace := Nil; End;
+    If Workspace = Nil Then Exit;
+    Doc := Nil;
+    Try Doc := Workspace.DM_FocusedDocument; Except Doc := Nil; End;
+    If Doc <> Nil Then
+        Try Result := UpperCase(Doc.DM_DocumentKind); Except Result := ''; End;
+End;
+
+{ The kinds a pick may return. A design rule is not a drawn object. }
+Function PkKindAllowed(Oid : Integer) : Boolean;
+Begin
+    Result := (Oid = eTrackObject) Or (Oid = eArcObject) Or (Oid = eViaObject)
+        Or (Oid = ePadObject) Or (Oid = eFillObject) Or (Oid = eRegionObject)
+        Or (Oid = eTextObject) Or (Oid = ePolyObject)
+        Or (Oid = eComponentObject) Or (Oid = eComponentBodyObject)
+        Or (Oid = eDimensionObject) Or (Oid = eConnectionObject)
+        Or (Oid = eSplitPlaneObject);
+End;
+
+{ The kinds that carry a net. GetPCBProperty gives a poured region the net  }
+{ of its pour.                                                              }
+Function PkHasNet(Oid : Integer) : Boolean;
+Begin
+    Result := (Oid = eTrackObject) Or (Oid = eArcObject) Or (Oid = eViaObject)
+        Or (Oid = ePadObject) Or (Oid = eFillObject) Or (Oid = eRegionObject)
+        Or (Oid = ePolyObject) Or (Oid = eConnectionObject)
+        Or (Oid = eSplitPlaneObject);
+End;
+
+{ The type name obj_query and obj_modify take for a picked object. A PCB    }
+{ component goes as eComponentObject: plain component is the schematic one. }
+Function PkTypeName(Oid : Integer) : String;
+Begin
+    If Oid = eTrackObject Then Result := 'eTrackObject'
+    Else If Oid = eArcObject Then Result := 'eArcObject'
+    Else If Oid = eViaObject Then Result := 'eViaObject'
+    Else If Oid = ePadObject Then Result := 'ePadObject'
+    Else If Oid = eFillObject Then Result := 'eFillObject'
+    Else If Oid = eRegionObject Then Result := 'eRegionObject'
+    Else If Oid = eTextObject Then Result := 'eTextObject'
+    Else If Oid = ePolyObject Then Result := 'ePolyObject'
+    Else If Oid = eComponentObject Then Result := 'eComponentObject'
+    Else If Oid = eComponentBodyObject Then Result := 'eComponentBodyObject'
+    Else If Oid = eDimensionObject Then Result := 'eDimensionObject'
+    Else If Oid = eConnectionObject Then Result := 'eConnectionObject'
+    Else If Oid = eSplitPlaneObject Then Result := 'eSplitPlaneObject'
+    Else Result := '';
+End;
+
+{ One number as GetPCBProperty prints it, or null when it read nothing. }
+Function PkNumField(Name : String; Value : String) : String;
+Begin
+    If Value = '' Then Result := JsonNull(Name)
+    Else Result := JsonRaw(Name, Value);
+End;
+
+{ A point in mils: x, y as the board stores them, and from_origin, the same }
+{ point from the board origin (the editor origin in a library).            }
+Function PkPointJson(Board : IPCB_Board; X : Integer; Y : Integer) : String;
+Var
+    OX, OY : Integer;
+Begin
+    OX := 0;
+    OY := 0;
+    Try OX := Board.XOrigin; Except OX := 0; End;
+    Try OY := Board.YOrigin; Except OY := 0; End;
+    Result := JsonFloat('x', CoordToMilsF(X)) + ','
+        + JsonFloat('y', CoordToMilsF(Y)) + ','
+        + JsonRaw('from_origin', '{' + JsonFloat('x', CoordToMilsF(X - OX)) + ','
+            + JsonFloat('y', CoordToMilsF(Y - OY)) + '}') + ','
+        + JsonRaw('origin', '{' + JsonFloat('x', CoordToMilsF(OX)) + ','
+            + JsonFloat('y', CoordToMilsF(OY)) + '}');
+End;
+
+{ What a picked object is. Every read goes through GetPCBProperty or         }
+{ PCBPrimitivePos, which ask a member only of the kinds that carry it.      }
+Function PkObjectJson(Board : IPCB_Board; Prim : IPCB_Primitive) : String;
+Var
+    Oid, PX, PY : Integer;
+    Found, InComp, InPoly, InDim, Free : Boolean;
+    S, Lb, Bb, Rb, Tb, Owner, Name : String;
+Begin
+    Oid := -1;
+    Try Oid := Prim.ObjectId; Except Oid := -1; End;
+    S := JsonStr('kind', ObjectIDToObjectName(Oid)) + ','
+        + JsonStr('object_type', PkTypeName(Oid)) + ','
+        + JsonStr('layer', GetPCBProperty(Prim, 'Layer'));
+    If PkHasNet(Oid) Then
+        S := S + ',' + JsonStr('net', GetPCBProperty(Prim, 'Net'));
+    { A pad or a component its designator, a region or a pour its name. }
+    Name := GetPCBProperty(Prim, 'Name');
+    If Name <> '' Then S := S + ',' + JsonStr('name', Name);
+    If Oid = eTextObject Then
+        S := S + ',' + JsonStr('text', GetPCBProperty(Prim, 'Text'));
+
+    { A position where the kind has one: a pad, via, component or text, an   }
+    { arc centre, a fill corner, a body on 25 and later. A track has two     }
+    { ends instead.                                                          }
+    Found := False;
+    PX := PCBPrimitivePos(Prim, False, Found);
+    PY := 0;
+    If Found Then PY := PCBPrimitivePos(Prim, True, Found);
+    If Found Then S := S + ',' + PkPointJson(Board, PX, PY);
+    If Oid = eTrackObject Then
+        S := S + ',' + PkNumField('x1', GetPCBProperty(Prim, 'X1'))
+            + ',' + PkNumField('y1', GetPCBProperty(Prim, 'Y1'))
+            + ',' + PkNumField('x2', GetPCBProperty(Prim, 'X2'))
+            + ',' + PkNumField('y2', GetPCBProperty(Prim, 'Y2'));
+
+    { The box as the generic query prints it, and the filter that finds the   }
+    { object again through the spatial route.                                 }
+    Lb := GetPCBProperty(Prim, 'BoundsLeft');
+    Bb := GetPCBProperty(Prim, 'BoundsBottom');
+    Rb := GetPCBProperty(Prim, 'BoundsRight');
+    Tb := GetPCBProperty(Prim, 'BoundsTop');
+    If (Lb <> '') And (Bb <> '') And (Rb <> '') And (Tb <> '') Then
+    Begin
+        S := S + ',' + JsonRaw('bounds', '{' + JsonRaw('left', Lb) + ','
+            + JsonRaw('bottom', Bb) + ',' + JsonRaw('right', Rb) + ','
+            + JsonRaw('top', Tb) + '}');
+        S := S + ',' + JsonStr('filter', 'BoundsLeft=' + Lb + '|BoundsBottom=' + Bb);
+    End;
+
+    { Who owns it. A component is not owned and is no free primitive; the   }
+    { owner flags are read only of primitives, as every walk here reads    }
+    { them. Free is the test the geometry map uses, not IsFreePrimitive,   }
+    { which no handler here calls.                                         }
+    InComp := False;
+    InPoly := False;
+    InDim := False;
+    If Oid <> eComponentObject Then
+    Begin
+        Try InComp := Prim.InComponent; Except InComp := False; End;
+        Try InPoly := Prim.InPolygon; Except InPoly := False; End;
+        Try InDim := Prim.InDimension; Except InDim := False; End;
+    End;
+    Owner := '';
+    If InComp Then Owner := GetPCBProperty(Prim, 'Component');
+    If Owner <> '' Then S := S + ',' + JsonStr('component', Owner);
+    Free := (Oid <> eComponentObject) And (Not InComp) And (Not InPoly) And (Not InDim);
+    Result := S + ',' + JsonBool('in_component', InComp)
+        + ',' + JsonBool('in_polygon', InPoly)
+        + ',' + JsonBool('is_free_primitive', Free);
+End;
+
+Function PCB_Pick(Params : String; RequestId : String) : String;
+Var
+    PcbLib : IPCB_Library;
+    Board : IPCB_Board;
+    Prim : IPCB_Primitive;
+    ObjSet : TObjectSet;
+    Action, Kind, Prompt, Rest, Item, Bad, XStr, YStr, Head, DocPath : String;
+    Oid, X, Y : Integer;
+    Started, Picked, IsLib : Boolean;
+Begin
+    Action := LowerCase(Trim(ExtractJsonValue(Params, 'action')));
+    If Action = '' Then Action := 'object';
+    If (Action <> 'location') And (Action <> 'object') And (Action <> 'object_at') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_ACTION',
+            'action = location | object | object_at');
+        Exit;
+    End;
+
+    { The document in front, and nothing else: see the header. }
+    Kind := PkFocusedKind(0);
+    IsLib := Kind = 'PCBLIB';
+    PcbLib := Nil;
+    Board := Nil;
+    If IsLib Then
+    Begin
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then
+            Try Board := PcbLib.Board; Except Board := Nil; End;
+    End
+    Else If Kind = 'PCB' Then
+    Begin
+        Board := GetPCBBoardAnywhere(0);
+        If Board <> Nil Then
+        Begin
+            DocPath := '';
+            Try DocPath := Board.FileName; Except DocPath := ''; End;
+            If UpperCase(DocPath) <> UpperCase(CurrentFocusedDocPath(0)) Then Board := Nil;
+        End;
+    End;
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB',
+            'A pick needs the board or PCB library the user clicks in to be '
+            + 'the document in front; bring it forward first (pcb_focus_board '
+            + 'or app_set_active_document).');
+        Exit;
+    End;
+
+    { The kinds, checked before anything waits for the user. }
+    Rest := ExtractJsonValue(Params, 'kinds');
+    Bad := '';
+    Started := False;
+    While Rest <> '' Do
+    Begin
+        Item := LvNextItem(Rest);
+        If Item = '' Then Continue;
+        Oid := ObjectTypeFromStringPCB(Item);
+        If (Oid < 0) Or (Not PkKindAllowed(Oid)) Then
+        Begin
+            If Bad <> '' Then Bad := Bad + ', ';
+            Bad := Bad + Item;
+            Continue;
+        End;
+        If Started Then ObjSet := SetUnion(ObjSet, MkSet(Oid))
+        Else ObjSet := MkSet(Oid);
+        Started := True;
+    End;
+    If Bad <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_KINDS',
+            'Not a kind a pick returns: ' + Bad + '. Kinds: track, arc, via, '
+            + 'pad, fill, region, text, polygon, component, body, dimension, '
+            + 'connection, split_plane.');
+        Exit;
+    End;
+    If Not Started Then
+        ObjSet := MkSet(eTrackObject, eArcObject, eViaObject, ePadObject,
+            eFillObject, eRegionObject, eTextObject, ePolyObject,
+            eComponentObject, eComponentBodyObject, eDimensionObject);
+
+    { The point for object_at, checked before Altium is asked. }
+    X := 0;
+    Y := 0;
+    If Action = 'object_at' Then
+    Begin
+        XStr := Trim(ExtractJsonValue(Params, 'x'));
+        YStr := Trim(ExtractJsonValue(Params, 'y'));
+        If (Not IsFloatStr(XStr)) Or (Not IsFloatStr(YStr)) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MISSING_PARAM',
+                'object_at needs x and y, in mils');
+            Exit;
+        End;
+        X := MilsToCoordF(StrToFloatDef(XStr, 0));
+        Y := MilsToCoordF(StrToFloatDef(YStr, 0));
+    End;
+
+    Prompt := ExtractJsonValue(Params, 'prompt');
+    If Prompt = '' Then
+    Begin
+        If Action = 'location' Then Prompt := 'Pick a location (Esc cancels)'
+        Else Prompt := 'Pick an object (Esc cancels)';
+    End;
+
+    DocPath := '';
+    Try DocPath := Board.FileName; Except DocPath := ''; End;
+    Head := JsonStr('action', Action) + ',' + JsonStr('document', DocPath) + ','
+        + JsonBool('library', IsLib);
+
+    If Action = 'location' Then
+    Begin
+        Picked := False;
+        Try
+            Picked := Board.ChooseLocation(X, Y, Prompt);
+        Except
+            Picked := False;
+        End;
+        { Asked as a plain test: a script once read this result as a number. }
+        If Picked Then
+            Result := BuildSuccessResponse(RequestId, '{' + Head
+                + ',"cancelled":false,' + PkPointJson(Board, X, Y) + '}')
+        Else
+            Result := BuildSuccessResponse(RequestId, '{' + Head
+                + ',"cancelled":true}');
+        Exit;
+    End;
+
+    Prim := Nil;
+    If Action = 'object' Then
+    Begin
+        Try
+            Prim := Board.GetObjectAtCursor(ObjSet, AllLayers, Prompt);
+        Except
+            Prim := Nil;
+        End;
+    End;
+    If Action = 'object_at' Then
+    Begin
+        Try
+            Prim := Board.GetObjectAtXYAskUserIfAmbiguous(X, Y, ObjSet, AllLayers,
+                eEditAction_Select);
+        Except
+            Prim := Nil;
+        End;
+    End;
+
+    If Prim = Nil Then
+        Result := BuildSuccessResponse(RequestId, '{' + Head + ',"found":false}')
+    Else
+        Result := BuildSuccessResponse(RequestId, '{' + Head + ',"found":true,'
+            + PkObjectJson(Board, Prim) + '}');
 End;
 
 {..............................................................................}
@@ -58273,6 +61006,60 @@ End;
 { indices add up; exclude wins. board_path names the board, as GeoMapBoard.   }
 {..............................................................................}
 
+{ Restore shelved polygons on Board using Altium's Restore Polygons process  }
+{ (AdvPcb.rcs PLPCB:RestorePolygons: PCB:ShelvePolygons with empty params).  }
+{ Returns how many shelved polygons transitioned to Poly.Poured = True.      }
+Function RestoreShelvedPolygons(Board : IPCB_Board) : Integer;
+Var
+    BoardDoc : IServerDocument;
+    Iter : IPCB_BoardIterator;
+    Poly : IPCB_Polygon;
+    BeforeCount, AfterCount : Integer;
+Begin
+    Result := 0;
+    BeforeCount := 0;
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(ePolyObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        Poly := Iter.FirstPCBObject;
+        While Poly <> Nil Do
+        Begin
+            If Not Poly.Poured Then Inc(BeforeCount);
+            Poly := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+    If BeforeCount = 0 Then Exit;
+
+    BoardDoc := Nil;
+    Try BoardDoc := Client.GetDocumentByPath(Board.FileName); Except BoardDoc := Nil; End;
+    If BoardDoc <> Nil Then
+        Try Client.ShowDocument(BoardDoc); Except End;
+
+    ResetParameters;
+    RunProcess('PCB:ShelvePolygons');
+
+    AfterCount := 0;
+    Iter := Board.BoardIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(ePolyObject));
+        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+        Iter.AddFilter_Method(eProcessAll);
+        Poly := Iter.FirstPCBObject;
+        While Poly <> Nil Do
+        Begin
+            If Not Poly.Poured Then Inc(AfterCount);
+            Poly := Iter.NextPCBObject;
+        End;
+    Finally
+        Board.BoardIterator_Destroy(Iter);
+    End;
+    If BeforeCount > AfterCount Then Result := BeforeCount - AfterCount;
+End;
+
 Function PCB_RepourPolygons(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
@@ -58280,9 +61067,9 @@ Var
     Poly, Temp : IPCB_Polygon;
     Polys : TInterfaceList;
     I, J, Rebuilt, Shelved, Failed, Before, After, Idx, Skipped : Integer;
-    RepourMode : Integer;
+    RepourMode, RestoredCount : Integer;
     AreaBefore, AreaAfter : Double;
-    Ok, ExactBefore, ExactAfter, Want, Clean, Empty : Boolean;
+    Ok, ExactBefore, ExactAfter, Want, Clean, Empty, RestoreShelved, AnyShelved : Boolean;
     Items, NetName, NamesStr, IdxStr, ExclStr, PolyName, Why : String;
     GIter : IPCB_GroupIterator;
     Child : IPCB_Primitive;
@@ -58355,6 +61142,17 @@ Begin
     { empty=true stops after that step and rebuilds nothing, so the pours }
     { hold no copper while something that avoids copper runs (Teardrops   }
     { skips a teardrop that would hit pour copper); a repour refills them.}
+    RestoreShelved := LowerCase(ExtractJsonValue(Params, 'restore_shelved')) = 'true';
+    RestoredCount := 0;
+    If RestoreShelved Then
+    Begin
+        AnyShelved := False;
+        For I := 0 To Polys.Count - 1 Do
+            If Not Polys[I].Poured Then AnyShelved := True;
+        If AnyShelved Then
+            RestoredCount := RestoreShelvedPolygons(Board);
+    End;
+
     Empty := LowerCase(ExtractJsonValue(Params, 'empty')) = 'true';
     Clean := Empty Or (LowerCase(ExtractJsonValue(Params, 'clean')) = 'true');
     Cleared := 0;
@@ -58445,7 +61243,7 @@ Begin
         PCBServer.SystemOptions.PolygonRepour := RepourMode;
     End;
 
-    If (Rebuilt > 0) Or (Cleared > 0) Then MarkDocDirtyByPath(Board.FileName);
+    If (Rebuilt > 0) Or (Cleared > 0) Or (RestoredCount > 0) Then MarkDocDirtyByPath(Board.FileName);
 
     Result := BuildSuccessResponse(RequestId,
         '{"repoured":' + BoolToJsonStr((Rebuilt > 0) And (Failed = 0))
@@ -58454,6 +61252,7 @@ Begin
         + ',"skipped":' + IntToStr(Skipped)
         + ',"rebuilt":' + IntToStr(Rebuilt)
         + ',"shelved":' + IntToStr(Shelved)
+        + ',"restored_shelved":' + IntToStr(RestoredCount)
         + ',"failed":' + IntToStr(Failed)
         + ',"clean":' + BoolToJsonStr(Clean)
         + ',"empty":' + BoolToJsonStr(Empty)
@@ -62427,46 +65226,56 @@ End;
 { rebuild=false to read the cached state on a board you know is fresh.        }
 {..............................................................................}
 
-{ Have Altium re-derive the ratsnest of every net that has a connection   }
-{ line, as it does after an edit. Boards whose nets were all joined were  }
-{ reported with open connections, a routed public board with 25 on GND:   }
-{ the stored lines had not been brought up to date. Kept apart and run    }
-{ only when asked: AnalyzeNet had not been called                         }
-{ from a script here, and a build without it fails this call alone.        }
-Procedure ReanalyzeConnectedNets(Board : IPCB_Board);
+{ Enumerate the board's nets even when no connection lines are stored. }
+{ Check visibility before rebuilding to avoid returning a misleading zero. }
+Function ReanalyzeConnectedNets(Board : IPCB_Board) : Boolean;
 Var
     Iter : IPCB_BoardIterator;
-    Conn : IPCB_Connection;
     Net : IPCB_Net;
     Names : TStringList;
     I : Integer;
 Begin
+    Result := False;
     Names := TStringList.Create;
-    Iter := Board.BoardIterator_Create;
     Try
-        Iter.AddFilter_ObjectSet(MkSet(eConnectionObject));
-        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
-        Iter.AddFilter_Method(eProcessAll);
-        Conn := Iter.FirstPCBObject;
-        While Conn <> Nil Do
-        Begin
-            Try
-                If Conn.Net <> Nil Then
-                Begin
-                    If Names.IndexOf(Conn.Net.Name) < 0 Then Names.Add(Conn.Net.Name);
-                End;
-            Except End;
-            Conn := Iter.NextPCBObject;
+        Iter := Board.BoardIterator_Create;
+        If Iter = Nil Then Exit;
+        Try
+            Iter.AddFilter_ObjectSet(MkSet(eNetObject));
+            Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+            Iter.AddFilter_Method(eProcessAll);
+            Net := Iter.FirstPCBObject;
+            While Net <> Nil Do
+            Begin
+                If Names.IndexOf(Net.Name) < 0 Then Names.Add(Net.Name);
+                Net := Iter.NextPCBObject;
+            End;
+        Finally
+            Board.BoardIterator_Destroy(Iter);
         End;
+        For I := 0 To Names.Count - 1 Do
+        Begin
+            Net := FindNetByName(Board, Names[I]);
+            If Net = Nil Then Exit;
+            If Not Net.ConnectsVisible Then Exit;
+        End;
+        PcbBeginEdit(0);
+        Try
+            For I := 0 To Names.Count - 1 Do
+            Begin
+                Net := FindNetByName(Board, Names[I]);
+                If Net = Nil Then Exit;
+                If Not Net.ConnectsVisible Then Exit;
+                Net.ConnectivelyInValidate;
+                Net.Rebuild;
+            End;
+        Finally
+            PcbEndEdit(0);
+        End;
+        Result := True;
     Finally
-        Board.BoardIterator_Destroy(Iter);
+        Names.Free;
     End;
-    For I := 0 To Names.Count - 1 Do
-    Begin
-        Net := FindNetByName(Board, Names[I]);
-        If Net <> Nil Then Board.AnalyzeNet(Net);
-    End;
-    Names.Free;
 End;
 
 Function PCB_GetUnroutedNets(Params : String; RequestId : String) : String;
@@ -62493,7 +65302,15 @@ Begin
         Exit;
     End;
     Reanalyze := LowerCase(ExtractJsonValue(Params, 'reanalyze')) = 'true';
-    If Reanalyze Then ReanalyzeConnectedNets(Board);
+    If Reanalyze Then
+    Begin
+        If Not ReanalyzeConnectedNets(Board) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'CONNECTIVITY_REBUILD_INCOMPLETE',
+                'Cannot rebuild connectivity. A net is missing or hidden, or the iterator is unavailable.');
+            Exit;
+        End;
+    End;
 
     RebuildStr := ExtractJsonValue(Params, 'rebuild');
     DidRebuild := False;
@@ -64118,6 +66935,7 @@ Var
     LayerStack : IPCB_LayerStack_V7;
     LayerObj : IPCB_LayerObject_V7;
     BR : TCoordRect;
+    EL, EB, ER, ET : Integer;
     TrackCount, ViaCount, PadCount, CompCount : Integer;
     FillCount, TextCount, PolyCount, ConnCount : Integer;
     LayerCount : Integer;
@@ -64178,12 +66996,14 @@ Begin
         Outline := Board.BoardOutline;
         If Outline <> Nil Then
         Begin
-            Outline.Invalidate;
-            Outline.Rebuild;
-            Outline.Validate;
+            { A read never rebuilds the outline: on a rigid-flex board the rebuild  }
+            { remade the board regions from the outline alone, one region with no  }
+            { split or bend lines, and a save kept the loss (#544).                 }
             BR := Outline.BoundingRectangle;
-            BoardWidth := CoordToMilsF(BR.Right) - CoordToMilsF(BR.Left);
-            BoardHeight := CoordToMilsF(BR.Top) - CoordToMilsF(BR.Bottom);
+            EL := BR.Left; EB := BR.Bottom; ER := BR.Right; ET := BR.Top;
+            OutlineExtents(Outline, EL, EB, ER, ET);
+            BoardWidth := CoordToMilsF(ER) - CoordToMilsF(EL);
+            BoardHeight := CoordToMilsF(ET) - CoordToMilsF(EB);
             BoardArea := BoardWidth * BoardHeight;
         End;
     Except End;
@@ -65629,7 +68449,7 @@ Function PCB_DistributeComponents(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
     DesStr, AxisStr, StartStr, EndStr, Remaining, DesName : String;
-    AxisX : Boolean;
+    AxisX, Hit : Boolean;
     CommaPos, Count, I : Integer;
     StartVal, EndVal, Step : Double;
     NewPos : Double;
@@ -65690,13 +68510,16 @@ Begin
         Comp := Iterator.FirstPCBObject;
         While Comp <> Nil Do
         Begin
+            Hit := False;
             Try
-                If Comp.Name.Text = DesName Then
-                Begin
-                    CompList.Add(Comp);
-                    Break;
-                End;
+                Hit := Comp.Name.Text = DesName;
             Except End;
+            { A Break inside the Try would not leave the loop. }
+            If Hit Then
+            Begin
+                CompList.Add(Comp);
+                Break;
+            End;
             Comp := Iterator.NextPCBObject;
         End;
     End;
@@ -67748,7 +70571,7 @@ Function PCB_PlaceEmbeddedBoard(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
     Emb : IPCB_Primitive;
-    ChildPath, LayerStr, MirrorStr : String;
+    ChildPath, LayerStr, MirrorStr, RotStr, RotReply : String;
     Rows, Cols : Integer;
     X, Y, RowSpace, ColSpace : Double;
     TargetLayer : TLayer;
@@ -67775,6 +70598,15 @@ Begin
     ColSpace := StrToFloatDef(ExtractJsonValue(Params, 'col_spacing_mils'), 0);
     LayerStr := ExtractJsonValue(Params, 'layer');
     MirrorStr := LowerCase(ExtractJsonValue(Params, 'mirror'));
+    { A turn of the whole array, in steps of 90 (#503). Checked before   }
+    { anything is made; left out, the array is placed as before.         }
+    RotStr := Trim(ExtractJsonValue(Params, 'rotation'));
+    If (RotStr <> '') And (Not IsQuarterTurn(RotStr)) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM',
+            'rotation must be 0, 90, 180 or 270 (an array turns in steps of 90), not ' + RotStr);
+        Exit;
+    End;
 
     If LayerStr = '' Then TargetLayer := eTopLayer
     Else TargetLayer := ResolveLayerId(Board, LayerStr);
@@ -67812,6 +70644,7 @@ Begin
         Begin
             Try Emb.MirrorFlag := True; Except NoteWriteFailed('embedded board MirrorFlag'); End;
         End;
+        If RotStr <> '' Then SetEmbeddedBoardRotation(Emb, RotStr);
 
         Board.AddPCBObject(Emb);
         PCBServer.SendMessageToRobots(Board.I_ObjectAddress, c_Broadcast,
@@ -67822,11 +70655,14 @@ Begin
 
     MarkDocDirtyByPath(Board.FileName);
 
+    { The turn READ BACK from the array, only when one was asked for. }
+    RotReply := '';
+    If RotStr <> '' Then RotReply := ',"rotation":' + EmbeddedBoardRotation(Emb);
     Result := BuildSuccessResponse(RequestId,
         '{"success":true,"child_path":"' + EscapeJsonString(ChildPath) + '",'
         + '"layer":"' + EscapeJsonString(LayerDisplayName(TargetLayer)) + '",'
         + '"rows":' + IntToStr(Rows) + ',"cols":' + IntToStr(Cols)
-        + ',"x":' + FloatToJsonStr(X) + ',"y":' + FloatToJsonStr(Y) + '}');
+        + ',"x":' + FloatToJsonStr(X) + ',"y":' + FloatToJsonStr(Y) + RotReply + '}');
 End;
 
 { PCB_AddTestpointsForNetClass                                                 }
@@ -67912,11 +70748,11 @@ Begin
             Try
                 If (NetClassObj.MemberKind = eClassMemberKind_Net)
                    And (NetClassObj.Name = NetClassName) Then
-                Begin
                     ClassFound := True;
-                    Break;
-                End;
             Except End;
+            { A Break inside the Try would not leave the loop, and the  }
+            { loop would run on and leave NetClassObj Nil.               }
+            If ClassFound Then Break;
             NetClassObj := Iter.NextPCBObject;
         End;
     Finally
@@ -68979,6 +71815,7 @@ Var
     OtherEndpoint : Integer;
     SaveNeeded : Boolean;
     ApplyOk : Boolean;
+    NetMatches : Boolean;
 Begin
     Board := GetPCBBoardAnywhere(0);
     If Board = Nil Then
@@ -69046,15 +71883,18 @@ Begin
                 Inc(ScannedTracks);
                 { Optional net filter. Net handling is wrapped because    }
                 { Track.Net may be Nil on free tracks.                      }
+                { No Continue inside a Try in this loop: DelphiScript does  }
+                { not leave the loop from there. The skips below are Breaks  }
+                { out of one-pass Repeat blocks, or tests outside the Try.  }
                 If NetFilter <> '' Then
                 Begin
+                    NetMatches := False;
                     Try
-                        If (Track.Net = Nil) Or (Track.Net.Name <> NetFilter) Then
-                        Begin
-                            Track := Iter.NextPCBObject;
-                            Continue;
-                        End;
-                    Except
+                        If Track.Net <> Nil Then
+                            NetMatches := Track.Net.Name = NetFilter;
+                    Except End;
+                    If Not NetMatches Then
+                    Begin
                         Track := Iter.NextPCBObject;
                         Continue;
                     End;
@@ -69071,6 +71911,7 @@ Begin
                 For Endpoint := 1 To 2 Do
                 Begin
                     Try
+                    Repeat  { one pass; Break skips this endpoint }
                         { REALS: an Integer difference kept in a Double  }
                         { variable stays an Integer in DelphiScript, and }
                         { its square overflowed on any track longer than }
@@ -69086,11 +71927,11 @@ Begin
                             V1X := (Track.X1 - PX) * 1.0; V1Y := (Track.Y1 - PY) * 1.0;
                         End;
                         L1 := Sqrt(V1X * V1X + V1Y * V1Y);
-                        If L1 < 1 Then Continue;
+                        If L1 < 1 Then Break;
 
                         SpatIter := Nil;
                         Try SpatIter := Board.SpatialIterator_Create; Except End;
-                        If SpatIter = Nil Then Continue;
+                        If SpatIter = Nil Then Break;
 
                         Try
                             SpatIter.AddFilter_ObjectSet(MkSet(eTrackObject));
@@ -69103,6 +71944,7 @@ Begin
                                   And (Filleted + Skipped < MaxItems) Do
                             Begin
                                 Try
+                                Repeat  { one pass; Break skips this neighbour }
                                     Other := Obj;
                                     OtherAddr := '';
                                     Try OtherAddr := Other.I_ObjectAddress; Except End;
@@ -69111,25 +71953,16 @@ Begin
                                     { I_ObjectAddress so each corner is only }
                                     { visited once.                            }
                                     If (OtherAddr = '') Or (OtherAddr = TrackAddr)
-                                       Or (OtherAddr <= TrackAddr) Then
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                       Or (OtherAddr <= TrackAddr) Then Break;
 
                                     { Same-net check. Tracks with no net are }
                                     { skipped because we can't safely match. }
+                                    NetMatches := False;
                                     Try
-                                        If (Track.Net = Nil) Or (Other.Net = Nil)
-                                           Or (Track.Net.Name <> Other.Net.Name) Then
-                                        Begin
-                                            Obj := SpatIter.NextPCBObject;
-                                            Continue;
-                                        End;
-                                    Except
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                        If (Track.Net <> Nil) And (Other.Net <> Nil) Then
+                                            NetMatches := Track.Net.Name = Other.Net.Name;
+                                    Except End;
+                                    If Not NetMatches Then Break;
 
                                     { Identify which of Other's endpoints sits }
                                     { on (PX, PY) and build a vector away from }
@@ -69150,18 +71983,10 @@ Begin
                                         V2Y := (Other.Y1 - PY) * 1.0;
                                         OX := Other.X1; OY := Other.Y1;
                                     End
-                                    Else
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    Else Break;
 
                                     L2 := Sqrt(V2X * V2X + V2Y * V2Y);
-                                    If L2 < 1 Then
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    If L2 < 1 Then Break;
 
                                     { Interior angle from dot product. The   }
                                     { vectors point AWAY from the shared    }
@@ -69176,19 +72001,11 @@ Begin
 
                                     { Skip nearly-collinear joins (almost 180 }
                                     { degrees) -- no corner to fillet.        }
-                                    If ThetaDeg > 179.0 Then
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    If ThetaDeg > 179.0 Then Break;
 
                                     { Only act on corners sharper than the   }
                                     { user-specified threshold.               }
-                                    If ThetaDeg >= MinAngleDeg Then
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    If ThetaDeg >= MinAngleDeg Then Break;
 
                                     { Unit vectors along each track, away    }
                                     { from the shared endpoint.               }
@@ -69208,8 +72025,7 @@ Begin
                                     If (TangentDist >= L1) Or (TangentDist >= L2) Then
                                     Begin
                                         Inc(Skipped);
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
+                                        Break;
                                     End;
 
                                     { Tangent points along each track.        }
@@ -69227,8 +72043,7 @@ Begin
                                     If BLen < 0.0001 Then
                                     Begin
                                         Inc(Skipped);
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
+                                        Break;
                                     End;
                                     BX := BX / BLen;
                                     BY := BY / BLen;
@@ -69360,12 +72175,14 @@ Begin
                                         JsonFloat('radius_mils', RadiusMils) + ',' +
                                         JsonBool('applied', ApplyOk And (Not DryRun));
                                     ItemsJson := ItemsJson + JsonObj(EntryJson);
+                                Until True;
                                 Except End;
                                 Obj := SpatIter.NextPCBObject;
                             End;
                         Finally
                             Try Board.SpatialIterator_Destroy(SpatIter); Except End;
                         End;
+                    Until True;
                     Except End;
                     If Filleted + Skipped >= MaxItems Then Break;
                 End;
@@ -72535,6 +75352,7 @@ Var
     Board : IPCB_Board;
     Outline : IPCB_BoardOutline;
     BR : TCoordRect;
+    EL, EB, ER, ET : Integer;
     SIter : IPCB_BoardIterator;
     SObj : IPCB_Primitive;
     LayerStr : String;
@@ -72557,8 +75375,11 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_OUTLINE', 'Board has no outline defined');
         Exit;
     End;
-    Try Outline.Invalidate; Outline.Rebuild; Outline.Validate; Except End;
+    { Not rebuilt, which on a rigid-flex board remade its regions (#544): }
+    { the extents come from the outline's own vertices.                    }
     BR := Outline.BoundingRectangle;
+    EL := BR.Left; EB := BR.Bottom; ER := BR.Right; ET := BR.Top;
+    OutlineExtents(Outline, EL, EB, ER, ET);
 
     LayerStr := ExtractJsonValue(Params, 'layer');
     If LayerStr = '' Then Lyr := eTopLayer
@@ -72586,11 +75407,11 @@ Begin
 
     PcbBeginEdit(0);
     Try
-        Gy := BR.Bottom + MarginC;
-        While (Gy <= BR.Top - MarginC) And (Placed < MaxPads) And (Scanned < MaxScan) Do
+        Gy := EB + MarginC;
+        While (Gy <= ET - MarginC) And (Placed < MaxPads) And (Scanned < MaxScan) Do
         Begin
-            Gx := BR.Left + MarginC;
-            While (Gx <= BR.Right - MarginC) And (Placed < MaxPads) And (Scanned < MaxScan) Do
+            Gx := EL + MarginC;
+            While (Gx <= ER - MarginC) And (Placed < MaxPads) And (Scanned < MaxScan) Do
             Begin
                 Scanned := Scanned + 1;
                 Blocked := False;
@@ -74659,6 +77480,39 @@ Begin
         + JsonBool('dot_grid', Board.DrawDotGrid);
 End;
 
+{ BOARD DISPLAY UNIT, the unit the status bar and the dialogs show (Ctrl+Q }
+{ in the editor). Board.DisplayUnit reads THE OTHER WAY ROUND from the    }
+{ TUnit constant names (eImperial = 0, eMetric = 1): 0 is metric on       }
+{ screen and 1 imperial. Measured on AD 26.12 against the status bar, on  }
+{ a board and on a PCB library: written 1, the status bar read mil; 0, mm }
+{ (and older scripts say the same). So the raw numbers are used here, not }
+{ the names. A unit that is neither reads as an empty name. The default  }
+{ grid's own unit (IPCB_PlacementGrid DisplayUnit, the grid editor's     }
+{ Units) numbers the same way: in saved files a metric step sits under 0 }
+{ (68 of 76 grids read). Defined before the grid code that uses them.    }
+Function DisplayUnitName(U : Integer) : String;
+Begin
+    If U = 1 Then Result := 'mil'
+    Else If U = 0 Then Result := 'mm'
+    Else Result := '';
+End;
+
+{ The raw unit to write for mil (1), mm (0) or toggle (the other one of   }
+{ Current); -1 for any other word.                                        }
+Function DisplayUnitWanted(Value : String; Current : Integer) : Integer;
+Var
+    W : String;
+Begin
+    W := LowerCase(Trim(Value));
+    Result := -1;
+    If W = 'mil' Then Result := 1
+    Else If W = 'mm' Then Result := 0
+    Else If W = 'toggle' Then
+    Begin
+        If Current = 1 Then Result := 0 Else Result := 1;
+    End;
+End;
+
 { A grid style as Altium's TDrawGridMode: lines 0 (dgLines), dots 1         }
 { (dgDots), none 2 (dgDoNotDraw), the engine's own values (read from it on  }
 { AD 26.12); -1 for any other word.                                          }
@@ -74710,10 +77564,11 @@ Begin
 End;
 
 { The default grid's look as JSON members (no braces): fine and coarse      }
-{ colour as #RRGGBB and style as lines / dots / none ('' when unread).      }
+{ colour as #RRGGBB and style as lines / dots / none ('' when unread), and  }
+{ its own unit as mil / mm with Altium's number (-1 when unread).           }
 Function GridLookJson(G : IPCB_PlacementGrid) : String;
 Var
-    FineColor, CoarseColor, FineStyle, CoarseStyle : Integer;
+    FineColor, CoarseColor, FineStyle, CoarseStyle, GridUnit : Integer;
     FineHex, CoarseHex : String;
 Begin
     FineColor := -1;
@@ -74724,6 +77579,8 @@ Begin
     Try CoarseColor := G.GetProperty_ColorLarge; Except End;
     Try FineStyle := G.GetProperty_DrawMode; Except End;
     Try CoarseStyle := G.GetProperty_DrawModeLarge; Except End;
+    GridUnit := -1;
+    Try GridUnit := G.GetProperty_DisplayUnit; Except End;
     FineHex := '';
     CoarseHex := '';
     If FineColor >= 0 Then FineHex := ColorToHexRgb(FineColor);
@@ -74731,7 +77588,9 @@ Begin
     Result := JsonStr('fine_color', FineHex) + ','
         + JsonStr('coarse_color', CoarseHex) + ','
         + JsonStr('fine_style', GridStyleWord(FineStyle)) + ','
-        + JsonStr('coarse_style', GridStyleWord(CoarseStyle));
+        + JsonStr('coarse_style', GridStyleWord(CoarseStyle)) + ','
+        + JsonStr('display_unit', DisplayUnitName(GridUnit)) + ','
+        + JsonInt('display_unit_raw', GridUnit);
 End;
 
 {..............................................................................}
@@ -74748,7 +77607,10 @@ End;
 { coarse visible grid as a multiple of the snap grid, more than 0),         }
 { snap_unit, visible_unit and visible_big_unit ('mm' or 'mil'), fine_color }
 { and coarse_color ('#RRGGBB'), fine_style and coarse_style ('lines',      }
-{ 'dots' or 'none'; dot_grid sets the fine style too, so not both).        }
+{ 'dots' or 'none'; dot_grid sets the fine style too, so not both),        }
+{ display_unit ('mm' or 'mil'): the default grid's own unit, the grid     }
+{ editor's Units, which snap_unit does not reach (Board.SnapGridUnit left  }
+{ the saved grid's unit as it was, measured on AD 26.12).                  }
 { Colour and style are the default grid's, the grid manager's "Global Board }
 { Snap Grid", whose step is the snap grid. A style or multiplier written to }
 { it is kept but not drawn until the grid manager's BeginUpdate / EndUpdate }
@@ -74762,8 +77624,8 @@ Var
     Board : IPCB_Board;
     Mgr : IPCB_GridManager;
     G : IPCB_PlacementGrid;
-    Keys, Key, ValStr, NotApplied, DotStr, Problem, Look : String;
-    CommaPos, UnitWanted, UnitGot, N : Integer;
+    Keys, Key, ValStr, NotApplied, DotStr, Problem, Look, GridUnitStr : String;
+    CommaPos, UnitWanted, UnitGot, N, GridUnit : Integer;
     FineColor, CoarseColor, FineStyle, CoarseStyle : Integer;
     V, Got : Double;
     Changed : Boolean;
@@ -74849,6 +77711,17 @@ Begin
         Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'fine_style and coarse_style are lines, dots or none');
         Exit;
     End;
+    GridUnitStr := LowerCase(Trim(ExtractJsonValue(Params, 'display_unit')));
+    GridUnit := -2;
+    If GridUnitStr <> '' Then
+    Begin
+        If (GridUnitStr <> 'mm') And (GridUnitStr <> 'mil') Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'display_unit is mm or mil');
+            Exit;
+        End;
+        GridUnit := DisplayUnitWanted(GridUnitStr, 1);
+    End;
     DotStr := LowerCase(ExtractJsonValue(Params, 'dot_grid'));
     If (DotStr <> '') And (FineStyle <> -2) Then
     Begin
@@ -74861,6 +77734,11 @@ Begin
     If (G = Nil) And ((FineColor <> -2) Or (CoarseColor <> -2) Or (FineStyle <> -2) Or (CoarseStyle <> -2)) Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NOT_SUPPORTED', 'The board gives scripts no default grid, so its colours and styles cannot be set');
+        Exit;
+    End;
+    If (G = Nil) And (GridUnit >= 0) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_SUPPORTED', 'The board gives scripts no default grid, so its display unit cannot be set');
         Exit;
     End;
 
@@ -74879,12 +77757,15 @@ Begin
             ValStr := ExtractJsonValue(Params, Key);
             If ValStr = '' Then Continue;
             V := StrToFloatDef(ValStr, 0);
-            If Key = 'snap_x' Then Board.SnapGridSizeX := MilsToCoordF(V)
-            Else If Key = 'snap_y' Then Board.SnapGridSizeY := MilsToCoordF(V)
-            Else If Key = 'track' Then Board.TrackGridSize := MilsToCoordF(V)
-            Else If Key = 'via' Then Board.ViaGridSize := MilsToCoordF(V)
-            Else If Key = 'visible' Then Board.VisibleGridSize := MilsToCoordF(V)
-            Else If Key = 'visible_big' Then Board.BigVisibleGridSize := MilsToCoordF(V);
+            { The grid sizes are doubles and keep a fraction of an internal  }
+            { unit: 0.1 mm is 39370.0787 units. Rounding to whole units      }
+            { would put a metric grid off by a little more at every step.    }
+            If Key = 'snap_x' Then Board.SnapGridSizeX := V * 10000
+            Else If Key = 'snap_y' Then Board.SnapGridSizeY := V * 10000
+            Else If Key = 'track' Then Board.TrackGridSize := V * 10000
+            Else If Key = 'via' Then Board.ViaGridSize := V * 10000
+            Else If Key = 'visible' Then Board.VisibleGridSize := V * 10000
+            Else If Key = 'visible_big' Then Board.BigVisibleGridSize := V * 10000;
             Changed := True;
         End;
         If DotStr <> '' Then
@@ -74920,6 +77801,7 @@ Begin
         If CoarseColor >= 0 Then Begin G.SetProperty_ColorLarge(CoarseColor); Changed := True; End;
         If FineStyle >= 0 Then Begin G.SetProperty_DrawMode(FineStyle); Changed := True; End;
         If CoarseStyle >= 0 Then Begin G.SetProperty_DrawModeLarge(CoarseStyle); Changed := True; End;
+        If GridUnit >= 0 Then Begin G.SetProperty_DisplayUnit(GridUnit); Changed := True; End;
     Except
         Problem := 'a grid write raised an error';
     End;
@@ -74938,13 +77820,15 @@ Begin
         If ValStr = '' Then Continue;
         V := StrToFloatDef(ValStr, 0);
         Got := -1;
-        If Key = 'snap_x' Then Got := CoordToMilsF(Board.SnapGridSizeX)
-        Else If Key = 'snap_y' Then Got := CoordToMilsF(Board.SnapGridSizeY)
-        Else If Key = 'track' Then Got := CoordToMilsF(Board.TrackGridSize)
-        Else If Key = 'via' Then Got := CoordToMilsF(Board.ViaGridSize)
-        Else If Key = 'visible' Then Got := CoordToMilsF(Board.VisibleGridSize)
-        Else If Key = 'visible_big' Then Got := CoordToMilsF(Board.BigVisibleGridSize);
-        If Abs(Got - V) > 0.001 Then
+        If Key = 'snap_x' Then Got := Board.SnapGridSizeX / 10000
+        Else If Key = 'snap_y' Then Got := Board.SnapGridSizeY / 10000
+        Else If Key = 'track' Then Got := Board.TrackGridSize / 10000
+        Else If Key = 'via' Then Got := Board.ViaGridSize / 10000
+        Else If Key = 'visible' Then Got := Board.VisibleGridSize / 10000
+        Else If Key = 'visible_big' Then Got := Board.BigVisibleGridSize / 10000;
+        { A hundredth of an internal unit: a step rounded to whole units  }
+        { (0.08 units short at 0.1 mm) does not pass as taken.            }
+        If Abs(Got - V) > 0.000001 Then
         Begin
             If NotApplied <> '' Then NotApplied := NotApplied + ',';
             NotApplied := NotApplied + '"' + Key + '"';
@@ -75021,6 +77905,16 @@ Begin
             NotApplied := NotApplied + '"coarse_style"';
         End;
     End;
+    If GridUnit >= 0 Then
+    Begin
+        N := -1;
+        Try N := G.GetProperty_DisplayUnit; Except End;
+        If N <> GridUnit Then
+        Begin
+            If NotApplied <> '' Then NotApplied := NotApplied + ',';
+            NotApplied := NotApplied + '"display_unit"';
+        End;
+    End;
     If Changed Then
     Begin
         Try Board.ViewManager_FullUpdate; Except End;
@@ -75036,16 +77930,143 @@ Begin
         + JsonRaw('not_applied', '[' + NotApplied + ']')));
 End;
 
+{ DRAW MODE PER OBJECT KIND, as in the View Configuration panel: full,     }
+{ draft (outlines) or hidden. The option tools take it as DrawMode.kind,   }
+{ kind one of the words below. Board.DrawMode and SystemOptions.DrawMode   }
+{ are one store (a write through either read back through both, measured   }
+{ on AD 26.12): an editor-wide preference for every open board and         }
+{ library, not saved in the document. Altium object id for the kind, -1    }
+{ for any other name.                                                      }
+Function DrawModeObjectId(Name : String) : Integer;
+Var
+    K : String;
+Begin
+    Result := -1;
+    If Copy(Name, 1, 9) <> 'DrawMode.' Then Exit;
+    K := LowerCase(Copy(Name, 10, Length(Name)));
+    If K = 'arc' Then Result := eArcObject
+    Else If K = 'fill' Then Result := eFillObject
+    Else If K = 'pad' Then Result := ePadObject
+    Else If K = 'polygon' Then Result := ePolyObject
+    Else If K = 'dimension' Then Result := eDimensionObject
+    Else If K = 'text' Then Result := eTextObject
+    Else If K = 'track' Then Result := eTrackObject
+    Else If K = 'via' Then Result := eViaObject
+    Else If K = 'coordinate' Then Result := eCoordinateObject
+    Else If K = 'region' Then Result := eRegionObject
+    Else If K = 'body' Then Result := eComponentBodyObject;
+End;
+
+{ A draw mode as Altium numbers it, from its word; -1 for any other word. }
+Function DrawModeNumber(Value : String) : Integer;
+Var
+    W : String;
+Begin
+    W := LowerCase(Trim(Value));
+    Result := -1;
+    If W = 'full' Then Result := eDrawFull
+    Else If W = 'draft' Then Result := eDrawDraft
+    Else If W = 'hidden' Then Result := eDrawHidden;
+End;
+
+{ A draw mode as JSON text: its word, the number itself when it is none   }
+{ of the three, null when it could not be read (below 0).                 }
+Function DrawModeJson(N : Integer) : String;
+Begin
+    If N < 0 Then Result := 'null'
+    Else If N = eDrawFull Then Result := '"full"'
+    Else If N = eDrawDraft Then Result := '"draft"'
+    Else If N = eDrawHidden Then Result := '"hidden"'
+    Else Result := IntToStr(N);
+End;
+
+{ Why a set list (Name=Value separated by bars) cannot be written, judged  }
+{ on its draw modes alone and before anything is written: a kind not       }
+{ offered, or a mode other than full, draft or hidden. Empty when every    }
+{ draw mode in it can be written.                                          }
+Function DrawModeSetProblem(SetStr : String) : String;
+Var
+    Rest, Item, Name, Value : String;
+    PipePos, EqPos : Integer;
+Begin
+    Result := '';
+    Rest := SetStr;
+    While Rest <> '' Do
+    Begin
+        PipePos := Pos('|', Rest);
+        If PipePos = 0 Then Begin Item := Rest; Rest := ''; End
+        Else Begin Item := Copy(Rest, 1, PipePos - 1); Rest := Copy(Rest, PipePos + 1, Length(Rest)); End;
+        EqPos := Pos('=', Item);
+        If EqPos = 0 Then Continue;
+        Name := Trim(Copy(Item, 1, EqPos - 1));
+        Value := Trim(Copy(Item, EqPos + 1, Length(Item)));
+        If Copy(Name, 1, 9) <> 'DrawMode.' Then Continue;
+        If DrawModeObjectId(Name) < 0 Then
+        Begin
+            Result := Name + ' is not offered: the kinds are arc, fill, pad, polygon, '
+                + 'dimension, text, track, via, coordinate, region and body';
+            Exit;
+        End;
+        If DrawModeNumber(Value) < 0 Then
+        Begin
+            Result := Name + ' is full, draft or hidden, not ' + Value;
+            Exit;
+        End;
+    End;
+End;
+
+{ The board an option tool reads and redraws. A PCB library in front: the  }
+{ board of that library, never another open board, also when the library  }
+{ cannot be had. Otherwise the board GetPCBBoardAnywhere resolves.         }
+Function OptionsBoard(Dummy : Integer) : IPCB_Board;
+Var
+    PcbLib : IPCB_Library;
+Begin
+    Result := Nil;
+    If LvPcbLibInFront(0) Then
+    Begin
+        PcbLib := Nil;
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then
+            Try Result := PcbLib.Board; Except Result := Nil; End;
+    End
+    Else
+        Result := GetPCBBoardAnywhere(0);
+End;
+
+{ Redraw what is in front after a view setting changed: the whole view,   }
+{ then the library view (a PCB library in front, as PCB_LayerView does)   }
+{ or the board graphics. A draw mode needed both FullUpdate and           }
+{ GraphicallyInvalidate on a board (AD 26.12).                            }
+Procedure OptionsRedraw(Board : IPCB_Board);
+Var
+    PcbLib : IPCB_Library;
+Begin
+    If Board = Nil Then Exit;
+    Try Board.ViewManager_FullUpdate; Except End;
+    If LvPcbLibInFront(0) Then
+    Begin
+        PcbLib := Nil;
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then
+            Try PcbLib.RefreshView; Except End;
+    End
+    Else
+        Try Board.GraphicallyInvalidate; Except End;
+End;
+
 { BOARD EDITOR PREFERENCES (Preferences > PCB Editor), Altium's own, kept for }
 { every board. Each is read as JSON text: true / false, or a number.         }
 { 'b' a switch, 'f' a number of 0 or more, 'n' a whole number of 0 or more  }
 { (Altium's own numbering for a choice), 'm' a length in mils, 'r' read     }
 { only, 't' text, '' not one of these. Undo levels are read only: a write did not }
-{ take (measured on AD 26.11, 33 read back as 50).                         }
+{ take (measured on AD 26.11, 33 read back as 50). 'd' a draw mode of one   }
+{ object kind (DrawMode.track and the like): full, draft or hidden.        }
 Function PcbOptionKind(Name : String) : String;
 Begin
     Result := '';
-    If (Name = 'ShowPadNets') Or (Name = 'ShowPadNumbers') Or
+    If DrawModeObjectId(Name) >= 0 Then Result := 'd'
+    Else If (Name = 'ShowPadNets') Or (Name = 'ShowPadNumbers') Or
        (Name = 'ShowViaNets') Or (Name = 'ShowTestPoints') Or
        (Name = 'SingleLayerMode') Or (Name = 'DisplaySpecialStrings') Or
        (Name = 'UseNetColorForHighlight') Or (Name = 'HighlightFull') Or
@@ -75090,8 +78111,18 @@ Begin
 End;
 
 Function PcbOptionGet(Opts : IPCB_SystemOptions; Name : String) : String;
+Var
+    Id, N : Integer;
 Begin
     Result := '';
+    Id := DrawModeObjectId(Name);
+    If Id >= 0 Then
+    Begin
+        N := -1;
+        Try N := Opts.DrawMode[Id]; Except N := -1; End;
+        Result := DrawModeJson(N);
+        Exit;
+    End;
     If Name = 'ShowPadNets' Then Result := BoolToJsonStr(Opts.ShowPadNets)
     Else If Name = 'ShowPadNumbers' Then Result := BoolToJsonStr(Opts.ShowPadNumbers)
     Else If Name = 'ShowViaNets' Then Result := BoolToJsonStr(Opts.ShowViaNets)
@@ -75178,7 +78209,7 @@ Var
     Kind : String;
     B : Boolean;
     F : Double;
-    N : Integer;
+    N, Id : Integer;
 Begin
     Result := False;
     Kind := PcbOptionKind(Name);
@@ -75203,8 +78234,15 @@ Begin
         N := StrToInt(Value);
         If N < 0 Then Exit;
     End
+    Else If Kind = 'd' Then
+    Begin
+        N := DrawModeNumber(Value);
+        If N < 0 Then Exit;
+    End
     Else If Kind <> 't' Then Exit;
-    If Name = 'ShowPadNets' Then Opts.ShowPadNets := B
+    Id := DrawModeObjectId(Name);
+    If Id >= 0 Then Opts.DrawMode[Id] := N
+    Else If Name = 'ShowPadNets' Then Opts.ShowPadNets := B
     Else If Name = 'ShowPadNumbers' Then Opts.ShowPadNumbers := B
     Else If Name = 'ShowViaNets' Then Opts.ShowViaNets := B
     Else If Name = 'ShowTestPoints' Then Opts.ShowTestPoints := B
@@ -75287,26 +78325,36 @@ End;
 { PCB_EditorOptions - read, or set, board editor preferences by name.          }
 { Params: names (comma-separated, to read), set ('Name=Value|Name=Value').    }
 { Every option set is read back: one that reads otherwise is in not_applied, }
-{ a value of the wrong kind in refused, a name not offered in unknown.       }
+{ a value of the wrong kind in refused, a name not offered in unknown. A     }
+{ draw mode (DrawMode.kind) of a kind or mode not offered refuses the whole  }
+{ call before anything is written. A PCB library in front: its own board is }
+{ redrawn, never another open board.                                         }
 {..............................................................................}
 Function PCB_EditorOptions(Params : String; RequestId : String) : String;
 Var
     Opts : IPCB_SystemOptions;
     Board : IPCB_Board;
-    Names, SetStr, Item, Name, Value, Items, NotApplied, Refused, Unknown, Got : String;
+    Names, SetStr, Item, Name, Value, Items, NotApplied, Refused, Unknown, Got, Problem : String;
     CommaPos, PipePos, EqPos : Integer;
     Changed, Took : Boolean;
 Begin
     Names := ExtractJsonValue(Params, 'names');
     SetStr := ExtractJsonValue(Params, 'set');
-    { The PCB server holds these, and is loaded with the first board: on a   }
-    { fresh Altium with no board open, PCBServer.SystemOptions halted the    }
-    { script (see PCB_PolygonRepourMode).                                    }
-    If GetPCBBoardAnywhere(0) = Nil Then
+    Problem := DrawModeSetProblem(SetStr);
+    If Problem <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', Problem);
+        Exit;
+    End;
+    { The PCB server holds these, and is loaded with the first board or PCB  }
+    { library: on a fresh Altium with neither open, PCBServer.SystemOptions  }
+    { halted the script (see PCB_PolygonRepourMode).                         }
+    Board := OptionsBoard(0);
+    If Board = Nil Then
     Begin
         Result := BuildErrorResponse(RequestId, 'NO_PCB',
-            'Open a PCB document first: Altium loads its PCB server, which '
-            + 'holds these preferences, with the first board.');
+            'Open a PCB document or PCB library first: Altium loads its PCB '
+            + 'server, which holds these preferences, with the first one.');
         Exit;
     End;
     Opts := Nil;
@@ -75345,6 +78393,8 @@ Begin
             Took := Abs(StrToFloatDef(Got, -1) - StrToFloatDef(Value, -2)) < 0.0001
         Else If PcbOptionKind(Name) = 't' Then
             Took := Got = '"' + EscapeJsonString(Value) + '"'
+        Else If PcbOptionKind(Name) = 'd' Then
+            Took := Got = '"' + LowerCase(Value) + '"'
         Else
             Took := Got = LowerCase(Value);
         If Not Took Then
@@ -75377,11 +78427,7 @@ Begin
         If Items <> '' Then Items := Items + ',';
         Items := Items + '"' + Name + '":' + PcbOptionGet(Opts, Name);
     End;
-    If Changed Then
-    Begin
-        Board := GetPCBBoardAnywhere(0);
-        Try Board.ViewManager_FullUpdate; Except End;
-    End;
+    If Changed Then OptionsRedraw(Board);
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonRaw('options', '{' + Items + '}') + ','
         + JsonBool('changed', Changed) + ','
@@ -75393,15 +78439,21 @@ End;
 {..............................................................................}
 { PCB_BoardOptions - read, or set, settings kept in the board itself: the     }
 { template Altium names pours from (PolygonNameTemplate, Altium's number),    }
-{ read back; and whether split planes are made automatically, read only: a   }
-{ write did not take (measured on AD 26.11).                                 }
-{ Params: polygon_name_template (whole number of 0 or more; empty = keep).   }
+{ read back; whether split planes are made automatically, read only: a       }
+{ write did not take (measured on AD 26.11); and the display unit            }
+{ (DisplayUnit), read back, with its raw number. A PCB library in front: its }
+{ own board, never another open board, and the display unit only (the pour  }
+{ settings read null and a template is refused: a library has no pours).     }
+{ Params: polygon_name_template (whole number of 0 or more; empty = keep),   }
+{ display_unit (mil, mm or toggle; empty = keep). Every argument is checked  }
+{ before anything is written.                                                }
 {..............................................................................}
 Function PCB_BoardOptions(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
-    TemplStr, NotApplied : String;
-    Changed : Boolean;
+    TemplStr, UnitStr, NotApplied, PourJson : String;
+    Changed, IsLib : Boolean;
+    UnitNow, UnitWanted : Integer;
 Begin
     TemplStr := ExtractJsonValue(Params, 'polygon_name_template');
     If (TemplStr <> '') And (Not IsIntStr(TemplStr)) Then
@@ -75409,10 +78461,23 @@ Begin
         Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'polygon_name_template is a whole number');
         Exit;
     End;
-    Board := GetPCBBoardAnywhere(0);
+    UnitStr := LowerCase(Trim(ExtractJsonValue(Params, 'display_unit')));
+    If (UnitStr <> '') And (DisplayUnitWanted(UnitStr, 1) < 0) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'display_unit is mil, mm or toggle');
+        Exit;
+    End;
+    IsLib := LvPcbLibInFront(0);
+    Board := OptionsBoard(0);
     If Board = Nil Then
     Begin
-        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document or PCB library is active');
+        Exit;
+    End;
+    If IsLib And (TemplStr <> '') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM',
+            'polygon_name_template is a board setting: a PCB library has no pours');
         Exit;
     End;
     NotApplied := '';
@@ -75424,11 +78489,35 @@ Begin
         If Board.PolygonNameTemplate <> StrToInt(TemplStr) Then
             NotApplied := NotApplied + '"polygon_name_template",';
     End;
+    UnitNow := -1;
+    Try UnitNow := Board.DisplayUnit; Except UnitNow := -1; End;
+    If UnitStr <> '' Then
+    Begin
+        UnitWanted := DisplayUnitWanted(UnitStr, UnitNow);
+        Try Board.DisplayUnit := UnitWanted; Except { read back below } End;
+        Changed := True;
+        UnitNow := -1;
+        Try UnitNow := Board.DisplayUnit; Except UnitNow := -1; End;
+        If UnitNow <> UnitWanted Then
+            NotApplied := NotApplied + '"display_unit",';
+    End;
     If NotApplied <> '' Then NotApplied := Copy(NotApplied, 1, Length(NotApplied) - 1);
-    If Changed Then MarkDocDirtyByPath(Board.FileName);
+    If Changed Then
+    Begin
+        { So the status bar and the coordinates shown follow the new unit. }
+        If UnitStr <> '' Then OptionsRedraw(Board);
+        MarkDocDirtyByPath(Board.FileName);
+    End;
+    If IsLib Then
+        PourJson := JsonRaw('polygon_name_template', 'null') + ','
+            + JsonRaw('automatic_split_planes', 'null')
+    Else
+        PourJson := JsonInt('polygon_name_template', Board.PolygonNameTemplate) + ','
+            + JsonBool('automatic_split_planes', Board.AutomaticSplitPlanes);
     Result := BuildSuccessResponse(RequestId, JsonObj(
-        JsonInt('polygon_name_template', Board.PolygonNameTemplate) + ','
-        + JsonBool('automatic_split_planes', Board.AutomaticSplitPlanes) + ','
+        PourJson + ','
+        + JsonStr('display_unit', DisplayUnitName(UnitNow)) + ','
+        + JsonInt('display_unit_raw', UnitNow) + ','
         + JsonBool('changed', Changed) + ','
         + JsonRaw('not_applied', '[' + NotApplied + ']')));
 End;
@@ -76203,24 +79292,106 @@ Begin
     Result := '[' + Items + ']';
 End;
 
-Function FlexBendJson(Board : IPCB_Board; BL : IPCB_BendingLine; At : Integer) : String;
+{ A bend line as JSON. OutlineAt is its place in the board's own list, or }
+{ -1 for a line a region holds.                                            }
+Function FlexBendJson(Board : IPCB_Board; BL : IPCB_BendingLine; At : Integer; OutlineAt : Integer) : String;
 Var
     P : TPoint;
     Q : TPoint;
+    Extra : String;
 Begin
     P := BL.FromPoint;
     Q := BL.ToPoint;
+    Extra := '';
+    If OutlineAt >= 0 Then Extra := ',' + JsonInt('outline_index', OutlineAt);
     Result := JsonObj(JsonInt('index', At) + ','
         + FlexPointJson(Board, 'from', P) + ','
         + FlexPointJson(Board, 'to', Q) + ','
         + JsonRaw('radius_mils', FloatToJsonStr(CoordToMilsF(BL.Radius))) + ','
         + JsonRaw('angle', FloatToJsonStr(BL.Angle)) + ','
-        + JsonInt('fold_index', BL.FoldIndex));
+        + JsonInt('fold_index', BL.FoldIndex) + Extra);
 End;
 
-{ Every board region with its bend lines, as a JSON array. Bend lines belong }
-{ to a region (measured on AD 26.11: the outline's own list was empty on a  }
-{ board whose flex regions each had one).                                   }
+{ The board region the middle of a bend line lies in, Nil when none. }
+Function FlexBendRegion(Board : IPCB_Board; BL : IPCB_BendingLine) : IPCB_BoardRegion;
+Var
+    P, Q : TPoint;
+Begin
+    P := BL.FromPoint;
+    Q := BL.ToPoint;
+    Result := Nil;
+    Try
+        Result := Board.GetBoardRegionAtPoint((P.X Div 2) + (Q.X Div 2), (P.Y Div 2) + (Q.Y Div 2));
+    Except
+        Result := Nil;
+    End;
+End;
+
+{ Whether region A is region B; two Nils are the same (no region). }
+Function FlexSameRegion(A : IPCB_BoardRegion; B : IPCB_BoardRegion) : Boolean;
+Begin
+    If (A = Nil) Or (B = Nil) Then
+        Result := (A = Nil) And (B = Nil)
+    Else
+        Result := A.I_ObjectAddress = B.I_ObjectAddress;
+End;
+
+{ Advanced mode: the bend lines of the board's own list whose middle lies }
+{ in Reg (Nil: in no region), as a JSON array, indexed within Reg.         }
+Function FlexAdvBendsJson(Board : IPCB_Board; Reg : IPCB_BoardRegion) : String;
+Var
+    Outline : IPCB_BoardOutline;
+    BL : IPCB_BendingLine;
+    I, At : Integer;
+    Bends : String;
+Begin
+    Outline := Board.BoardOutline;
+    Bends := '';
+    At := 0;
+    For I := 0 To Outline.GetState_BendingLinesCount - 1 Do
+    Begin
+        BL := Outline.GetState_BendingLine(I);
+        If FlexSameRegion(FlexBendRegion(Board, BL), Reg) Then
+        Begin
+            If Bends <> '' Then Bends := Bends + ',';
+            Bends := Bends + FlexBendJson(Board, BL, At, I);
+            Inc(At);
+        End;
+    End;
+    Result := '[' + Bends + ']';
+End;
+
+{ Advanced mode: the At-th bend line of the board's own list whose middle }
+{ lies in Reg (Nil: in no region), Nil when there is none.                }
+Function FlexAdvBendAt(Board : IPCB_Board; Reg : IPCB_BoardRegion; At : Integer) : IPCB_BendingLine;
+Var
+    Outline : IPCB_BoardOutline;
+    BL : IPCB_BendingLine;
+    I, N : Integer;
+Begin
+    Result := Nil;
+    Outline := Board.BoardOutline;
+    N := 0;
+    For I := 0 To Outline.GetState_BendingLinesCount - 1 Do
+    Begin
+        BL := Outline.GetState_BendingLine(I);
+        If FlexSameRegion(FlexBendRegion(Board, BL), Reg) Then
+        Begin
+            If N = At Then
+            Begin
+                Result := BL;
+                Exit;
+            End;
+            Inc(N);
+        End;
+    End;
+End;
+
+
+{ Every board region with its bend lines, as a JSON array. Without        }
+{ Advanced mode bend lines belong to a region (measured on AD 26.11: the   }
+{ board's own list was empty on a board whose flex regions each had one); }
+{ in Advanced mode a region lists the board's lines whose middle it holds. }
 Function FlexRegionsJson(Board : IPCB_Board) : String;
 Var
     Iter : IPCB_BoardIterator;
@@ -76230,9 +79401,11 @@ Var
     BL : IPCB_BendingLine;
     Items, StackName, Bends : String;
     I, RegIdx : Integer;
+    Adv : Boolean;
 Begin
     Items := '';
     RegIdx := 0;
+    Adv := FlexAdvanced(Board);
     Iter := Board.BoardIterator_Create;
     Try
         Iter.AddFilter_ObjectSet(MkSet(eRegionObject));
@@ -76247,19 +79420,25 @@ Begin
                 S := Nil;
                 Try S := Reg.LayerStack; Except S := Nil; End;
                 StackName := FlexStackName(S);
-                Bends := '';
-                For I := 0 To Reg.BendingLinesCount - 1 Do
+                If Adv Then
+                    Bends := FlexAdvBendsJson(Board, Reg)
+                Else
                 Begin
-                    BL := Reg.GetBendingLines(I);
-                    If Bends <> '' Then Bends := Bends + ',';
-                    Bends := Bends + FlexBendJson(Board, BL, I);
+                    Bends := '';
+                    For I := 0 To Reg.BendingLinesCount - 1 Do
+                    Begin
+                        BL := Reg.GetBendingLines(I);
+                        If Bends <> '' Then Bends := Bends + ',';
+                        Bends := Bends + FlexBendJson(Board, BL, I, -1);
+                    End;
+                    Bends := '[' + Bends + ']';
                 End;
                 If Items <> '' Then Items := Items + ',';
                 Items := Items + JsonObj(JsonInt('index', RegIdx) + ','
                     + JsonStr('name', Reg.Name) + ','
                     + JsonStr('layer_stack', StackName) + ','
                     + JsonBool('locked_3d', Reg.Locked3D) + ','
-                    + JsonRaw('bend_lines', '[' + Bends + ']'));
+                    + JsonRaw('bend_lines', Bends));
                 Inc(RegIdx);
             End;
             Prim := Iter.NextPCBObject;
@@ -76391,8 +79570,11 @@ Begin
             + JsonBool('flex', S.IsFlex) + ','
             + JsonRaw('copper_layers', FlexStackLayersJson(S)));
     End;
-    Result := JsonRaw('regions', FlexRegionsJson(Board)) + ','
-        + JsonRaw('split_lines', '[' + Splits + ']') + ','
+    Result := JsonBool('rigid_flex_advanced', FlexAdvanced(Board)) + ','
+        + JsonRaw('regions', FlexRegionsJson(Board)) + ',';
+    If FlexAdvanced(Board) Then
+        Result := Result + JsonRaw('unplaced_bend_lines', FlexAdvBendsJson(Board, Nil)) + ',';
+    Result := Result + JsonRaw('split_lines', '[' + Splits + ']') + ','
         + JsonRaw('layer_stacks', '[' + Stacks + ']');
 End;
 
@@ -76402,6 +79584,9 @@ End;
 { delete_bend | lock_3d | rename.                                              }
 {   split: x1, y1, x2, y2 (mils); unsplit: index (a split line).               }
 {   rename: region, name.                                                      }
+{ In Advanced mode bend lines live in the board's own list and a region     }
+{ lists those whose middle it holds; '#unplaced' names the lines in none,  }
+{ and a rebuild after a split keeps them.                                  }
 { Regions are rebuilt partly (RebuildSplitBoardRegions(False)) after a       }
 { split: the full rebuild threw the new line away. Any rebuild remakes the   }
 { regions from the split lines alone: on a board whose regions were not made }
@@ -76424,8 +79609,9 @@ Var
     SLine : IPCB_SplitBoardRegionWithArcs;
     P, Q : TPoint;
     Idx, Before, After, RegBefore, RegAfter : Integer;
-    Changed, Made : Boolean;
+    Changed, Made, Adv, Unplaced : Boolean;
     NewObj : IPCB_Primitive;
+    Lost : Integer;
 Begin
     Op := LowerCase(ExtractJsonValue(Params, 'action'));
     If Op = '' Then Op := 'read';
@@ -76448,6 +79634,9 @@ Begin
     Made := False;
     Before := -1;
     After := -1;
+    Lost := 0;
+    Adv := FlexAdvanced(Board);
+    Outline := Board.BoardOutline;
     If (Op = 'add_bend') Or (Op = 'split') Then
     Begin
         If (Not IsFloatStr(X1S)) Or (Not IsFloatStr(Y1S)) Or (Not IsFloatStr(X2S)) Or (Not IsFloatStr(Y2S)) Then
@@ -76494,14 +79683,14 @@ Begin
             After := Outline.GetState_SplitLineCount;
             If After > Before Then
             Begin
-                Board.RebuildSplitBoardRegions(False);
+                Lost := FlexRebuildRegions(Board, False);
                 RegAfter := FlexRegionCount(Board);
                 If RegAfter <> RegBefore + 1 Then
                 Begin
                     { The line did not cut one region in two: take it out. }
                     SLine := Outline.GetState_SplitLine(After - 1);
                     Outline.DeleteSplitLine(SLine);
-                    Board.RebuildSplitBoardRegions(False);
+                    FlexRebuildRegions(Board, False);
                     Result := BuildErrorResponse(RequestId, 'SPLIT_DID_NOT_DIVIDE',
                         'The split line did not divide a region in two (' + IntToStr(RegBefore)
                         + ' regions, then ' + IntToStr(RegAfter) + '); it was removed. Draw it '
@@ -76522,7 +79711,7 @@ Begin
             SLine := Outline.GetState_SplitLine(Idx);
             Outline.DeleteSplitLine(SLine);
             After := Outline.GetState_SplitLineCount;
-            Board.RebuildSplitBoardRegions(False);
+            Lost := FlexRebuildRegions(Board, False);
             Changed := After <> Before;
         End
         Else If Op = 'rename' Then
@@ -76544,45 +79733,88 @@ Begin
                 Result := BuildErrorResponse(RequestId, 'NOT_FOUND', 'No board region named ' + RegName);
                 Exit;
             End;
-            Before := Reg.BendingLinesCount;
-            NewObj := Reg.CreateBendingLine(P, Q, StrToIntDef(FoldS, 0),
-                MilsToCoordF(StrToFloatDef(RadS, 0)), StrToFloatDef(AngS, 0));
-            Made := NewObj <> Nil;
-            After := Reg.BendingLinesCount;
-            Changed := After <> Before;
-            { Altium stretches a bend line to the region's edges; one that   }
-            { misses the region comes back as a single point (measured on   }
-            { AD 26.11). That one is taken out again and refused.           }
-            If After > Before Then
+            If Adv Then
             Begin
-                BL := Reg.GetBendingLines(After - 1);
-                P := BL.FromPoint;
-                Q := BL.ToPoint;
-                If (P.X = Q.X) And (P.Y = Q.Y) Then
+                { The line goes into the board's own list, as drawn; it is  }
+                { listed under the region its middle lies in.                }
+                Before := Outline.GetState_BendingLinesCount;
+                NewObj := Reg.CreateBendingLine(P, Q, StrToIntDef(FoldS, 0),
+                    MilsToCoordF(StrToFloatDef(RadS, 0)), StrToFloatDef(AngS, 0));
+                Made := NewObj <> Nil;
+                After := Outline.GetState_BendingLinesCount;
+                Changed := After <> Before;
+                If After > Before Then
                 Begin
-                    Reg.DeleteBendingLine(BL);
-                    Result := BuildErrorResponse(RequestId, 'BEND_OUTSIDE_REGION',
-                        'The bend line does not cross region ' + RegName + '; it was removed. '
-                        + 'Draw it across that region.');
-                    Exit;
+                    BL := Outline.GetState_BendingLine(After - 1);
+                    If Not FlexSameRegion(FlexBendRegion(Board, BL), Reg) Then
+                    Begin
+                        Outline.DeleteBendingLine(BL);
+                        Result := BuildErrorResponse(RequestId, 'BEND_OUTSIDE_REGION',
+                            'The middle of the bend line is not in region ' + RegName
+                            + '; it was removed. Draw it across that region, its middle inside it.');
+                        Exit;
+                    End;
+                End;
+            End
+            Else
+            Begin
+                Before := Reg.BendingLinesCount;
+                NewObj := Reg.CreateBendingLine(P, Q, StrToIntDef(FoldS, 0),
+                    MilsToCoordF(StrToFloatDef(RadS, 0)), StrToFloatDef(AngS, 0));
+                Made := NewObj <> Nil;
+                After := Reg.BendingLinesCount;
+                Changed := After <> Before;
+                { Altium stretches a bend line to the region's edges; one that   }
+                { misses the region comes back as a single point (measured on   }
+                { AD 26.11). That one is taken out again and refused.           }
+                If After > Before Then
+                Begin
+                    BL := Reg.GetBendingLines(After - 1);
+                    P := BL.FromPoint;
+                    Q := BL.ToPoint;
+                    If (P.X = Q.X) And (P.Y = Q.Y) Then
+                    Begin
+                        Reg.DeleteBendingLine(BL);
+                        Result := BuildErrorResponse(RequestId, 'BEND_OUTSIDE_REGION',
+                            'The bend line does not cross region ' + RegName + '; it was removed. '
+                            + 'Draw it across that region.');
+                        Exit;
+                    End;
                 End;
             End;
         End
         Else If (Op = 'modify_bend') Or (Op = 'delete_bend') Then
         Begin
-            Reg := FlexFindRegion(Board, RegName);
-            If Reg = Nil Then
+            { In Advanced mode '#unplaced' names the lines whose middle lies }
+            { in no region (unplaced_bend_lines).                            }
+            Unplaced := Adv And (LowerCase(RegName) = '#unplaced');
+            Reg := Nil;
+            If Not Unplaced Then
             Begin
-                Result := BuildErrorResponse(RequestId, 'NOT_FOUND', 'No board region named ' + RegName);
-                Exit;
+                Reg := FlexFindRegion(Board, RegName);
+                If Reg = Nil Then
+                Begin
+                    Result := BuildErrorResponse(RequestId, 'NOT_FOUND', 'No board region named ' + RegName);
+                    Exit;
+                End;
             End;
-            If (Idx < 0) Or (Idx >= Reg.BendingLinesCount) Then
+            BL := Nil;
+            If Adv Then
+                BL := FlexAdvBendAt(Board, Reg, Idx)
+            Else If (Idx >= 0) And (Idx < Reg.BendingLinesCount) Then
+                BL := Reg.GetBendingLines(Idx);
+            If BL = Nil Then
             Begin
                 Result := BuildErrorResponse(RequestId, 'NOT_FOUND', RegName + ' has no bend line ' + IdxStr);
                 Exit;
             End;
-            BL := Reg.GetBendingLines(Idx);
-            If Op = 'delete_bend' Then
+            If (Op = 'delete_bend') And Adv Then
+            Begin
+                Before := Outline.GetState_BendingLinesCount;
+                Outline.DeleteBendingLine(BL);
+                After := Outline.GetState_BendingLinesCount;
+            End
+            Else If Op = 'delete_bend' Then
                 Reg.DeleteBendingLine(BL)
             Else
             Begin
@@ -76622,6 +79854,7 @@ Begin
         + JsonBool('created', Made) + ','
         + JsonInt('count_before', Before) + ','
         + JsonInt('count_after', After) + ','
+        + JsonInt('bend_lines_not_restored', Lost) + ','
         + FlexStateJson(Board)));
 End;
 
@@ -76967,14 +80200,14 @@ Var
     Comp : IPCB_Component;
     GrpIter : IPCB_GroupIterator;
     Pad, PadFound : IPCB_Pad;
-    Net : IPCB_Net;
+    Net, OldNet : IPCB_Net;
     NetNames, MissingComps, MissingPads, MissingNets : TStringList;
-    NetRefs : TInterfaceList;
+    NetRefs, PadList : TInterfaceList;
     BindingsStr, Remaining, Op : String;
     Desig, PinStr, NetName, PadName, LastDesig : String;
     CompsJson, PadsJson, NetsJson : String;
     LastResolved : Boolean;
-    Bound, Failed, NetIdx, I : Integer;
+    Bound, Failed, NetIdx, I, J : Integer;
     MissingCompCount, MissingPadCount, MissingNetCount : Integer;
 Begin
     Board := GetPCBBoardAnywhere(0);
@@ -77059,8 +80292,10 @@ Begin
                 Continue;
             End;
 
-            { Locate the pad, destroy the iterator, then write the net.      }
-            PadFound := Nil;
+            { Locate every pad with this name (a shield or a thermal tab is  }
+            { often several pads sharing one number), destroy the iterator,  }
+            { then write the net.                                            }
+            PadList := CreateObject(TInterfaceList);
             GrpIter := Comp.GroupIterator_Create;
             GrpIter.AddFilter_ObjectSet(MkSet(ePadObject));
             Pad := GrpIter.FirstPCBObject;
@@ -77068,16 +80303,12 @@ Begin
             Begin
                 PadName := '';
                 Try PadName := Pad.Name; Except End;
-                If PadName = PinStr Then
-                Begin
-                    PadFound := Pad;
-                    Break;
-                End;
+                If PadName = PinStr Then PadList.Add(Pad);
                 Pad := GrpIter.NextPCBObject;
             End;
             Comp.GroupIterator_Destroy(GrpIter);
 
-            If PadFound = Nil Then
+            If PadList.Count = 0 Then
             Begin
                 Failed := Failed + 1;
                 If MissingPads.IndexOf(Desig + '.' + PinStr) < 0 Then
@@ -77089,16 +80320,33 @@ Begin
             { from the component payload.  Merely modifying/registering the  }
             { child updates the live ratsnest but Altium reloads the old      }
             { payload from disk.  Detach the owning component, change its     }
-            { child while detached, then add it back so the complete updated }
-            { payload is registered with the board serializer.               }
+            { children while detached, then add it back so the complete      }
+            { updated payload is registered with the board serializer. Every }
+            { pad of the pin is bound, and each leaves its old net's list    }
+            { and joins the new one's, as the other net writes do through    }
+            { BindPrimitiveToNet.                                             }
             Board.RemovePCBObject(Comp);
-            BindPrimitiveToNet(Net, PadFound);
+            For J := 0 To PadList.Count - 1 Do
+            Begin
+                PadFound := PadList.Items[J];
+                OldNet := Nil;
+                Try OldNet := PadFound.Net; Except OldNet := Nil; End;
+                If OldNet <> Nil Then
+                Begin
+                    Try OldNet.RemovePCBObject(PadFound); Except NoteWriteFailed('take the pad off its old net'); End;
+                End;
+                BindPrimitiveToNet(Net, PadFound);
+            End;
             Board.AddPCBObject(Comp);
-            PCBServer.SendMessageToRobots(Board.I_ObjectAddress, c_Broadcast,
-                PCBM_BoardRegisteration, PadFound.I_ObjectAddress);
+            For J := 0 To PadList.Count - 1 Do
+            Begin
+                PadFound := PadList.Items[J];
+                PCBServer.SendMessageToRobots(Board.I_ObjectAddress, c_Broadcast,
+                    PCBM_BoardRegisteration, PadFound.I_ObjectAddress);
+            End;
             PCBServer.SendMessageToRobots(Board.I_ObjectAddress, c_Broadcast,
                 PCBM_BoardRegisteration, Comp.I_ObjectAddress);
-            Bound := Bound + 1;
+            Bound := Bound + PadList.Count;
         End;
     Finally
         PcbEndEdit(0);
@@ -77285,7 +80533,9 @@ Begin
     Outline := Board.BoardOutline;
     If Outline <> Nil Then
     Begin
-        Try Outline.Invalidate; Outline.Rebuild; Outline.Validate; Except End;
+        { A read never rebuilds the outline: on a rigid-flex board the rebuild  }
+        { remade the board regions from the outline alone, one region with no  }
+        { split or bend lines, and a save kept the loss (#544).                 }
         For I := 0 To Outline.PointCount - 1 Do
         Begin
             Seg := Outline.Segments[I];
@@ -81800,27 +85050,21 @@ End;
 
 {..............................................................................}
 { PcbPartParameters - the board-side parameter list of a placed part, or Nil. }
-{ Altium 26 renamed the factory call: CreatePrimitiveParametersWithoutVariant }
-{ is not in Altium 25's script engine, and calling it there stops the        }
-{ polling loop with an error box a Try does not catch. So the version is     }
-{ read BEFORE the call, and older builds get the variant form with an empty  }
-{ variant name (the part as placed, no variant), which Altium 25 answers.    }
+{ Later Altium 26 builds (measured on AD 26.11.1.5) renamed the factory call  }
+{ to CreatePrimitiveParametersWithoutVariant. AD 25.7 and AD 26.1.1.7 do not  }
+{ declare it, only CreatePrimitiveParametersOfVariant, and calling the        }
+{ renamed member there stops the polling loop with an error box no Try        }
+{ catches. So the version is checked before the call.                        }
 {..............................................................................}
 Function PcbPartParameters(Comp : IPCB_Component) : IPCB_PrimitiveParameters;
 Var
     Factory : IPCB_ParametersFactory;
-    Ver : String;
-    Major : Integer;
 Begin
     Result := Nil;
     Factory := Nil;
     Try Factory := PCBServer.GetParametersFactory; Except Factory := Nil; End;
     If Factory = Nil Then Exit;
-    Ver := '';
-    Try Ver := Client.GetProductVersion; Except Ver := ''; End;
-    Major := 0;
-    If Pos('.', Ver) > 1 Then Major := StrToIntDef(Copy(Ver, 1, Pos('.', Ver) - 1), 0);
-    If Major >= 26 Then
+    If AltiumVersionCode(0) >= 2611 Then
     Begin
         Try Result := Factory.CreatePrimitiveParametersWithoutVariant(Comp); Except Result := Nil; End;
     End
@@ -82227,6 +85471,25 @@ Begin
             + 'the board''s own stack. Nothing was read or changed.');
 End;
 
+{ The first and last layer of a via span, as ',"start_layer":..,"stop_layer":..', }
+{ named by the stack's own layers. On AD 24.4 a span's StartLayerId and       }
+{ StopLayerId are undeclared and halt the script in a way no Try catches, so }
+{ they are read only from Altium 25 on, or when the version cannot be read;   }
+{ below that the span says its layers were not read.                          }
+Function LsmViaSpanLayers(VSp : ILsmSdkViaSpan; ByGuid : TStringList) : String;
+Var
+    Code : Integer;
+Begin
+    Code := AltiumVersionCode(0);
+    If (Code > 0) And (Code < 2500) Then
+    Begin
+        Result := ',' + JsonBool('layers_read', False);
+        Exit;
+    End;
+    Result := ',' + JsonStr('start_layer', ByGuid.Values[LsmGuidKey(VSp.StartLayerId)])
+        + ',' + JsonStr('stop_layer', ByGuid.Values[LsmGuidKey(VSp.StopLayerId)]);
+End;
+
 Function PCB_LayerStackManager(Params : String; RequestId : String) : String;
 Var
     Board : IPCB_Board;
@@ -82378,9 +85641,8 @@ Begin
             If SpanName = '' Then SpanName := VSp.AutoName;
             If Spans <> '' Then Spans := Spans + ',';
             Spans := Spans + '{' + JsonStr('name', SpanName) + ','
-                + JsonInt('type', VSp.ViaSpanType) + ','
-                + JsonStr('start_layer', ByGuid.Values[LsmGuidKey(VSp.StartLayerId)]) + ','
-                + JsonStr('stop_layer', ByGuid.Values[LsmGuidKey(VSp.StopLayerId)]) + '}';
+                + JsonInt('type', VSp.ViaSpanType)
+                + LsmViaSpanLayers(VSp, ByGuid) + '}';
         End;
 
         DSC := St.DrillSpans;
@@ -84287,7 +87549,9 @@ Begin
         'get_selected_objects':    Result := PCB_GetSelectedObjects(Params, RequestId);
         'cockpit_state':           Result := PCB_CockpitState(Params, RequestId);
         'set_layer_visibility':    Result := PCB_SetLayerVisibility(Params, RequestId);
+        'pick':                    Result := PCB_Pick(Params, RequestId);
         'layer_view':              Result := PCB_LayerView(Params, RequestId);
+        'layer_info':              Result := PCB_LayerInfo(Params, RequestId);
         'view':                    Result := PCB_View(Params, RequestId);
         'repour_polygons':         Result := PCB_RepourPolygons(Params, RequestId);
         'place_via':               Result := PCB_PlaceVia(Params, RequestId);
@@ -84437,6 +87701,16 @@ Var
     N, Raw : String;
 Begin
     Result := -1;
+    { A bare number is taken as the ObjectId itself. The harness editors
+      (.WirDoc, .LdrDoc) are served by SchServer but hold object kinds with
+      no named constant here (harness wire, splice, bundle...), and this is
+      the only way to reach them until they are named. }
+    Raw := Trim(TypeStr);
+    If (Raw <> '') And (StrToIntDef(Raw, -1) >= 0) Then
+    Begin
+        Result := StrToIntDef(Raw, -1);
+        Exit;
+    End;
     { NormalizeTypeName drops a leading 'e', so 'ellipse' arrived as
       'llipse' and matched nothing (issue #76). These two are read from the
       name before that drop; the Altium spellings 'eEllipse' and
@@ -84492,6 +87766,17 @@ Begin
     Else If N = 'harnesspin'      Then Result := eHarnessPin
     Else If N = 'harnesswire'     Then Result := eHarnessWire
     Else If N = 'harnesssplice'   Then Result := eHarnessSplice
+    Else If N = 'harnesstwist'    Then Result := eHarnessTwist
+    Else If N = 'harnessshield'   Then Result := eHarnessShield
+    Else If N = 'harnesscable'    Then Result := eHarnessCable
+    Else If N = 'harnessnoconnect' Then Result := eHarnessNoConnect
+    Else If N = 'harnesswirebreak' Then Result := eHarnessWireBreak
+    Else If N = 'harnesswirelabel' Then Result := eHarnessWireLabel
+    { The objects of a harness layout drawing. }
+    Else If N = 'harnessbundle'   Then Result := eHarnessBundle
+    Else If N = 'harnessconnectionpoint' Then Result := eHarnessLayoutConnectionPoint
+    Else If N = 'harnesslayoutlabel' Then Result := eHarnessLayoutLabel
+    Else If N = 'harnesscovering' Then Result := eHarnessCovering
     Else If N = 'crosssheetconnector' Then Result := eCrossSheetConnector
     Else If N = 'compilemask'     Then Result := eCompileMask
     { A blanket is a polygon that carries its directive to every net it
@@ -84530,7 +87815,10 @@ Begin
             + 'sch_elliptical_arc, sch_ellipse, sch_bezier, bezier, ellipse, elliptical_arc, '
             + 'eSymbol (an IEEE symbol), '
             + 'eDesignator, eRoundRectangle, eHarnessComponent, eHarnessPin, '
-            + 'eHarnessWire, eHarnessSplice';
+            + 'eHarnessWire, eHarnessSplice, eHarnessTwist, eHarnessShield, '
+            + 'eHarnessCable, eHarnessNoConnect, eHarnessWireBreak, eHarnessWireLabel, '
+            + 'eHarnessBundle, eHarnessLayoutConnectionPoint, eHarnessLayoutLabel, '
+            + 'eHarnessCovering';
 End;
 
 { True for the objects that carry a vertex array (GetState_VerticesCount,   }
@@ -84547,7 +87835,7 @@ Begin
     Id := Obj.ObjectId;
     Result := (Id = eWire) Or (Id = eBus) Or (Id = ePolyline)
         Or (Id = ePolygon) Or (Id = eBezier) Or (Id = eBlanket)
-        Or (Id = eSignalHarness);
+        Or (Id = eSignalHarness) Or (Id = eHarnessWire) Or (Id = eHarnessBundle);
 End;
 
 { Parse 'x1,y1,x2,y2,...' (mils) into two lists. False when the count is   }
@@ -84757,6 +88045,18 @@ Begin
         Or (Obj.ObjectId = eArc) Or (Obj.ObjectId = eEllipticalArc)
         Or (Obj.ObjectId = eBezier) Then
         Result := False;
+    { The harness editors' objects (ObjectId 81 and up on AD 26: wires,
+      splices, bundles, harness pins, connection points) are reachable by
+      number, and reading Text on one raised an undeclared-identifier modal
+      that stopped the bridge. Every named text type is below 80. }
+    If Obj.ObjectId > 80 Then Result := False;
+    { The harness objects built on ISch_Label do carry Text. A wire break's }
+    { Text is the name of the wire it continues: Altium sets the wire's    }
+    { designator from it when the diagram is saved.                         }
+    If (Obj.ObjectId = eHarnessWireBreak) Or (Obj.ObjectId = eHarnessNoConnect)
+        Or (Obj.ObjectId = eHarnessWireLabel) Or (Obj.ObjectId = eHarnessLayoutConnectionPoint)
+        Or (Obj.ObjectId = eHarnessLayoutLabel) Then
+        Result := True;
 End;
 
 { Pin text settings (issue #77): the name and designator labels' visibility,
@@ -85199,6 +88499,17 @@ Begin
         Or (Id = ePowerObject) Or (Id = eCrossSheetConnector) Then
             Result := 1;
     End
+    Else If (PropName = 'IsMirrored') Then
+    Begin
+        Result := 0;
+        If Obj = Nil Then Exit;
+        Id := Obj.ObjectId;
+        If (Id = eSchComponent) Or (Id = eHarnessComponent) Or (Id = eLabel)
+        Or (Id = eNetLabel) Or (Id = ePowerObject)
+        Or (Id = eCrossSheetConnector) Or (Id = eParameter)
+        Or (Id = eDesignator) Or (Id = eSymbol) Then
+            Result := 1;
+    End
     Else If (PropName = 'Width') Then
     Begin
         Result := 0;
@@ -85408,8 +88719,8 @@ Begin
     Result := (Obj.ObjectId = ePin) Or (Obj.ObjectId = ePort) Or (Obj.ObjectId = eSheetEntry)
         Or (Obj.ObjectId = eHarnessEntry)
         Or (Obj.ObjectId = eParameter) Or (Obj.ObjectId = eDesignator)
-        Or (Obj.ObjectId = eHarnessEntry)
-        Or (Obj.ObjectId = eSheetName) Or (Obj.ObjectId = eSheetFileName);
+        Or (Obj.ObjectId = eSheetName) Or (Obj.ObjectId = eSheetFileName)
+        Or (Obj.ObjectId = eParameterSet) Or (Obj.ObjectId = eProbe);
 End;
 
 { SCHEMATIC PROPERTIES OF ONE OBJECT TYPE.                                    }
@@ -86129,6 +89440,26 @@ End;
 
 { Preflight only the known unsupported property/type pairs. Preserve the
   existing treatment of other names; do not guess a complete capability map. }
+{ Why a modify step failed, never empty: the handler's code, else its   }
+{ message, else the properties it refused, else that it gave no reason. }
+Function ModifyFailReason(OpResult : String) : String;
+Begin
+    Result := JsonValueAnywhere(OpResult, 'code');
+    If Result = '' Then Result := JsonValueAnywhere(OpResult, 'message');
+    If Result = '' Then Result := JsonValueAnywhere(OpResult, 'error');
+    { The refused properties, through Utils' accessor: a unit's globals }
+    { are not visible from another unit, and naming one stops the loop. }
+    If Result = '' Then
+    Begin
+        Result := RenderPropertyDiagJson(0);
+        If (Result <> '') And (Result <> '{}') And (Result <> '[]') Then
+            Result := 'property not written: ' + Result
+        Else
+            Result := '';
+    End;
+    If Result = '' Then Result := 'the handler gave no reason';
+End;
+
 Function UnsupportedSchProperty(Obj : ISch_GraphicalObject; SetStr : String) : String;
 Var
     Remaining, Assignment, PropName : String;
@@ -86614,6 +89945,40 @@ Begin
             Begin
                 SS.SheetFileName.Text := Value;
                 Result := (SS.SheetFileName.Text = Value);
+            End;
+        End
+        { Label positions. A symbol placed by script keeps both labels at the
+          origin unless they are moved, which stacks every name in one corner. }
+        Else If PropName = 'SheetName.Location.X' Then
+        Begin
+            If SS.SheetName <> Nil Then
+            Begin
+                SS.SheetName.Location := Point(MilsToCoordF(StrToFloatDef(Value, 0)), SS.SheetName.Location.Y);
+                Result := True;
+            End;
+        End
+        Else If PropName = 'SheetName.Location.Y' Then
+        Begin
+            If SS.SheetName <> Nil Then
+            Begin
+                SS.SheetName.Location := Point(SS.SheetName.Location.X, MilsToCoordF(StrToFloatDef(Value, 0)));
+                Result := True;
+            End;
+        End
+        Else If PropName = 'SheetFileName.Location.X' Then
+        Begin
+            If SS.SheetFileName <> Nil Then
+            Begin
+                SS.SheetFileName.Location := Point(MilsToCoordF(StrToFloatDef(Value, 0)), SS.SheetFileName.Location.Y);
+                Result := True;
+            End;
+        End
+        Else If PropName = 'SheetFileName.Location.Y' Then
+        Begin
+            If SS.SheetFileName <> Nil Then
+            Begin
+                SS.SheetFileName.Location := Point(SS.SheetFileName.Location.X, MilsToCoordF(StrToFloatDef(Value, 0)));
+                Result := True;
             End;
         End;
     Except
@@ -87115,34 +90480,6 @@ Begin
     Try Result := Impl.MapAsString; Except Result := ''; End;
 End;
 
-{ A component's Component Type by the name obj_modify takes, '' if unknown. }
-Function ComponentKindName(Kind : Integer) : String;
-Begin
-    Result := '';
-    If Kind = eComponentKind_Standard Then Result := 'standard'
-    Else If Kind = eComponentKind_Mechanical Then Result := 'mechanical'
-    Else If Kind = eComponentKind_Graphical Then Result := 'graphical'
-    Else If Kind = eComponentKind_NetTie_BOM Then Result := 'net_tie_bom'
-    Else If Kind = eComponentKind_NetTie_NoBOM Then Result := 'net_tie_no_bom'
-    Else If Kind = eComponentKind_Standard_NoBOM Then Result := 'standard_no_bom'
-    Else If Kind = eComponentKind_Jumper Then Result := 'jumper';
-End;
-
-{ The Component Type a name stands for, -1 for a name that is none. }
-Function ComponentKindOf(Name : String) : Integer;
-Var
-    N : String;
-Begin
-    N := LowerCase(Trim(Name));
-    Result := -1;
-    If N = 'standard' Then Result := eComponentKind_Standard
-    Else If N = 'mechanical' Then Result := eComponentKind_Mechanical
-    Else If N = 'graphical' Then Result := eComponentKind_Graphical
-    Else If N = 'net_tie_bom' Then Result := eComponentKind_NetTie_BOM
-    Else If N = 'net_tie_no_bom' Then Result := eComponentKind_NetTie_NoBOM
-    Else If N = 'standard_no_bom' Then Result := eComponentKind_Standard_NoBOM
-    Else If N = 'jumper' Then Result := eComponentKind_Jumper;
-End;
 
 { BEGIN GENERATED - SDK property probe. Produced by `eda-agent sdk-generate`. }
 {..............................................................................}
@@ -87240,6 +90577,8 @@ Begin
     If (Desc = '') Or (Copy(Desc, 1, 1) = '(') Then Exit;
     P := Pos(' ', Desc);
     If P > 0 Then Desc := Copy(Desc, 1, P - 1);
+    { An unannotated designator ("*", "*?") names nothing. }
+    If (Desc = '*') Or (Desc = '*?') Then Exit;
     Result := Desc;
 End;
 
@@ -87793,6 +91132,16 @@ Begin
         Else If PropName = 'BoundingRectangle.Y1' Then Result := FloatToJsonStr(CoordToMilsF(Obj.BoundingRectangle.Y1))
         Else If PropName = 'BoundingRectangle.X2' Then Result := FloatToJsonStr(CoordToMilsF(Obj.BoundingRectangle.X2))
         Else If PropName = 'BoundingRectangle.Y2' Then Result := FloatToJsonStr(CoordToMilsF(Obj.BoundingRectangle.Y2))
+        Else If PropName = 'VisibleLabels' Then
+        Begin
+            If Obj.ObjectId <> eSchComponent Then
+                NotePropertyDiag('unreadable', PropName)
+            Else
+            Begin
+                Comp := Obj;
+                Result := SchComponentVisibleLabelsStr(Comp);
+            End;
+        End
 
         // A line has two ends, not vertices (see SchLineEndProperty).
         Else If (Obj.ObjectId = eLine) And (Pos('VERT', UpperCase(PropName)) = 1) Then
@@ -88378,6 +91727,9 @@ Begin
             Else
                 WroteOK := SetSheetSymbolText(Obj, 'Filename', Value);
         End
+        Else If (PropName = 'SheetName.Location.X') Or (PropName = 'SheetName.Location.Y')
+             Or (PropName = 'SheetFileName.Location.X') Or (PropName = 'SheetFileName.Location.Y') Then
+            WroteOK := SetSheetSymbolText(Obj, PropName, Value)
         Else If (PropName = 'Comment') Or (PropName = 'Comment.Text') Then
             SetSchComponentSubText(Obj, 'Comment', Value)
         { A placed part's designator must be visible on the schematic even
@@ -90038,8 +93390,9 @@ Begin
                             Sym.RemoveSchObject(FoundObj);
                             Removed := True;
                             SchRegisterObject(Sym, FoundObj);
-                            Break;
                         Except { not this symbol's entry; try the next } End;
+                        { A Break inside the Try would not leave the loop. }
+                        If Removed Then Break;
                         Sym := SymIter.NextSchObject;
                     End;
                 Finally
@@ -91186,6 +94539,89 @@ Begin
 End;
 
 {..............................................................................}
+{ PRIMITIVE 5b: launch_command                                                }
+{ Params: command (Server:Process), parameters (Key=Value|Key=Value)          }
+{                                                                              }
+{ The same process run_process sends, through the client command launcher    }
+{ instead: Client.CommandLauncher.LaunchCommand(name, parameters, size, view) }
+{ with the editor view in front as the context, the call Altium documents    }
+{ for a redraw (PCB:Zoom Action=Redraw). The parameters go as one text, as   }
+{ written, rather than through the global parameter buffer. MaxParameterSize  }
+{ is 255, or the text and one more when it is longer.                        }
+{                                                                              }
+{ DISPATCHED, NOT EXECUTED, as with run_process: Altium accepts an unknown    }
+{ name without error. The reply names the document of the view the command   }
+{ was launched in; read the design back to see what it did. The process     }
+{ policy (no scripting system, the autorouter only when allowed) is applied  }
+{ by obj_run_process before either primitive is sent.                        }
+{..............................................................................}
+
+{ The MaxParameterSize handed to LaunchCommand for a parameter text: 255, }
+{ the size scripts pass, or the text and its terminator when longer.      }
+Function LaunchParamSize(CommandParams : String) : Integer;
+Begin
+    Result := 255;
+    If Length(CommandParams) + 1 > Result Then Result := Length(CommandParams) + 1;
+End;
+
+Function Gen_LaunchCommand(Params : String; RequestId : String) : String;
+Var
+    Launcher : ICommandLauncher;
+    View : IServerDocumentView;
+    ServerDoc : IServerDocument;
+    CommandName, CommandParams, ViewPath : String;
+    MaxSize : Integer;
+Begin
+    CommandName := Trim(ExtractJsonValue(Params, 'command'));
+    CommandParams := ExtractJsonValue(Params, 'parameters');
+    If CommandName = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'command parameter is required');
+        Exit;
+    End;
+
+    Launcher := Nil;
+    Try Launcher := Client.CommandLauncher; Except Launcher := Nil; End;
+    If Launcher = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_LAUNCHER',
+            'The client command launcher could not be had; obj_run_process '
+            + 'without launcher sends the same process through RunProcess.');
+        Exit;
+    End;
+
+    { The view in front is the context; no view at all is passed as such. }
+    View := Nil;
+    Try View := Client.CurrentView; Except View := Nil; End;
+    ViewPath := '';
+    If View <> Nil Then
+    Begin
+        ServerDoc := Nil;
+        Try ServerDoc := View.OwnerDocument; Except ServerDoc := Nil; End;
+        If ServerDoc <> Nil Then
+            Try ViewPath := ServerDoc.FileName; Except ViewPath := ''; End;
+    End;
+
+    MaxSize := LaunchParamSize(CommandParams);
+
+    Try
+        Launcher.LaunchCommand(CommandName, CommandParams, MaxSize, View);
+    Except
+        Result := BuildErrorResponse(RequestId, 'LAUNCH_FAILED',
+            'The command launcher raised an error for ' + CommandName);
+        Exit;
+    End;
+
+    Result := BuildSuccessResponse(RequestId,
+        '{"dispatched":true,"command":"' + EscapeJsonString(CommandName) + '"'
+        + ',"view_document":"' + EscapeJsonString(ViewPath) + '"'
+        + ',"note":"Altium accepts an unknown command name without error, so '
+        + 'this reports that the command was SENT, not that it ran. Verify by '
+        + 'reading the design."}');
+End;
+
+{..............................................................................}
 { PRIMITIVE 6: get_font_spec                                                 }
 { Params: font_id                                                            }
 {..............................................................................}
@@ -91640,6 +95076,56 @@ Begin
     Result := True;
 End;
 
+{ Read-only PCB properties (such as Poured) cannot be written. Check keyed
+  batch items before earlier items mutate the board. }
+Function BatchModifyPreflight(Operations : String; RequestId : String) : String;
+Var
+    Remaining, Op, RawTyp, Sets, Rows, Row, BadProp, FailReason : String;
+    ItemIndex, FailedAt, Total : Integer;
+Begin
+    Result := '';
+    If Copy(Operations, 1, 6) <> 'scope=' Then Exit;
+    Remaining := Operations;
+    FailedAt := -1;
+    FailReason := '';
+    Total := 0;
+    While Remaining <> '' Do
+    Begin
+        Op := NextBatchOp(Remaining);
+        RawTyp := GetBatchField(Op, 'object_type');
+        Sets := GetBatchTail(Op, 'set');
+        If (FailedAt < 0) And (ObjectTypeFromString(RawTyp) = -1)
+            And (ObjectTypeFromStringPCB(RawTyp) <> -1) Then
+        Begin
+            BadProp := ReadOnlyPCBPropertyInSet(Sets);
+            If BadProp <> '' Then
+            Begin
+                FailedAt := Total;
+                If BadProp = 'Poured' Then
+                    FailReason := 'Poured is read-only on polygons; use pcb_repour_polygons instead'
+                Else
+                    FailReason := BadProp + ' is read-only on PCB objects and cannot be modified';
+            End;
+        End;
+        Inc(Total);
+    End;
+    If FailedAt < 0 Then Exit;
+    Rows := '';
+    For ItemIndex := 0 To Total - 1 Do
+    Begin
+        If Rows <> '' Then Rows := Rows + ',';
+        If ItemIndex = FailedAt Then Row := 'failed' Else Row := 'skipped';
+        Rows := Rows + '{"index":' + IntToStr(ItemIndex) + ',"status":"' + Row
+            + '","committed":false,"matched":0,"note":"batch_preflight_failed"}';
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"success":false,"stage":"preflight","error":"UNSUPPORTED_PROPERTY",'
+        + '"reason":"' + EscapeJsonString(FailReason) + '",'
+        + '"partial":false,"rollback_performed":false,"operations_processed":0,'
+        + '"operations_failed":1,"operations_skipped":' + IntToStr(Total - 1)
+        + ',"total_matched":0,"results":[' + Rows + ']}');
+End;
+
 Function Gen_BatchModify(Params : String; RequestId : String) : String;
 Var
     Operations, OpStr, Remaining, OpResult, Note : String;
@@ -91649,7 +95135,6 @@ Var
     TotalMatched, OpCount, OpSkipped, OpMatched : Integer;
     ResultJson, ResultsJson : String;
     UseTilde, IsPcb : Boolean;
-    Keyed : Boolean;
 Begin
     Operations := ExtractJsonValue(Params, 'operations');
     If Operations = '' Then
@@ -91658,11 +95143,8 @@ Begin
         Exit;
     End;
 
-    { Detect the wire format. The keyed '~~' encoding always starts with a  }
-    { 'scope=' field (the Python helper defaults it to active_doc), and a   }
-    { legacy payload starts with the scope VALUE instead, so the prefix     }
-    { test is unambiguous. A multi-op keyed payload also carries '~~'.      }
-    Keyed := (Copy(Operations, 1, 6) = 'scope=') Or (Pos('~~', Operations) > 0);
+    Result := BatchModifyPreflight(Operations, RequestId);
+    If Result <> '' Then Exit;
 
     TotalMatched := 0;
     OpCount := 0;
@@ -91786,7 +95268,7 @@ Begin
             TotalMatched := TotalMatched + OpMatched;
             If Pos('"success":false', OpResult) > 0 Then
             Begin
-                Note := 'failed: ' + JsonValueAnywhere(OpResult, 'code');
+                Note := 'failed: ' + ModifyFailReason(OpResult);
             End
             Else
             Begin
@@ -94345,7 +97827,76 @@ Begin
     Else If Id = eHarnessCavity Then Result := 'cavity'
     Else If Id = eHarnessWireBreak Then Result := 'wire_break'
     Else If Id = eHarnessCovering Then Result := 'covering'
-    Else If Id = eHarnessBundle Then Result := 'bundle';
+    Else If Id = eHarnessBundle Then Result := 'bundle'
+    { A layout drawing's own objects, and the copies of the wiring diagram's }
+    { wires, splices and groupings it carries (the "data" objects).          }
+    Else If Id = eHarnessLayoutConnectionPoint Then Result := 'connection_point'
+    Else If Id = eHarnessLayoutLabel Then Result := 'layout_label'
+    Else If Id = eHarnessWireData Then Result := 'wire'
+    Else If Id = eHarnessSpliceData Then Result := 'splice'
+    Else If Id = eHarnessTwistData Then Result := 'twist'
+    Else If Id = eHarnessShieldData Then Result := 'shield'
+    Else If Id = eHarnessCableData Then Result := 'cable'
+    Else If Id = eHarnessNoConnectData Then Result := 'no_connect';
+End;
+
+{ A harness object's own name, read through a member its interface carries  }
+{ (a read of a member it lacks stops the script, which Try cannot catch):   }
+{ a component's designator, a pin's owner designator and number ("J1-3"), a }
+{ wire's, splice's, cable's, bundle's, covering's or layout label's          }
+{ designator, a no-connect's, wire label's or connection point's text, a    }
+{ layout copy's designator or name. Empty when it has none.                  }
+Function HarnessObjName(Obj : ISch_GraphicalObject) : String;
+Var
+    Id : Integer;
+    Owner : ISch_GraphicalObject;
+    PinNo : String;
+Begin
+    Result := '';
+    If Obj = Nil Then Exit;
+    Id := Obj.ObjectId;
+    Try
+        If Id = eHarnessComponent Then Result := Obj.Designator.Text
+        Else If Id = eHarnessPin Then
+        Begin
+            PinNo := Obj.Designator;
+            Owner := Nil;
+            Try Owner := Obj.Container; Except Owner := Nil; End;
+            If (Owner <> Nil) And (Owner.ObjectId = eHarnessComponent) Then
+                Result := Owner.Designator.Text + '-' + PinNo
+            Else
+                Result := PinNo;
+        End
+        Else If (Id = eHarnessWire) Or (Id = eHarnessSplice) Or (Id = eHarnessCable)
+            Or (Id = eHarnessBundle) Or (Id = eHarnessCovering)
+            Or (Id = eHarnessLayoutLabel) Then
+            Result := Obj.GetState_SchDesignator.Text
+        Else If (Obj.ObjectId = eHarnessNoConnect) Or (Obj.ObjectId = eHarnessWireLabel)
+            Or (Obj.ObjectId = eHarnessLayoutConnectionPoint) Then
+            Result := Obj.Text
+        Else If Id = eHarnessWireData Then Result := Obj.GetState_Name
+        Else If (Id = eHarnessSpliceData) Or (Id = eHarnessTwistData)
+            Or (Id = eHarnessShieldData) Or (Id = eHarnessCableData)
+            Or (Id = eHarnessNoConnectData) Then
+            Result := Obj.GetState_Designator;
+    Except Result := ''; End;
+    Result := Trim(Result);
+    { An unannotated designator ("*", "*?") names nothing; the caller numbers it. }
+    If (Result = '*') Or (Result = '*?') Then Result := '';
+End;
+
+{ The text of a harness object's parameter (a wire's Gauge or Comment), or }
+{ empty when it has none.                                                   }
+Function HarnessParamText(Obj : ISch_GraphicalObject; ParamName : String) : String;
+Var
+    P : ISch_Parameter;
+Begin
+    Result := '';
+    P := Nil;
+    Try P := Obj.GetState_SchParameterByName(ParamName); Except P := Nil; End;
+    If P = Nil Then Exit;
+    Try Result := P.Text; Except Result := ''; End;
+    If Result = '*' Then Result := '';
 End;
 
 { An Altium colour (blue in the high byte) as #RRGGBB. }
@@ -94686,9 +98237,18 @@ Begin
             Kind := HarnessKindName(Obj.ObjectId);
             If Kind <> '' Then
             Begin
-                Desc := '';
-                Try Desc := Obj.GetState_DescriptionString; Except End;
-                Name := HarnessNameFromDescription(Desc);
+                { The object's own designator or text first: the description  }
+                { keeps only its first word, so "Analog Board Rear?" read as  }
+                { "Analog" and every pin of it as the same name.             }
+                Name := HarnessObjName(Obj);
+                If Name = '' Then
+                Begin
+                    Desc := '';
+                    Try Desc := Obj.GetState_DescriptionString; Except End;
+                    { Every wire break describes itself as "Break": number them. }
+                    If Obj.ObjectId <> eHarnessWireBreak Then
+                        Name := HarnessNameFromDescription(Desc);
+                End;
                 If Name = '' Then
                 Begin
                     Inc(Unnamed);
@@ -94743,9 +98303,13 @@ Begin
             End2 := '';
             Try End1 := HarnessRef(Names, Obj.GetState_EndVertex1ConnectedObjectUniqueId); Except End;
             Try End2 := HarnessRef(Names, Obj.GetState_EndVertex2ConnectedObjectUniqueId); Except End;
+            Name := HarnessObjName(Obj);
+            If Name = '' Then Name := HarnessNameFromDescription(Desc);
             If Wires <> '' Then Wires := Wires + ',';
             Wires := Wires + JsonObj(
-                JsonStr('name', HarnessNameFromDescription(Desc)) + ','
+                JsonStr('name', Name) + ','
+                + JsonStr('gauge', HarnessParamText(Obj, 'Gauge')) + ','
+                + JsonStr('comment', HarnessParamText(Obj, 'Comment')) + ','
                 + JsonRaw('points', '[' + Pts + ']') + ','
                 + JsonRaw('colours', JsonObj(Colours)) + ','
                 + JsonStr('end1', End1) + ','
@@ -95108,6 +98672,764 @@ Begin
         + JsonRaw('items', '[' + Rows + ']')));
 End;
 
+{..............................................................................}
+{ Harness layout drawings (.LdrDoc). A layout drawing holds the connectors   }
+{ placed from the wiring diagram, the connection points they sit on, the     }
+{ bundles drawn between connection points (each with a drawn length and a   }
+{ length that may be set by hand), coverings over bundles, layout labels,    }
+{ and a copy of every wire, splice and grouping of the wiring diagram (the  }
+{ "data" objects: eHarnessWireData and its kin), which say what each wire    }
+{ joins on the layout side.                                                  }
+{..............................................................................}
+
+{ The harness document of the given kind at Path, or the document in front. }
+{ Kind is the upper-case server document kind: HARNESSWIRINGDIAGRAM or       }
+{ HARNESSLAYOUTDRAWING. Nil, with Why set, when there is none or it is      }
+{ another kind.                                                              }
+Function HarnessDocOfKind(Path : String; Kind : String; Var Why : String) : ISch_Document;
+Var
+    SrvDoc : IServerDocument;
+    Label_ : String;
+Begin
+    Result := Nil;
+    Why := '';
+    If Kind = 'HARNESSLAYOUTDRAWING' Then Label_ := 'harness layout drawing (.LdrDoc)'
+    Else Label_ := 'harness wiring diagram (.WirDoc)';
+    If Path <> '' Then
+    Begin
+        Try Result := SchServer.GetSchDocumentByPath(Path); Except Result := Nil; End;
+    End
+    Else
+    Begin
+        Try Result := SchServer.GetCurrentSchDocument; Except Result := Nil; End;
+    End;
+    If Result = Nil Then
+    Begin
+        Why := 'No open ' + Label_ + ' ' + Path;
+        Exit;
+    End;
+    SrvDoc := Nil;
+    Try SrvDoc := Client.GetDocumentByPath(Result.DocumentName); Except SrvDoc := Nil; End;
+    If (SrvDoc = Nil) Or (UpperCase(SrvDoc.Kind) <> Kind) Then
+    Begin
+        Why := Result.DocumentName + ' is not a ' + Label_;
+        Result := Nil;
+    End;
+End;
+
+{ A polyline's vertices as a JSON list of [x, y] in mils. }
+Function HarnessPointsJson(Obj : ISch_GraphicalObject) : String;
+Var
+    I, N : Integer;
+Begin
+    Result := '';
+    N := 0;
+    Try N := Obj.VerticesCount; Except N := 0; End;
+    For I := 1 To N Do
+    Begin
+        If Result <> '' Then Result := Result + ',';
+        Result := Result + '[' + FloatToJsonStr(CoordToMilsF(Obj.GetState_Vertex(I).X)) + ','
+            + FloatToJsonStr(CoordToMilsF(Obj.GetState_Vertex(I).Y)) + ']';
+    End;
+    Result := '[' + Result + ']';
+End;
+
+{ The groupings of one kind a layout wire copy (eHarnessWireData) belongs   }
+{ to, as a JSON list of "kind:name". Its members are named apart from a     }
+{ diagram wire's: GetState_ConnectedInlineSplicesUniqueId, not ...Splice... }
+Function HarnessDataRefList(Names : TStringList; Wire : ISch_GraphicalObject; Kind : String) : String;
+Var
+    I, Count : Integer;
+    Uid : String;
+Begin
+    Result := '';
+    Count := 0;
+    Try
+        If Kind = 'splice' Then Count := Wire.GetState_ConnectedInlineSplicesUniqueIdsCount
+        Else If Kind = 'shield' Then Count := Wire.GetState_ConnectedShieldsUniqueIdsCount
+        Else If Kind = 'twist' Then Count := Wire.GetState_ConnectedTwistsUniqueIdsCount
+        Else If Kind = 'cable' Then Count := Wire.GetState_ConnectedCablesUniqueIdsCount;
+    Except Count := 0; End;
+    For I := 0 To Count - 1 Do
+    Begin
+        Uid := '';
+        Try
+            If Kind = 'splice' Then Uid := Wire.GetState_ConnectedInlineSplicesUniqueId(I)
+            Else If Kind = 'shield' Then Uid := Wire.GetState_ConnectedShieldUniqueId(I)
+            Else If Kind = 'twist' Then Uid := Wire.GetState_ConnectedTwistUniqueId(I)
+            Else If Kind = 'cable' Then Uid := Wire.GetState_ConnectedCableUniqueId(I);
+        Except Uid := ''; End;
+        If Uid = '' Then Continue;
+        If Result <> '' Then Result := Result + ',';
+        Result := Result + '"' + EscapeJsonString(HarnessRef(Names, Uid)) + '"';
+    End;
+    Result := '[' + Result + ']';
+End;
+
+{ The bundles a connection point meets, as a JSON list of "bundle:name". }
+Function HarnessPointBundles(Names : TStringList; Cp : ISch_GraphicalObject) : String;
+Var
+    I, Count : Integer;
+    Uid : String;
+Begin
+    Result := '';
+    Count := 0;
+    Try Count := Cp.GetState_ConnectedBundlesUniqueIdsCount; Except Count := 0; End;
+    For I := 0 To Count - 1 Do
+    Begin
+        Uid := '';
+        Try Uid := Cp.GetState_ConnectedBundleUniqueId(I); Except Uid := ''; End;
+        If Uid = '' Then Continue;
+        If Result <> '' Then Result := Result + ',';
+        Result := Result + '"' + EscapeJsonString(HarnessRef(Names, Uid)) + '"';
+    End;
+    Result := '[' + Result + ']';
+End;
+
+{..............................................................................}
+{ Gen_GetHarnessLayout - a harness layout drawing: its connectors, connection }
+{ points (with the bundles that meet each), bundles (points, drawn length,   }
+{ length and whether that was set by hand, the connection point at each     }
+{ end), coverings, layout labels, and the wires it carries (name, colour,   }
+{ what each end joins, the groupings it belongs to).                         }
+{ Params: path (optional; default the document in front), limit (wires).    }
+{..............................................................................}
+Function Gen_GetHarnessLayout(Params : String; RequestId : String) : String;
+Var
+    Doc : ISch_Document;
+    It : ISch_Iterator;
+    Obj : ISch_GraphicalObject;
+    Path, Why, Kind, Name, Uid, Desc, Comps, Points, Bundles, Covers, Labels,
+        Wires, Others, End1, End2, Row : String;
+    Names : TStringList;
+    Id, Limit, Listed, WireCount, Unnamed, LengthUnit : Integer;
+    Manual : Boolean;
+Begin
+    Path := Trim(ExtractJsonValue(Params, 'path'));
+    Limit := StrToIntDef(ExtractJsonValue(Params, 'limit'), 500);
+    If Limit < 1 Then Limit := 500;
+    Doc := HarnessDocOfKind(Path, 'HARNESSLAYOUTDRAWING', Why);
+    If Doc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_LAYOUT_DRAWING', Why);
+        Exit;
+    End;
+    LengthUnit := -1;
+    Try LengthUnit := Doc.LengthUnit; Except LengthUnit := -1; End;
+
+    { Pass 1: every harness object's unique id to kind:name. }
+    Names := TStringList.Create;
+    Unnamed := 0;
+    WireCount := 0;
+    It := Doc.SchIterator_Create;
+    Try
+        Obj := It.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            Kind := HarnessKindName(Obj.ObjectId);
+            If Kind <> '' Then
+            Begin
+                Name := HarnessObjName(Obj);
+                If Name = '' Then
+                Begin
+                    Desc := '';
+                    Try Desc := Obj.GetState_DescriptionString; Except End;
+                    { Every wire break describes itself as "Break": number them. }
+                    If Obj.ObjectId <> eHarnessWireBreak Then
+                        Name := HarnessNameFromDescription(Desc);
+                End;
+                If Name = '' Then
+                Begin
+                    Inc(Unnamed);
+                    Name := Kind + IntToStr(Unnamed);
+                End;
+                Uid := '';
+                Try Uid := Obj.UniqueId; Except End;
+                If Uid <> '' Then Names.Add(Uid + '=' + Kind + ':' + Name);
+                If Obj.ObjectId = eHarnessWireData Then Inc(WireCount);
+            End;
+            Obj := It.NextSchObject;
+        End;
+    Finally
+        Doc.SchIterator_Destroy(It);
+    End;
+
+    { Pass 2: each object, by kind. }
+    Comps := ''; Points := ''; Bundles := ''; Covers := ''; Labels := '';
+    Wires := ''; Others := '';
+    Listed := 0;
+    It := Doc.SchIterator_Create;
+    Try
+        Obj := It.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            Id := Obj.ObjectId;
+            Kind := HarnessKindName(Id);
+            If Kind <> '' Then
+            Begin
+                Uid := '';
+                Try Uid := Obj.UniqueId; Except End;
+                Name := HarnessRef(Names, Uid);
+                If Pos(':', Name) > 0 Then Name := Copy(Name, Pos(':', Name) + 1, Length(Name));
+                If Id = eHarnessComponent Then
+                Begin
+                    Row := '';
+                    Try Row := Obj.LibReference; Except Row := ''; End;
+                    If Comps <> '' Then Comps := Comps + ',';
+                    Comps := Comps + JsonObj(JsonStr('name', Name) + ','
+                        + JsonStr('uid', Uid) + ','
+                        + JsonStr('lib_reference', Row) + ','
+                        + JsonFloat('x', CoordToMilsF(Obj.Location.X)) + ','
+                        + JsonFloat('y', CoordToMilsF(Obj.Location.Y)));
+                End
+                Else If Id = eHarnessLayoutConnectionPoint Then
+                Begin
+                    Row := '0';
+                    Try Row := IntToStr(Obj.GetState_ConnectorsCount); Except Row := '0'; End;
+                    If Points <> '' Then Points := Points + ',';
+                    Points := Points + JsonObj(JsonStr('name', Name) + ','
+                        + JsonStr('uid', Uid) + ','
+                        + JsonFloat('x', CoordToMilsF(Obj.Location.X)) + ','
+                        + JsonFloat('y', CoordToMilsF(Obj.Location.Y)) + ','
+                        + JsonRaw('bundles', HarnessPointBundles(Names, Obj)) + ','
+                        + JsonRaw('connectors', Row));
+                End
+                Else If Id = eHarnessBundle Then
+                Begin
+                    End1 := ''; End2 := '';
+                    Try End1 := HarnessRef(Names, Obj.GetState_EndVertex1ConnectedConnectionPointUniqueId); Except End;
+                    Try End2 := HarnessRef(Names, Obj.GetState_EndVertex2ConnectedConnectionPointUniqueId); Except End;
+                    Manual := False;
+                    Try Manual := Obj.GetState_IsLengthSetManually; Except Manual := False; End;
+                    Row := JsonStr('name', Name) + ',' + JsonStr('uid', Uid) + ','
+                        + JsonRaw('points', HarnessPointsJson(Obj)) + ',';
+                    Try Row := Row + JsonFloat('length', CoordToMilsF(Obj.GetState_Length)) + ',';
+                    Except Row := Row + '"length":null,'; End;
+                    Try Row := Row + JsonFloat('drawn_length', CoordToMilsF(Obj.GetState_DrawnLength)) + ',';
+                    Except Row := Row + '"drawn_length":null,'; End;
+                    Row := Row + JsonBool('length_set_manually', Manual) + ','
+                        + JsonStr('end1', End1) + ',' + JsonStr('end2', End2);
+                    If Bundles <> '' Then Bundles := Bundles + ',';
+                    Bundles := Bundles + JsonObj(Row);
+                End
+                Else If Id = eHarnessCovering Then
+                Begin
+                    Row := '0';
+                    Try Row := IntToStr(Obj.GetState_ItemsCount); Except Row := '0'; End;
+                    If Covers <> '' Then Covers := Covers + ',';
+                    Covers := Covers + JsonObj(JsonStr('name', Name) + ','
+                        + JsonRaw('items', Row) + ','
+                        + JsonStr('comment', HarnessParamText(Obj, 'Comment')));
+                End
+                Else If Id = eHarnessLayoutLabel Then
+                Begin
+                    Row := '';
+                    If Obj.ObjectId = eHarnessLayoutLabel Then
+                        Try Row := Obj.Text; Except Row := ''; End;
+                    If Labels <> '' Then Labels := Labels + ',';
+                    Labels := Labels + JsonObj(JsonStr('name', Name) + ','
+                        + JsonStr('text', Row) + ','
+                        + JsonFloat('x', CoordToMilsF(Obj.Location.X)) + ','
+                        + JsonFloat('y', CoordToMilsF(Obj.Location.Y)));
+                End
+                Else If Id = eHarnessWireData Then
+                Begin
+                    If Listed < Limit Then
+                    Begin
+                        End1 := ''; End2 := '';
+                        Try End1 := HarnessRef(Names, Obj.GetState_EndVertex1ConnectedObjectUniqueId); Except End;
+                        Try End2 := HarnessRef(Names, Obj.GetState_EndVertex2ConnectedObjectUniqueId); Except End;
+                        Row := '';
+                        Try Row := Obj.GetState_ColorName; Except Row := ''; End;
+                        Row := JsonStr('name', Name) + ',' + JsonStr('colour', Row) + ',';
+                        Try Row := Row + JsonStr('colour_rgb', HarnessColourHex(Obj.Color)) + ','; Except End;
+                        Try Row := Row + JsonFloat('length', CoordToMilsF(Obj.GetState_Length)) + ',';
+                        Except Row := Row + '"length":null,'; End;
+                        Try Row := Row + JsonFloat('total_length', CoordToMilsF(Obj.GetState_TotalLength)) + ',';
+                        Except Row := Row + '"total_length":null,'; End;
+                        Row := Row + JsonStr('end1', End1) + ',' + JsonStr('end2', End2) + ','
+                            + JsonRaw('splices', HarnessDataRefList(Names, Obj, 'splice')) + ','
+                            + JsonRaw('shields', HarnessDataRefList(Names, Obj, 'shield')) + ','
+                            + JsonRaw('twists', HarnessDataRefList(Names, Obj, 'twist')) + ','
+                            + JsonRaw('cables', HarnessDataRefList(Names, Obj, 'cable'));
+                        If Wires <> '' Then Wires := Wires + ',';
+                        Wires := Wires + JsonObj(Row);
+                        Inc(Listed);
+                    End;
+                End
+                Else If Id <> eHarnessPin Then
+                Begin
+                    If Others <> '' Then Others := Others + ',';
+                    Others := Others + JsonObj(JsonStr('kind', Kind) + ',' + JsonStr('name', Name));
+                End;
+            End;
+            Obj := It.NextSchObject;
+        End;
+    Finally
+        Doc.SchIterator_Destroy(It);
+    End;
+    Names.Free;
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', Doc.DocumentName) + ','
+        + JsonInt('length_unit', LengthUnit) + ','
+        + JsonRaw('components', '[' + Comps + ']') + ','
+        + JsonRaw('connection_points', '[' + Points + ']') + ','
+        + JsonRaw('bundles', '[' + Bundles + ']') + ','
+        + JsonRaw('coverings', '[' + Covers + ']') + ','
+        + JsonRaw('labels', '[' + Labels + ']') + ','
+        + JsonInt('wire_count', WireCount) + ','
+        + JsonInt('wires_listed', Listed) + ','
+        + JsonBool('truncated', Listed < WireCount) + ','
+        + JsonRaw('wires', '[' + Wires + ']') + ','
+        + JsonRaw('objects', '[' + Others + ']')));
+End;
+
+{ One harness object of kind Id, built from a batch op and added to SchDoc.  }
+{ Boxes (twist, shield, cable) take x1, y1, x2, y2; marks (no-connect, wire  }
+{ break, wire label, connection point, layout label) take x, y. name is a    }
+{ cable's designator, text a no-connect's, wire label's, connection point's }
+{ or layout label's text. Problem is set when it was not placed.            }
+Function PlaceHarnessMark(SchDoc : ISch_Document; Id : Integer; Op : String) : String;
+Var
+    Obj : ISch_GraphicalObject;
+    Box : ISch_Rectangle;
+    Problem : String;
+    X1, Y1, X2, Y2, T : Double;
+    Name, Text : String;
+    IsBox : Boolean;
+Begin
+    Result := '';
+    Problem := '';
+    IsBox := (Id = eHarnessTwist) Or (Id = eHarnessShield) Or (Id = eHarnessCable);
+    Name := GetBatchField(Op, 'name');
+    Text := GetBatchField(Op, 'text');
+    If IsBox Then
+    Begin
+        X1 := StrToFloatDef(GetBatchField(Op, 'x1'), 0);
+        Y1 := StrToFloatDef(GetBatchField(Op, 'y1'), 0);
+        X2 := StrToFloatDef(GetBatchField(Op, 'x2'), 0);
+        Y2 := StrToFloatDef(GetBatchField(Op, 'y2'), 0);
+        If X2 < X1 Then Begin T := X1; X1 := X2; X2 := T; End;
+        If Y2 < Y1 Then Begin T := Y1; Y1 := Y2; Y2 := T; End;
+        If (X2 = X1) Or (Y2 = Y1) Then
+        Begin
+            Result := 'a box needs a width and a height';
+            Exit;
+        End;
+    End
+    Else
+    Begin
+        X1 := StrToFloatDef(GetBatchField(Op, 'x'), 0);
+        Y1 := StrToFloatDef(GetBatchField(Op, 'y'), 0);
+    End;
+    Obj := Nil;
+    Try Obj := SchServer.SchObjectFactory(Id, eCreate_Default); Except Obj := Nil; End;
+    If Obj = Nil Then
+    Begin
+        Result := 'Altium did not create it';
+        Exit;
+    End;
+    Try
+        Obj.Location := Point(MilsToCoordF(X1), MilsToCoordF(Y1));
+        { A twist, shield or cable is a rectangle. }
+        If IsBox Then
+        Begin
+            Box := Obj;
+            Box.Corner := Point(MilsToCoordF(X2), MilsToCoordF(Y2));
+        End;
+        If (Text <> '') And ((Obj.ObjectId = eHarnessNoConnect) Or (Obj.ObjectId = eHarnessWireLabel)
+            Or (Obj.ObjectId = eHarnessLayoutConnectionPoint) Or (Obj.ObjectId = eHarnessLayoutLabel)) Then
+            Obj.Text := Text;
+        SchDoc.RegisterSchObjectInContainer(Obj);
+        SchRegisterObject(SchDoc, Obj);
+        If (Name <> '') And ((Id = eHarnessCable) Or (Id = eHarnessLayoutLabel)) Then
+            Obj.GetState_SchDesignator.Text := Name;
+    Except Problem := 'Altium refused it'; End;
+    Result := Problem;
+End;
+
+{ The rows of one kind of mark from a batch list, placed on SchDoc. }
+Procedure PlaceHarnessMarks(SchDoc : ISch_Document; Id : Integer; KindName : String;
+    Remaining : String; Var Rows : String; Var Placed, Failed, Total : Integer);
+Var
+    Op, Problem, Label_ : String;
+Begin
+    While True Do
+    Begin
+        Op := NextBatchOp(Remaining);
+        If Op = '' Then Break;
+        Inc(Total);
+        Problem := PlaceHarnessMark(SchDoc, Id, Op);
+        If Problem = '' Then Inc(Placed) Else Inc(Failed);
+        Label_ := GetBatchField(Op, 'name');
+        If Label_ = '' Then Label_ := GetBatchField(Op, 'text');
+        If Rows <> '' Then Rows := Rows + ',';
+        Rows := Rows + JsonObj(JsonStr('kind', KindName) + ',' + JsonStr('name', Label_) + ','
+            + JsonBool('placed', Problem = '') + ',' + JsonStr('problem', Problem));
+    End;
+End;
+
+{..............................................................................}
+{ Gen_PlaceHarnessObjects - twists, shields, cables, no-connects, wire breaks }
+{ and wire labels on a wiring diagram. A twist, shield or cable is a box     }
+{ drawn across the wires it groups; Altium works out which wires it holds   }
+{ when the diagram loads, as it does a wire's ends. A no-connect or wire    }
+{ break sits on a wire's end, a wire label on the wire.                       }
+{ Params: path, twists / shields / cables = 'x1=..;y1=..;x2=..;y2=..;       }
+{ name=..~~..', no_connects / wire_labels = 'x=..;y=..;text=..~~..',         }
+{ wire_breaks = 'x=..;y=..~~..'.                                              }
+{..............................................................................}
+Function Gen_PlaceHarnessObjects(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    Why, Rows : String;
+    Placed, Failed, Total : Integer;
+Begin
+    SchDoc := HarnessDocOfKind(Trim(ExtractJsonValue(Params, 'path')), 'HARNESSWIRINGDIAGRAM', Why);
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_WIRING_DIAGRAM', Why);
+        Exit;
+    End;
+    Rows := '';
+    Placed := 0; Failed := 0; Total := 0;
+    SchBeginEdit(SchDoc, '');
+    Try
+        PlaceHarnessMarks(SchDoc, eHarnessTwist, 'twist', ExtractJsonValue(Params, 'twists'), Rows, Placed, Failed, Total);
+        PlaceHarnessMarks(SchDoc, eHarnessShield, 'shield', ExtractJsonValue(Params, 'shields'), Rows, Placed, Failed, Total);
+        PlaceHarnessMarks(SchDoc, eHarnessCable, 'cable', ExtractJsonValue(Params, 'cables'), Rows, Placed, Failed, Total);
+        PlaceHarnessMarks(SchDoc, eHarnessNoConnect, 'no_connect', ExtractJsonValue(Params, 'no_connects'), Rows, Placed, Failed, Total);
+        PlaceHarnessMarks(SchDoc, eHarnessWireBreak, 'wire_break', ExtractJsonValue(Params, 'wire_breaks'), Rows, Placed, Failed, Total);
+        PlaceHarnessMarks(SchDoc, eHarnessWireLabel, 'wire_label', ExtractJsonValue(Params, 'wire_labels'), Rows, Placed, Failed, Total);
+    Finally
+        SchEndEdit(SchDoc, 'Edit');
+    End;
+    Try SchDoc.GraphicallyInvalidate; Except End;
+    If SchDoc <> Nil Then MarkDocDirtyByPath(SchDoc.DocumentName);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', SchDoc.DocumentName) + ','
+        + JsonInt('placed', Placed) + ','
+        + JsonInt('failed', Failed) + ','
+        + JsonInt('total', Total) + ','
+        + JsonRaw('items', '[' + Rows + ']')));
+End;
+
+{..............................................................................}
+{ Gen_PlaceHarnessLayout - connection points, bundles and layout labels on a  }
+{ layout drawing. A bundle runs through its points from one connection point }
+{ to another; Altium links its ends when the drawing loads. A length given   }
+{ for a bundle is set by hand and replaces the drawn length.                 }
+{ Params: path, connection_points = 'x=..;y=..;text=..~~..', bundles =       }
+{ 'points=x,y,x,y,..;name=..;length=..~~..', labels = 'x=..;y=..;text=..;    }
+{ name=..~~..'.                                                               }
+{..............................................................................}
+Function Gen_PlaceHarnessLayout(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    Obj : ISch_GraphicalObject;
+    Why, Rows, Remaining, Op, Name, Problem, LenStr : String;
+    Xs, Ys : TStringList;
+    I, Placed, Failed, Total : Integer;
+    Len : Double;
+Begin
+    SchDoc := HarnessDocOfKind(Trim(ExtractJsonValue(Params, 'path')), 'HARNESSLAYOUTDRAWING', Why);
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_LAYOUT_DRAWING', Why);
+        Exit;
+    End;
+    Rows := '';
+    Placed := 0; Failed := 0; Total := 0;
+    SchBeginEdit(SchDoc, '');
+    Try
+        PlaceHarnessMarks(SchDoc, eHarnessLayoutConnectionPoint, 'connection_point',
+            ExtractJsonValue(Params, 'connection_points'), Rows, Placed, Failed, Total);
+        Remaining := ExtractJsonValue(Params, 'bundles');
+        While True Do
+        Begin
+            Op := NextBatchOp(Remaining);
+            If Op = '' Then Break;
+            Inc(Total);
+            Name := GetBatchField(Op, 'name');
+            LenStr := GetBatchField(Op, 'length');
+            Problem := '';
+            Obj := Nil;
+            Xs := TStringList.Create;
+            Ys := TStringList.Create;
+            If Not ParseVertexList(GetBatchField(Op, 'points'), Xs, Ys) Then Problem := 'points are x,y pairs'
+            Else If Xs.Count < 2 Then Problem := 'a bundle needs two points or more';
+            Len := -1;
+            If (Problem = '') And (LenStr <> '') Then
+            Begin
+                Len := StrToFloatDef(LenStr, -1);
+                If Len <= 0 Then Problem := 'length is a number of mils above 0';
+            End;
+            If Problem = '' Then
+            Begin
+                Try Obj := SchServer.SchObjectFactory(eHarnessBundle, eCreate_Default); Except Obj := Nil; End;
+                If Obj = Nil Then Problem := 'Altium did not create a bundle';
+            End;
+            If Obj <> Nil Then
+            Begin
+                Try
+                    Obj.Location := Point(MilsToCoordF(StrToFloatDef(Xs[0], 0)), MilsToCoordF(StrToFloatDef(Ys[0], 0)));
+                    For I := 0 To Xs.Count - 1 Do
+                    Begin
+                        Obj.InsertVertex := I + 1;
+                        Obj.SetState_Vertex(I + 1, Point(MilsToCoordF(StrToFloatDef(Xs[I], 0)),
+                            MilsToCoordF(StrToFloatDef(Ys[I], 0))));
+                    End;
+                    SchDoc.RegisterSchObjectInContainer(Obj);
+                    SchRegisterObject(SchDoc, Obj);
+                    If Name <> '' Then Obj.GetState_SchDesignator.Text := Name;
+                    If Len > 0 Then
+                    Begin
+                        Obj.SetState_Length(MilsToCoordF(Len));
+                        Obj.SetState_IsLengthSetManually(True);
+                    End;
+                Except Problem := 'Altium refused the bundle'; End;
+            End;
+            Xs.Free;
+            Ys.Free;
+            If Problem = '' Then Inc(Placed) Else Inc(Failed);
+            If Rows <> '' Then Rows := Rows + ',';
+            Rows := Rows + JsonObj(JsonStr('kind', 'bundle') + ',' + JsonStr('name', Name) + ','
+                + JsonBool('placed', Problem = '') + ',' + JsonStr('problem', Problem));
+        End;
+        PlaceHarnessMarks(SchDoc, eHarnessLayoutLabel, 'layout_label',
+            ExtractJsonValue(Params, 'labels'), Rows, Placed, Failed, Total);
+    Finally
+        SchEndEdit(SchDoc, 'Edit');
+    End;
+    Try SchDoc.GraphicallyInvalidate; Except End;
+    If SchDoc <> Nil Then MarkDocDirtyByPath(SchDoc.DocumentName);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', SchDoc.DocumentName) + ','
+        + JsonInt('placed', Placed) + ','
+        + JsonInt('failed', Failed) + ','
+        + JsonInt('total', Total) + ','
+        + JsonRaw('items', '[' + Rows + ']')));
+End;
+
+{..............................................................................}
+{ Gen_SetHarnessBundleLengths - set bundles' lengths on a layout drawing.     }
+{ A bundle is found by its designator or unique id. length (mils) is set by  }
+{ hand; manual=false hands the length back to the drawn one. Each bundle's  }
+{ length is read back after the write.                                       }
+{ Params: path, bundles = 'name=..;length=..;manual=true|false~~..'.         }
+{..............................................................................}
+Function Gen_SetHarnessBundleLengths(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    It : ISch_Iterator;
+    Obj, Hit : ISch_GraphicalObject;
+    Why, Rows, Remaining, Op, Want, Problem, LenStr, ManStr, Uid, After : String;
+    Done, Failed, Total : Integer;
+    Len : Double;
+    Manual : Boolean;
+Begin
+    SchDoc := HarnessDocOfKind(Trim(ExtractJsonValue(Params, 'path')), 'HARNESSLAYOUTDRAWING', Why);
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_LAYOUT_DRAWING', Why);
+        Exit;
+    End;
+    Rows := '';
+    Done := 0; Failed := 0; Total := 0;
+    Remaining := ExtractJsonValue(Params, 'bundles');
+    While True Do
+    Begin
+        Op := NextBatchOp(Remaining);
+        If Op = '' Then Break;
+        Inc(Total);
+        Want := GetBatchField(Op, 'name');
+        LenStr := GetBatchField(Op, 'length');
+        ManStr := LowerCase(GetBatchField(Op, 'manual'));
+        Problem := '';
+        After := '';
+        Len := -1;
+        If LenStr <> '' Then
+        Begin
+            Len := StrToFloatDef(LenStr, -1);
+            If Len <= 0 Then Problem := 'length is a number of mils above 0';
+        End
+        Else If ManStr <> 'false' Then Problem := 'give a length, or manual=false';
+        Hit := Nil;
+        If Problem = '' Then
+        Begin
+            It := SchDoc.SchIterator_Create;
+            Try
+                It.AddFilter_ObjectSet(MkSet(eHarnessBundle));
+                Obj := It.FirstSchObject;
+                While Obj <> Nil Do
+                Begin
+                    Uid := '';
+                    Try Uid := Obj.UniqueId; Except End;
+                    If (Uid = Want) Or (HarnessObjName(Obj) = Want) Then
+                    Begin
+                        Hit := Obj;
+                        Break;
+                    End;
+                    Obj := It.NextSchObject;
+                End;
+            Finally
+                SchDoc.SchIterator_Destroy(It);
+            End;
+            If Hit = Nil Then Problem := 'no bundle ' + Want;
+        End;
+        If Hit <> Nil Then
+        Begin
+            SchBeginModify(Hit);
+            Try
+                If Len > 0 Then
+                Begin
+                    Hit.SetState_Length(MilsToCoordF(Len));
+                    Hit.SetState_IsLengthSetManually(True);
+                End
+                Else
+                Begin
+                    { The stored length stays the hand-set one until it is }
+                    { given back the drawn length.                          }
+                    Hit.SetState_IsLengthSetManually(False);
+                    Hit.SetState_Length(Hit.GetState_DrawnLength);
+                End;
+            Except Problem := 'Altium refused the length'; End;
+            SchEndModify(Hit);
+            Manual := False;
+            Try Manual := Hit.GetState_IsLengthSetManually; Except End;
+            Try After := FloatToJsonStr(CoordToMilsF(Hit.GetState_Length)); Except After := ''; End;
+        End;
+        If Problem = '' Then Inc(Done) Else Inc(Failed);
+        If After = '' Then After := 'null';
+        If Rows <> '' Then Rows := Rows + ',';
+        Rows := Rows + JsonObj(JsonStr('name', Want) + ','
+            + JsonBool('set', Problem = '') + ','
+            + JsonRaw('length', After) + ','
+            + JsonBool('length_set_manually', (Hit <> Nil) And Manual) + ','
+            + JsonStr('problem', Problem));
+    End;
+    Try SchDoc.GraphicallyInvalidate; Except End;
+    If (Done > 0) And (SchDoc <> Nil) Then MarkDocDirtyByPath(SchDoc.DocumentName);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', SchDoc.DocumentName) + ','
+        + JsonInt('set', Done) + ','
+        + JsonInt('failed', Failed) + ','
+        + JsonInt('total', Total) + ','
+        + JsonRaw('bundles', '[' + Rows + ']')));
+End;
+
+{..............................................................................}
+{ Gen_RenameHarnessWires - rename harness wires on a wiring diagram, and the  }
+{ wire breaks on their ends with them. A wire that ends on a break takes its }
+{ name from the break's text when the diagram is saved, so renaming the wire }
+{ alone is undone by the next save. A wire is found by its name (every wire  }
+{ of that name on the diagram) or by its unique id.                          }
+{ Params: path, wires = 'name=..;new_name=..~~..'.                            }
+{..............................................................................}
+Function Gen_RenameHarnessWires(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    It, Bt : ISch_Iterator;
+    Obj, Brk : ISch_GraphicalObject;
+    Why, Rows, Remaining, Op, Want, NewName, Uid, Problem, WireUid, Ends : String;
+    Done, Failed, Total, Wires, Breaks : Integer;
+Begin
+    SchDoc := HarnessDocOfKind(Trim(ExtractJsonValue(Params, 'path')), 'HARNESSWIRINGDIAGRAM', Why);
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_A_WIRING_DIAGRAM', Why);
+        Exit;
+    End;
+    Rows := '';
+    Done := 0; Failed := 0; Total := 0;
+    Remaining := ExtractJsonValue(Params, 'wires');
+    SchBeginEdit(SchDoc, '');
+    Try
+        While True Do
+        Begin
+            Op := NextBatchOp(Remaining);
+            If Op = '' Then Break;
+            Inc(Total);
+            Want := GetBatchField(Op, 'name');
+            NewName := GetBatchField(Op, 'new_name');
+            Problem := '';
+            Wires := 0; Breaks := 0;
+            If (Want = '') Or (NewName = '') Then Problem := 'give name and new_name';
+            If Problem = '' Then
+            Begin
+                It := SchDoc.SchIterator_Create;
+                Try
+                    It.AddFilter_ObjectSet(MkSet(eHarnessWire));
+                    Obj := It.FirstSchObject;
+                    While Obj <> Nil Do
+                    Begin
+                        Uid := '';
+                        Try Uid := Obj.UniqueId; Except End;
+                        If (Uid = Want) Or (HarnessObjName(Obj) = Want) Then
+                        Begin
+                            WireUid := Uid;
+                            Ends := '|';
+                            Try Ends := Ends + Obj.GetState_EndVertex1ConnectedObjectUniqueId + '|'; Except End;
+                            Try Ends := Ends + Obj.GetState_EndVertex2ConnectedObjectUniqueId + '|'; Except End;
+                            SchBeginModify(Obj);
+                            Try
+                                Obj.GetState_SchDesignator.Text := NewName;
+                                Inc(Wires);
+                            Except Problem := 'Altium refused the wire name'; End;
+                            SchEndModify(Obj);
+                            { The breaks on this wire: found from either side, }
+                            { the wire's ends or the break's own wire.          }
+                            Bt := SchDoc.SchIterator_Create;
+                            Try
+                                Bt.AddFilter_ObjectSet(MkSet(eHarnessWireBreak));
+                                Brk := Bt.FirstSchObject;
+                                While Brk <> Nil Do
+                                Begin
+                                    Uid := '';
+                                    Try Uid := Brk.UniqueId; Except End;
+                                    If (Pos('|' + Uid + '|', Ends) > 0)
+                                        Or (Brk.GetState_ConnectedWireUniqueId = WireUid) Then
+                                    Begin
+                                        SchBeginModify(Brk);
+                                        Try
+                                            If Brk.ObjectId = eHarnessWireBreak Then
+                                                Brk.Text := NewName;
+                                            Inc(Breaks);
+                                        Except Problem := 'Altium refused the wire break text'; End;
+                                        SchEndModify(Brk);
+                                    End;
+                                    Brk := Bt.NextSchObject;
+                                End;
+                            Finally
+                                SchDoc.SchIterator_Destroy(Bt);
+                            End;
+                        End;
+                        Obj := It.NextSchObject;
+                    End;
+                Finally
+                    SchDoc.SchIterator_Destroy(It);
+                End;
+                If (Problem = '') And (Wires = 0) Then Problem := 'no wire ' + Want;
+            End;
+            If Problem = '' Then Inc(Done) Else Inc(Failed);
+            If Rows <> '' Then Rows := Rows + ',';
+            Rows := Rows + JsonObj(JsonStr('name', Want) + ',' + JsonStr('new_name', NewName) + ','
+                + JsonInt('wires', Wires) + ',' + JsonInt('wire_breaks', Breaks) + ','
+                + JsonBool('renamed', Problem = '') + ',' + JsonStr('problem', Problem));
+        End;
+    Finally
+        SchEndEdit(SchDoc, 'Edit');
+    End;
+    Try SchDoc.GraphicallyInvalidate; Except End;
+    If (Done > 0) And (SchDoc <> Nil) Then MarkDocDirtyByPath(SchDoc.DocumentName);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('document', SchDoc.DocumentName) + ','
+        + JsonInt('renamed', Done) + ','
+        + JsonInt('failed', Failed) + ','
+        + JsonInt('total', Total) + ','
+        + JsonRaw('wires', '[' + Rows + ']')));
+End;
+
 Function Gen_PlaceBusEntry(Params : String; RequestId : String) : String;
 Var
     X1, Y1, X2, Y2 : Double;
@@ -95377,13 +99699,19 @@ End;
 { MEASURED (AD 25.8.1): all four write between SchBeginEdit and SchEndEdit,   }
 { read back, draw, and are kept over save and reopen. A font id that names   }
 { no font is refused before anything is written.                             }
+{ A SCHEMATIC LIBRARY has a sheet colour and a border colour too (its        }
+{ Library Options; the file header's AreaColor and Color): with a library   }
+{ in front only sheet_color and border_color are taken, any other parameter }
+{ is refused before anything is written, and only the two colours are       }
+{ read back, so no sheet-only member is asked of a library.                 }
 {..............................................................................}
 Function Gen_SheetOptions(Params : String; RequestId : String) : String;
 Var
     SchDoc : ISch_Document;
     ZX, ZY, CZX, CZY, Margin, CMargin, Border, RefZones, Graphics : String;
     TitleBlock, SheetBorder, ZoneOrigin, DocFont, SheetColour, BorderColour : String;
-    Wrote : Boolean;
+    Wrote, IsLib : Boolean;
+    LibColour, LibBorder : Integer;
 Begin
     ZX := ExtractJsonValue(Params, 'zones_x');
     ZY := ExtractJsonValue(Params, 'zones_y');
@@ -95401,9 +99729,21 @@ Begin
     SheetColour := Trim(ExtractJsonValue(Params, 'sheet_color'));
     BorderColour := Trim(ExtractJsonValue(Params, 'border_color'));
     SchDoc := SchServer.GetCurrentSchDocument;
-    If (SchDoc = Nil) Or (SchDoc.ObjectId = eSchLib) Then
+    If SchDoc = Nil Then
     Begin
-        Result := BuildErrorResponse(RequestId, 'NO_SCHEMATIC', 'No schematic sheet is active');
+        Result := BuildErrorResponse(RequestId, 'NO_SCHEMATIC',
+            'No schematic sheet or schematic library is active');
+        Exit;
+    End;
+    IsLib := SchDoc.ObjectId = eSchLib;
+    If IsLib And ((ZX <> '') Or (ZY <> '') Or (CZX <> '') Or (CZY <> '') Or (Margin <> '')
+        Or (CMargin <> '') Or (Border <> '') Or (RefZones <> '') Or (Graphics <> '')
+        Or (TitleBlock <> '') Or (SheetBorder <> '') Or (ZoneOrigin <> '')
+        Or (DocFont <> '')) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'LIBRARY_COLOURS_ONLY',
+            'A schematic library is in front: it takes only sheet_color and border_color; '
+            + 'nothing was changed');
         Exit;
     End;
     If (ZoneOrigin <> '') And (SheetZoneStyleOf(ZoneOrigin) < 0) Then
@@ -95468,9 +99808,23 @@ Begin
         Finally
             SchEndEdit(SchDoc, 'Edit');
         End;
-        SchDoc.UpdateDocumentProperties;
+        If Not IsLib Then SchDoc.UpdateDocumentProperties;
         SchDoc.GraphicallyInvalidate;
         MarkDocDirtyByPath(SchDoc.DocumentName);
+    End;
+    If IsLib Then
+    Begin
+        LibColour := -1;
+        LibBorder := -1;
+        Try LibColour := SchDoc.AreaColor; Except End;
+        Try LibBorder := SchDoc.Color; Except End;
+        Result := BuildSuccessResponse(RequestId, JsonObj(
+            JsonStr('sheet', SchDoc.DocumentName) + ','
+            + JsonBool('library', True) + ','
+            + JsonBool('changed', Wrote) + ','
+            + JsonRaw('options', JsonObj(JsonInt('sheet_color', LibColour) + ','
+                + JsonInt('border_color', LibBorder)))));
+        Exit;
     End;
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonStr('sheet', SchDoc.DocumentName) + ','
@@ -96319,6 +100673,11 @@ Begin
             Begin
                 Param.Name := PName;
                 Param.Text := PValue;
+                { A new parameter sits at the sheet origin, so a shown one     }
+                { printed there. Beside the directive instead: right of its    }
+                { symbol (250 mil) and clear of the wire or blanket edge it    }
+                { stands on (50 mil up), the next ones a row above each.       }
+                Param.Location := Point(MilsToCoordF(X + 250), MilsToCoordF(Y + 50 + 100 * Added));
                 PSet.AddSchObject(Param);
                 SchRegisterObject(PSet, Param);
                 If Added = 0 Then
@@ -96345,10 +100704,11 @@ Var
     PSet : ISch_ParameterSet;
     Param : ISch_Parameter;
     CountStr, PName, PValue, SetName : String;
-    I, N : Integer;
+    I, N, Shown : Integer;
 Begin
     Result := Nil;
     Problem := '';
+    Shown := 0;
     CountStr := ExtractJsonValue(Params, 'param_count');
     SetName := ExtractJsonValue(Params, 'set_name');
     If CountStr = '' Then
@@ -96400,10 +100760,15 @@ Begin
             End;
             Param.Name := PName;
             Param.Text := PValue;
+            { Beside the directive, as in NewParamSet; each shown one a row }
+            { above the last, a hidden one where the next shown one goes.   }
+            Param.Location := Point(MilsToCoordF(X + 250), MilsToCoordF(Y + 50 + 100 * Shown));
             If LowerCase(ExtractJsonValue(Params, 'param_hidden_' + IntToStr(I))) = 'true' Then
             Begin
                 Try Param.IsHidden := True; Except NoteWriteFailed('directive parameter IsHidden'); End;
-            End;
+            End
+            Else
+                Shown := Shown + 1;
             PSet.AddSchObject(Param);
             SchRegisterObject(PSet, Param);
             If I = 0 Then
@@ -98607,13 +102972,15 @@ Begin
 End;
 
 {..............................................................................}
-{ Copy matching objects to clipboard via Sch:CopyToClipboard                  }
+{ Copy matching objects to the clipboard with Sch:Copy, as Ctrl+C does.       }
+{ RunProcess raises nothing for a name Altium lacks, so the reply says what   }
+{ was selected and which process ran.                                        }
 { Params: object_type, filter                                                 }
 {..............................................................................}
 
 Function Gen_CopyObjects(Params : String; RequestId : String) : String;
 Var
-    ObjTypeStr, FilterStr : String;
+    ObjTypeStr, FilterStr, ProcessRun : String;
     ObjTypeInt : Integer;
     SchDoc : ISch_Document;
     Iterator : ISch_Iterator;
@@ -98661,15 +103028,23 @@ Begin
     SchEndEdit(SchDoc, 'Edit');
 
     // Copy selected to clipboard
+    ProcessRun := '';
     If MatchCount > 0 Then
-        RunProcess('Sch:CopyToClipboard');
+    Begin
+        ResetParameters;
+        AddStringParameter('ClipboardMode', 'ClipboardRing');
+        ProcessRun := 'Sch:Copy';
+        RunProcess(ProcessRun);
+    End;
 
     // Clear selection after copy
     SchDeselectAllObjects(SchDoc);
     SchDoc.GraphicallyInvalidate;
 
     Result := BuildSuccessResponse(RequestId,
-        '{"success":true,"copied":' + IntToStr(MatchCount) + '}');
+        '{"success":true,"copied":' + IntToStr(MatchCount)
+        + ',"selected":' + IntToStr(MatchCount)
+        + ',"process":"' + ProcessRun + '"}');
 End;
 
 { PCB count without a filter, from the board's own primitive counter.      }
@@ -99439,7 +103814,10 @@ End;
 
 { SCHEMATIC EDITOR PREFERENCES (Preferences > Schematic), Altium's own, kept  }
 { for every sheet. 'b' a switch, 'i' a whole number of 0 or more, 't' text,   }
-{ '' not one of these.                                                        }
+{ '' not one of these. VisibleGridStyle is the visible grid's look, a switch  }
+{ here: True = dots (eDotGrid), False = lines (eLineGrid), set by the enum's  }
+{ own names (Preferences > Schematic > Grids). VisibleGridColor is its       }
+{ colour, blue-green-red, at most $FFFFFF.                                    }
 Function SchOptionKind(Name : String) : String;
 Begin
     Result := '';
@@ -99454,11 +103832,13 @@ Begin
        (Name = 'WatermarkReadOnlySheet') Or (Name = 'AlwaysDrag') Or
        (Name = 'DisplayPrinterFonts') Or (Name = 'StringIncRemoveLeadingZero') Or
        (Name = 'CtrlDbleClickGoesDown') Or (Name = 'ConfirmSelectionMemoryClear') Or
-       (Name = 'AllowDeviceSheetEditing') Or (Name = 'WatermarkDeviceSheet') Then Result := 'b'
+       (Name = 'AllowDeviceSheetEditing') Or (Name = 'WatermarkDeviceSheet') Or
+       (Name = 'VisibleGridStyle') Then Result := 'b'
     Else If (Name = 'HotSpotGridDistance') Or (Name = 'UndoRedoStackSize') Or
        (Name = 'PinNameMargin') Or (Name = 'PinNumberMargin') Or
        (Name = 'MultiPartNamingMethod') Or (Name = 'CutterGridSizeMultiple') Or
-       (Name = 'CutterFixedLength') Or (Name = 'PhysicalViewDimLevel') Then Result := 'i'
+       (Name = 'CutterFixedLength') Or (Name = 'PhysicalViewDimLevel') Or
+       (Name = 'VisibleGridColor') Then Result := 'i'
     Else If (Name = 'StringIncA') Or (Name = 'StringIncB') Or
        (Name = 'DefaultPowerGndName') Or (Name = 'DefaultSignalGndName') Or
        (Name = 'DefaultEarthName') Or (Name = 'DefaultTemplateFileName') Then Result := 't';
@@ -99492,9 +103872,11 @@ Begin
     Else If Name = 'ConfirmSelectionMemoryClear' Then Result := BoolToJsonStr(Prefs.ConfirmSelectionMemoryClear)
     Else If Name = 'AllowDeviceSheetEditing' Then Result := BoolToJsonStr(Prefs.AllowDeviceSheetEditing)
     Else If Name = 'WatermarkDeviceSheet' Then Result := BoolToJsonStr(Prefs.WatermarkDeviceSheet)
+    Else If Name = 'VisibleGridStyle' Then Result := BoolToJsonStr(Prefs.VisibleGridStyle = eDotGrid)
     Else If Name = 'CutterGridSizeMultiple' Then Result := IntToStr(Prefs.CutterGridSizeMultiple)
     Else If Name = 'CutterFixedLength' Then Result := IntToStr(Prefs.CutterFixedLength)
     Else If Name = 'PhysicalViewDimLevel' Then Result := IntToStr(Prefs.PhysicalViewDimLevel)
+    Else If Name = 'VisibleGridColor' Then Result := IntToStr(Prefs.VisibleGridColor)
     Else If Name = 'HotSpotGridDistance' Then Result := IntToStr(Prefs.HotSpotGridDistance)
     Else If Name = 'UndoRedoStackSize' Then Result := IntToStr(Prefs.UndoRedoStackSize)
     Else If Name = 'PinNameMargin' Then Result := IntToStr(Prefs.PinNameMargin)
@@ -99529,6 +103911,7 @@ Begin
         If Not IsIntStr(Value) Then Exit;
         N := StrToInt(Value);
         If N < 0 Then Exit;
+        If (Name = 'VisibleGridColor') And (N > 16777215) Then Exit;
     End
     Else If Kind <> 't' Then Exit;
     If Name = 'SnapToHotSpot' Then Prefs.SnapToHotSpot := B
@@ -99555,9 +103938,14 @@ Begin
     Else If Name = 'ConfirmSelectionMemoryClear' Then Prefs.ConfirmSelectionMemoryClear := B
     Else If Name = 'AllowDeviceSheetEditing' Then Prefs.AllowDeviceSheetEditing := B
     Else If Name = 'WatermarkDeviceSheet' Then Prefs.WatermarkDeviceSheet := B
+    Else If Name = 'VisibleGridStyle' Then
+    Begin
+        If B Then Prefs.VisibleGridStyle := eDotGrid Else Prefs.VisibleGridStyle := eLineGrid;
+    End
     Else If Name = 'CutterGridSizeMultiple' Then Prefs.CutterGridSizeMultiple := N
     Else If Name = 'CutterFixedLength' Then Prefs.CutterFixedLength := N
     Else If Name = 'PhysicalViewDimLevel' Then Prefs.PhysicalViewDimLevel := N
+    Else If Name = 'VisibleGridColor' Then Prefs.VisibleGridColor := N
     Else If Name = 'HotSpotGridDistance' Then Prefs.HotSpotGridDistance := N
     Else If Name = 'UndoRedoStackSize' Then Prefs.UndoRedoStackSize := N
     Else If Name = 'PinNameMargin' Then Prefs.PinNameMargin := N
@@ -99577,13 +103965,17 @@ End;
 { Params: names (comma-separated, to read), set ('Name=Value|Name=Value').    }
 { Every option set is read back: one that reads otherwise is in not_applied, }
 { a value of the wrong kind in refused, a name not offered in unknown.       }
+{ After a write the schematic document in front is redrawn (redrawn): an     }
+{ open sheet does not repaint itself when a preference that changes its look }
+{ is written (measured, the grid colour and style, AD 26.12).                 }
 {..............................................................................}
 Function Gen_SchEditorOptions(Params : String; RequestId : String) : String;
 Var
     Prefs : ISch_Preferences;
+    SchDoc : ISch_Document;
     Names, SetStr, Item, Name, Value, Items, NotApplied, Refused, Unknown, Got, Wanted : String;
     CommaPos, PipePos, EqPos : Integer;
-    Changed : Boolean;
+    Changed, Redrawn : Boolean;
 Begin
     Names := ExtractJsonValue(Params, 'names');
     SetStr := ExtractJsonValue(Params, 'set');
@@ -99633,6 +104025,20 @@ Begin
             Names := Names + Name;
         End;
     End;
+    Redrawn := False;
+    If Changed Then
+    Begin
+        SchDoc := Nil;
+        Try SchDoc := SchServer.GetCurrentSchDocument; Except SchDoc := Nil; End;
+        If SchDoc <> Nil Then
+        Begin
+            Try
+                SchDoc.GraphicallyInvalidate;
+                Redrawn := True;
+            Except
+            End;
+        End;
+    End;
     While Names <> '' Do
     Begin
         CommaPos := Pos(',', Names);
@@ -99655,6 +104061,7 @@ Begin
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonRaw('options', '{' + Items + '}') + ','
         + JsonBool('changed', Changed) + ','
+        + JsonBool('redrawn', Redrawn) + ','
         + JsonRaw('not_applied', '[' + NotApplied + ']') + ','
         + JsonRaw('refused', '[' + Refused + ']') + ','
         + JsonRaw('unknown', '[' + Unknown + ']')));
@@ -100452,9 +104859,8 @@ Begin
             Begin
                 Target := Comp;
                 Found := True;
-                Break;
-            End;
-            If Comp.Designator.Text = Designator Then
+            End
+            Else If Comp.Designator.Text = Designator Then
             Begin
                 SchBeginEdit(SchDoc, '');
                 Comp.LibReference := NewLibRef;
@@ -100468,11 +104874,12 @@ Begin
                     Comp.SourceLibraryName := NewLibrary;
                 SchEndEdit(SchDoc, 'Edit');
                 Found := True;
-                Break;
             End;
         Except
             { An object that is not a component has no Designator: skip it. }
         End;
+        { A Break inside the Try would not leave the loop. }
+        If Found Then Break;
         Obj := Iterator.NextSchObject;
     End;
     SchDoc.SchIterator_Destroy(Iterator);
@@ -103316,7 +107723,7 @@ Begin
             End
             Else If Pos('"success":false', OpResult) > 0 Then
             Begin
-                Note := 'failed: ' + JsonValueAnywhere(OpResult, 'code');
+                Note := 'failed: ' + ModifyFailReason(OpResult);
             End
             Else
             Begin
@@ -103592,7 +107999,7 @@ Var
     LibPath, LibRef, Desig, Footprint, AvailHint : String;
     ResolvedLib, LibReason, FpBefore, FpAfter, FpIssues : String;
     FpChosen, FpChoice, SheetDesFont : Integer;
-    LibFileName, MatchedRows : String;
+    LibFileName, MatchedRows, PlacedBoxes, BBoxJson, DesigBack : String;
     MatchSheet : Boolean;
     X, Y : Double;
     SchDoc : ISch_Document;
@@ -103620,6 +108027,7 @@ Begin
     FpIssues := '';
     FpChosen := 0;
     MatchedRows := '';
+    PlacedBoxes := '';
     { Taken before the new parts exist, so they do not count towards it. }
     MatchSheet := Not SameText(ExtractJsonValue(Params, 'tidy'), 'false');
     SheetDesFont := 0;
@@ -103792,6 +108200,16 @@ Begin
             If MatchSheet Then
                 MatchedRows := MatchedRows + ',' + JsonObj(JsonStr('designator', Desig) + ','
                     + TidyLoadedComponent(Comp, LibFileName, LibRef, SheetDesFont));
+            DesigBack := Desig;
+            If DesigBack = '' Then
+                Try DesigBack := Comp.Designator.Text; Except End;
+            BBoxJson := SchComponentBBoxFieldsJson(Comp);
+            If BBoxJson <> '' Then
+            Begin
+                If PlacedBoxes <> '' Then PlacedBoxes := PlacedBoxes + ',';
+                PlacedBoxes := PlacedBoxes + '{"designator":"'
+                    + EscapeJsonString(DesigBack) + '",' + BBoxJson + '}';
+            End;
             Inc(Placed);
         End;
     Finally
@@ -103808,6 +108226,8 @@ Begin
     If MatchedRows <> '' Then
         ResponseBody := ResponseBody + ',' + JsonRaw('tidied', '['
             + Copy(MatchedRows, 2, Length(MatchedRows)) + ']');
+    If PlacedBoxes <> '' Then
+        ResponseBody := ResponseBody + ',"placed_bboxes":[' + PlacedBoxes + ']';
     If FailedRefdes <> '' Then
         ResponseBody := ResponseBody + ',"failed_refdes":"'
             + EscapeJsonString(FailedRefdes) + '"';
@@ -105052,6 +109472,7 @@ Var
     DmComp : IComponent;
     DmLogical, DmPhysical : String;
     DI, DJ, MapIdx : Integer;
+    DocMatches : Boolean;
 Begin
     SchDoc := SchServer.GetCurrentSchDocument;
     If SchDoc = Nil Then
@@ -105080,26 +109501,32 @@ Begin
             Try
                 For DI := 0 To Project.DM_LogicalDocumentCount - 1 Do
                 Begin
+                    { No Continue inside these Trys: DelphiScript does not   }
+                    { leave the loop from inside a Try.                      }
                     Try
                         DmDoc := Project.DM_LogicalDocuments(DI);
-                        If DmDoc = Nil Then Continue;
                         { Match by file name -- the DM doc and the open sch doc both }
                         { resolve to the same .SchDoc file. Only walk components of  }
                         { the doc that matches the active SchDoc so we don't pull in }
                         { other sheets' designators (multi-channel sheets share a   }
                         { logical doc but have distinct physical designators per     }
                         { channel; we want THIS sheet's mapping).                    }
-                        If (DmDoc.DM_FullPath <> SchDocName)
-                           And (DmDoc.DM_FileName <> SchDocName) Then Continue;
+                        DocMatches := False;
+                        If DmDoc <> Nil Then
+                            DocMatches := (DmDoc.DM_FullPath = SchDocName)
+                                Or (DmDoc.DM_FileName = SchDocName);
+                        If DocMatches Then
                         For DJ := 0 To DmDoc.DM_ComponentCount - 1 Do
                         Begin
                             Try
                                 DmComp := DmDoc.DM_Components(DJ);
-                                If DmComp = Nil Then Continue;
                                 DmLogical := '';
                                 DmPhysical := '';
-                                Try DmLogical := DmComp.DM_LogicalDesignator; Except End;
-                                Try DmPhysical := DmComp.DM_PhysicalDesignator; Except End;
+                                If DmComp <> Nil Then
+                                Begin
+                                    Try DmLogical := DmComp.DM_LogicalDesignator; Except End;
+                                    Try DmPhysical := DmComp.DM_PhysicalDesignator; Except End;
+                                End;
                                 If (DmLogical <> '') And (DmPhysical <> '')
                                    And (DmLogical <> DmPhysical) Then
                                     PhysMap.Add(DmLogical + '|' + DmPhysical);
@@ -105671,9 +110098,9 @@ Begin
     Outline := Board.BoardOutline;
     If Outline <> Nil Then
     Begin
-        AppendLog(FormatLogStamp(0) + ',0,_pcb_geometry,outline_rebuild,' + RequestId);
-        Try Outline.Invalidate; Outline.Rebuild; Outline.Validate; Except End;
-        AppendLog(FormatLogStamp(0) + ',0,_pcb_geometry,outline_ready,' + RequestId);
+        { A read never rebuilds the outline: on a rigid-flex board the rebuild  }
+        { remade the board regions from the outline alone, one region with no  }
+        { split or bend lines, and a save kept the loss (#544).                 }
         For I := 0 To Outline.PointCount - 1 Do
         Begin
             Seg := Outline.Segments[I];
@@ -107909,6 +112336,7 @@ Begin
         'delete_objects':   Result := Gen_DeleteObjects(Params, RequestId);
         'batch_modify':     Result := Gen_BatchModify(Params, RequestId);
         'run_process':      Result := Gen_RunProcess(Params, RequestId);
+        'launch_command':   Result := Gen_LaunchCommand(Params, RequestId);
         'get_font_spec':    Result := Gen_GetFontSpec(Params, RequestId);
         'get_font_id':      Result := Gen_GetFontId(Params, RequestId);
         'select_objects':   Result := Gen_SelectObjects(Params, RequestId);
@@ -107950,6 +112378,11 @@ Begin
         'get_active_net':    Result := Gen_GetActiveNet(Params, RequestId);
         'place_harness_connectors': Result := Gen_PlaceHarnessConnectors(Params, RequestId);
         'place_harness_wires': Result := Gen_PlaceHarnessWires(Params, RequestId);
+        'get_harness_layout': Result := Gen_GetHarnessLayout(Params, RequestId);
+        'place_harness_objects': Result := Gen_PlaceHarnessObjects(Params, RequestId);
+        'place_harness_layout': Result := Gen_PlaceHarnessLayout(Params, RequestId);
+        'set_harness_bundle_lengths': Result := Gen_SetHarnessBundleLengths(Params, RequestId);
+        'rename_harness_wires': Result := Gen_RenameHarnessWires(Params, RequestId);
         'set_sheet_size':    Result := Gen_SetSheetSize(Params, RequestId);
         'sheet_options':     Result := Gen_SheetOptions(Params, RequestId);
         'sheet_template':    Result := Gen_SheetTemplate(Params, RequestId);
@@ -108367,12 +112800,63 @@ Begin
     Result := N >= 2;
 End;
 
+{ RowsOutlineOk - an outline as type o carries it: three or more vertices }
+{ joined by ";", each x,y or x,y,sweep, every number a canonical integer.  }
+{ sweep = the turn of the edge from that vertex to the next in 1/10000     }
+{ degree: 0 or left out a straight edge, positive counter-clockwise; less  }
+{ than a full turn.                                                        }
+Function RowsOutlineOk(Text : String) : Boolean;
+Var
+    Rest, Pt, A, B, C : String;
+    I, N : Integer;
+Begin
+    Result := False;
+    Rest := Trim(Text);
+    N := 0;
+    While Rest <> '' Do
+    Begin
+        I := Pos(';', Rest);
+        If I > 0 Then
+        Begin
+            Pt := Trim(Copy(Rest, 1, I - 1));
+            Rest := Trim(Copy(Rest, I + 1, Length(Rest)));
+        End
+        Else
+        Begin
+            Pt := Trim(Rest);
+            Rest := '';
+        End;
+        I := Pos(',', Pt);
+        If I < 1 Then Exit;
+        A := Trim(Copy(Pt, 1, I - 1));
+        B := Trim(Copy(Pt, I + 1, Length(Pt)));
+        C := '';
+        I := Pos(',', B);
+        If I > 0 Then
+        Begin
+            C := Trim(Copy(B, I + 1, Length(B)));
+            B := Trim(Copy(B, 1, I - 1));
+        End;
+        If Not RowsIntStr(A) Then Exit;
+        If Not RowsIntStr(B) Then Exit;
+        If C <> '' Then
+        Begin
+            If Not RowsIntStr(C) Then Exit;
+            If Length(C) > 8 Then Exit;
+            If Abs(StrToInt(C)) >= 3600000 Then Exit;
+        End;
+        Inc(N);
+    End;
+    Result := N >= 3;
+End;
+
 { RowsTypeWord - what an integer type counts, for messages. }
 Function RowsTypeWord(T : String) : String;
 Begin
     If T = 'l' Then Result := 'a length in 1/10000 mil'
     Else If T = 'a' Then Result := 'an angle in 1/10000 degree'
     Else If T = 'v' Then Result := 'points x,y;x,y in 1/10000 mil'
+    Else If T = 'o' Then Result := 'x,y;x,y,sweep in 1/10000 mil and 1/10000 degree'
     Else Result := 'an integer';
 End;
 
@@ -108391,7 +112875,10 @@ Begin
         Result := Name + ' takes true or false, not "' + Value + '"'
     Else If (T = 'v') And (Not RowsPointListOk(V)) Then
         Result := Name + ' takes two or more points, x,y;x,y (' + RowsTypeWord(T)
-            + ', whole numbers), not "' + Value + '"';
+            + ', whole numbers), not "' + Value + '"'
+    Else If (T = 'o') And (Not RowsOutlineOk(V)) Then
+        Result := Name + ' takes three or more vertices, ' + RowsTypeWord(T)
+            + ' (whole numbers, a sweep under a full turn), not "' + Value + '"';
 End;
 
 { RowsValueProblem - whether Value suits the field's type: a canonical    }
@@ -108537,7 +113024,7 @@ End;
 { quoted, an unreadable number or boolean null.                          }
 Function RowsCell(FieldType : String; Value : String) : String;
 Begin
-    If (FieldType = 's') Or (FieldType = 'v') Then
+    If (FieldType = 's') Or (FieldType = 'v') Or (FieldType = 'o') Then
         Result := '"' + EscapeJsonString(Value) + '"'
     Else If Value = '' Then
         Result := 'null'
@@ -109282,11 +113769,65 @@ Begin
     End;
 End;
 
-{ RowsUndoOff - True when the request asks undo=false. Only the library  }
-{ pad / via writers honour it; the dispatcher refuses it elsewhere.     }
+{ RowsUndoOff - True when the request asks undo=false. The PCB library   }
+{ and board writers honour it; the dispatcher refuses it for schematic. }
 Function RowsUndoOff(Params : String) : Boolean;
 Begin
     Result := LowerCase(Trim(ExtractJsonValue(Params, 'undo'))) = 'false';
+End;
+
+{ RowsGuardNames - the container guard of a write's table read BY COLUMN.  }
+{ True when every row has the first row's fields in the first row's order }
+{ (the key list is then that row's keys repeated: ONE native replace tells) }
+{ and carries Guard ('?footprint'): Names then gets the distinct guard      }
+{ values, one read a row. False = the caller reads the guard row by row,    }
+{ by name, as before (0.17-0.33 s a thousand rows, measured 2026-11-30).    }
+{ OtherGuards = the rows carry a guard besides Guard; Width = fields a row. }
+Function RowsGuardNames(RS : TStringList; RE : TStringList; Keys : TStringList;
+    Vals : TStringList; NRows : Integer; Guard : String; Names : TStringList;
+    Var OtherGuards : Boolean; Var Width : Integer) : Boolean;
+Var
+    F, I, OG : Integer;
+    Row0, Key, V, Last, CRLF : String;
+Begin
+    Result := False;
+    OtherGuards := True;
+    Width := 0;
+    If NRows < 1 Then Exit;
+    CRLF := Chr(13) + Chr(10);
+    Width := StrToInt(RE.Strings[0]) - StrToInt(RS.Strings[0]);
+    If (Width <= 0) Or (Keys.Count <> NRows * Width) Then Exit;
+    OG := -1;
+    OtherGuards := False;
+    Row0 := '';
+    For F := 0 To Width - 1 Do
+    Begin
+        Key := Keys.Strings[F];
+        Row0 := Row0 + Key + CRLF;
+        If Key = Guard Then OG := F
+        Else If Copy(Key, 1, 1) = '?' Then OtherGuards := True;
+    End;
+    If OG < 0 Then Exit;
+    If StringReplace(Keys.Text, Row0, '', -1) <> '' Then Exit;
+    Last := Chr(1);
+    For I := 0 To NRows - 1 Do
+    Begin
+        V := Vals.Strings[I * Width + OG];
+        If V <> Last Then
+        Begin
+            Last := V;
+            If Names.IndexOf(V) < 0 Then Names.Add(V);
+        End;
+    End;
+    Result := True;
+End;
+
+{ RowsVerifyOff - True when the request asks verify=false: the writer    }
+{ then reads nothing back after writing and answers no result a row,     }
+{ only its counts. For bulk edits whose caller reads the rows afterwards. }
+Function RowsVerifyOff(Params : String) : Boolean;
+Begin
+    Result := LowerCase(Trim(ExtractJsonValue(Params, 'verify'))) = 'false';
 End;
 
 { RowsTakeRows - a write's rows into the flat table: from table_file when   }
@@ -109501,6 +114042,306 @@ Begin
     End;
 End;
 
+{..............................................................................}
+{ Regions (board and footprint). An outline is the region SHAPE: one vertex   }
+{ per segment, each carrying the edge that leaves it -- a line, or a true arc }
+{ given here by its sweep (type o). A region made from a plain contour has no }
+{ shape segments: its outline is then the contour, all straight.              }
+{..............................................................................}
+
+{ The outline of a region as type o carries it, from XOrg / YOrg. A straight  }
+{ edge has no third number. Empty when it cannot be read.                     }
+Function RowsOutlineOf(Region : IPCB_Region; XOrg : Integer; YOrg : Integer) : String;
+Var
+    Seg : TPolySegment;
+    Contour : IPCB_Contour;
+    I, N, Ix, Iy, Fx, Fy : Integer;
+    Cx, Cy, Rad, A1, A2, Sweep, D1, D2, ToRad, Ex, Ey : Double;
+    S : String;
+Begin
+    Result := '';
+    N := 0;
+    Try N := Region.ShapeSegmentCount; Except N := 0; End;
+    ToRad := 3.14159265358979 / 180.0;
+    S := '';
+    Try
+        If N > 0 Then
+        Begin
+            For I := 0 To N - 1 Do
+            Begin
+                Seg := Region.ShapeSegments(I);
+                Ix := Seg.vx;
+                Iy := Seg.vy;
+                If S <> '' Then S := S + ';';
+                S := S + IntToStr(Ix - XOrg) + ',' + IntToStr(Iy - YOrg);
+                If Seg.Kind <> ePolySegmentLine Then
+                Begin
+                    Cx := Seg.cx * 1.0;
+                    Cy := Seg.cy * 1.0;
+                    Rad := Seg.Radius * 1.0;
+                    A1 := Seg.Angle1;
+                    A2 := Seg.Angle2;
+                    Sweep := A2 - A1;
+                    While Sweep <= 0 Do Sweep := Sweep + 360.0;
+                    While Sweep > 360.0 Do Sweep := Sweep - 360.0;
+                    { the vertex is the start of the arc: at Angle1 when it }
+                    { runs counter-clockwise, at Angle2 when clockwise      }
+                    Ex := Ix - (Cx + Rad * Cos(A1 * ToRad));
+                    Ey := Iy - (Cy + Rad * Sin(A1 * ToRad));
+                    D1 := Ex * Ex + Ey * Ey;
+                    Ex := Ix - (Cx + Rad * Cos(A2 * ToRad));
+                    Ey := Iy - (Cy + Rad * Sin(A2 * ToRad));
+                    D2 := Ex * Ex + Ey * Ey;
+                    If D2 < D1 Then Sweep := -Sweep;
+                    S := S + ',' + IntToStr(Round(Sweep * 10000.0));
+                End;
+            End;
+        End
+        Else
+        Begin
+            Contour := Region.MainContour;
+            N := Contour.Count;
+            Fx := 0;  Fy := 0;
+            For I := 1 To N Do
+            Begin
+                Ix := Contour.x[I];
+                Iy := Contour.y[I];
+                If I = 1 Then
+                Begin
+                    Fx := Ix;
+                    Fy := Iy;
+                End;
+                { a contour that repeats its first point at the end }
+                If (I = N) And (N > 3) And (Ix = Fx) And (Iy = Fy) Then Break;
+                If S <> '' Then S := S + ';';
+                S := S + IntToStr(Ix - XOrg) + ',' + IntToStr(Iy - YOrg);
+            End;
+        End;
+    Except
+        S := '';
+    End;
+    Result := S;
+End;
+
+{ How many edges of a region are true arcs; -1 when it cannot be read. }
+Function RowsRegionArcs(Region : IPCB_Region) : Integer;
+Var
+    Seg : TPolySegment;
+    I, N : Integer;
+Begin
+    Result := 0;
+    Try
+        N := Region.ShapeSegmentCount;
+        For I := 0 To N - 1 Do
+        Begin
+            Seg := Region.ShapeSegments(I);
+            If Seg.Kind <> ePolySegmentLine Then Inc(Result);
+        End;
+    Except
+        Result := -1;
+    End;
+End;
+
+{ Give a region the outline Text (type o, checked by RowsOutlineOk), from    }
+{ XOrg / YOrg. All straight on a region with no shape segments: the plain    }
+{ contour, as the region writers of the library and the board build one.     }
+{ Else shape segments, an arc worked out from its two vertices and its sweep }
+{ (centre left of the edge for a counter-clockwise arc; the angles from the  }
+{ exact centre, so the sweep reads back as given), then the contour from the }
+{ shape. False when an arc joins two equal vertices or Altium raised.        }
+Function RowsOutlineApply(Region : IPCB_Region; Text : String; XOrg : Integer;
+    YOrg : Integer) : Boolean;
+Var
+    Xs, Ys, Ss : TStringList;
+    Rest, Pt, A, B, C : String;
+    Seg : TPolySegment;
+    Contour : IPCB_Contour;
+    I, J, N, Have, X1, Y1, X2, Y2 : Integer;
+    AnyArc : Boolean;
+    Sw, Dx, Dy, Dist, Half, H, Cx, Cy, Rad, Ang1, Ang2, ToRad : Double;
+Begin
+    Result := False;
+    { a table file's values are not type-checked on the way in }
+    If Not RowsOutlineOk(Text) Then Exit;
+    ToRad := 3.14159265358979 / 180.0;
+    Xs := TStringList.Create;
+    Ys := TStringList.Create;
+    Ss := TStringList.Create;
+    Try
+        AnyArc := False;
+        Rest := Trim(Text);
+        While Rest <> '' Do
+        Begin
+            I := Pos(';', Rest);
+            If I > 0 Then
+            Begin
+                Pt := Trim(Copy(Rest, 1, I - 1));
+                Rest := Trim(Copy(Rest, I + 1, Length(Rest)));
+            End
+            Else
+            Begin
+                Pt := Trim(Rest);
+                Rest := '';
+            End;
+            I := Pos(',', Pt);
+            A := Trim(Copy(Pt, 1, I - 1));
+            B := Trim(Copy(Pt, I + 1, Length(Pt)));
+            C := '0';
+            I := Pos(',', B);
+            If I > 0 Then
+            Begin
+                C := Trim(Copy(B, I + 1, Length(B)));
+                B := Trim(Copy(B, 1, I - 1));
+            End;
+            If C = '' Then C := '0';
+            Xs.Add(A);
+            Ys.Add(B);
+            Ss.Add(C);
+            If C <> '0' Then AnyArc := True;
+        End;
+        N := Xs.Count;
+        If N < 3 Then Exit;
+        Try
+            Have := 0;
+            Try Have := Region.ShapeSegmentCount; Except Have := 0; End;
+            If (Not AnyArc) And (Have = 0) Then
+            Begin
+                Contour := Region.MainContour.Replicate;
+                Contour.Count := N;
+                For I := 1 To N Do
+                Begin
+                    Contour.X[I] := XOrg + StrToInt(Xs.Strings[I - 1]);
+                    Contour.Y[I] := YOrg + StrToInt(Ys.Strings[I - 1]);
+                End;
+                Region.SetOutlineContour(Contour);
+                Result := True;
+            End
+            Else
+            Begin
+                Result := True;
+                { every arc can be built, before the shape is touched }
+                For I := 1 To N Do
+                    If Ss.Strings[I - 1] <> '0' Then
+                    Begin
+                        J := I Mod N;
+                        If (Xs.Strings[I - 1] = Xs.Strings[J]) And (Ys.Strings[I - 1] = Ys.Strings[J]) Then
+                            Result := False;
+                    End;
+                If Result Then
+                Begin
+                    If Have > 0 Then Region.ShapeSegmentCount := 0;
+                    For I := 1 To N Do
+                    Begin
+                        Seg := TPolySegment;
+                        X1 := XOrg + StrToInt(Xs.Strings[I - 1]);
+                        Y1 := YOrg + StrToInt(Ys.Strings[I - 1]);
+                        Seg.vx := X1;
+                        Seg.vy := Y1;
+                        If Ss.Strings[I - 1] = '0' Then
+                            Seg.Kind := ePolySegmentLine
+                        Else
+                        Begin
+                            J := I Mod N;
+                            X2 := XOrg + StrToInt(Xs.Strings[J]);
+                            Y2 := YOrg + StrToInt(Ys.Strings[J]);
+                            Sw := StrToInt(Ss.Strings[I - 1]) / 10000.0;
+                            Dx := (X2 * 1.0) - (X1 * 1.0);
+                            Dy := (Y2 * 1.0) - (Y1 * 1.0);
+                            Dist := Sqrt(Dx * Dx + Dy * Dy);
+                            Half := Sw * ToRad / 2.0;
+                            H := Dist * Cos(Half) / (2.0 * Sin(Half));
+                            Cx := ((X1 * 1.0) + (X2 * 1.0)) / 2.0 - H * Dy / Dist;
+                            Cy := ((Y1 * 1.0) + (Y2 * 1.0)) / 2.0 + H * Dx / Dist;
+                            Rad := Dist / (2.0 * Abs(Sin(Half)));
+                            Ang1 := ArcTan2((Y1 * 1.0) - Cy, (X1 * 1.0) - Cx) / ToRad;
+                            If Ang1 < 0 Then Ang1 := Ang1 + 360.0;
+                            Ang2 := ArcTan2((Y2 * 1.0) - Cy, (X2 * 1.0) - Cx) / ToRad;
+                            If Ang2 < 0 Then Ang2 := Ang2 + 360.0;
+                            Seg.Kind := ePolySegmentArc;
+                            Seg.cx := Round(Cx);
+                            Seg.cy := Round(Cy);
+                            Seg.Radius := Round(Rad);
+                            If Sw > 0 Then
+                            Begin
+                                Seg.Angle1 := Ang1;
+                                Seg.Angle2 := Ang2;
+                            End
+                            Else
+                            Begin
+                                Seg.Angle1 := Ang2;
+                                Seg.Angle2 := Ang1;
+                            End;
+                        End;
+                        Region.ShapeSegmentCount := I;
+                        Region.ShapeSegments[I - 1] := Seg;
+                    End;
+                    Region.UpdateContourFromShape(True);
+                End;
+            End;
+        Except
+            Result := False;
+        End;
+    Finally
+        Xs.Free;
+        Ys.Free;
+        Ss.Free;
+    End;
+End;
+
+{ One own field of a region (the fields board and footprint share), from     }
+{ XOrg / YOrg; empty when it cannot be read.                                 }
+Function RowsRegionOwnGet(Region : IPCB_Region; Field : String; XOrg : Integer;
+    YOrg : Integer) : String;
+Var
+    V : String;
+    Rect : TCoordRect;
+    L, B, R, T, N : Integer;
+Begin
+    V := '';
+    Try
+        If Field = 'outline' Then V := RowsOutlineOf(Region, XOrg, YOrg)
+        Else If Field = 'name' Then V := Region.Name
+        Else If Field = 'region_kind' Then V := IntToStr(Region.Kind)
+        Else If Field = 'holes' Then V := IntToStr(Region.HoleCount)
+        Else If Field = 'arcs' Then
+        Begin
+            N := RowsRegionArcs(Region);
+            If N >= 0 Then V := IntToStr(N);
+        End
+        Else If (Field = 'left') Or (Field = 'bottom') Or (Field = 'right') Or (Field = 'top') Then
+        Begin
+            Rect := Region.BoundingRectangle;
+            L := Rect.Left;
+            B := Rect.Bottom;
+            R := Rect.Right;
+            T := Rect.Top;
+            If Field = 'left' Then V := IntToStr(L - XOrg)
+            Else If Field = 'bottom' Then V := IntToStr(B - YOrg)
+            Else If Field = 'right' Then V := IntToStr(R - XOrg)
+            Else V := IntToStr(T - YOrg);
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
+{ Write one field of a region: layer (resolved by the caller), outline, name. }
+{ False when the write raised or the field is not one of them.                }
+Function RowsRegionSet(Region : IPCB_Region; Field : String; Value : String;
+    XOrg : Integer; YOrg : Integer; Layer : TLayer) : Boolean;
+Begin
+    Result := True;
+    Try
+        If Field = 'layer' Then Region.Layer := Layer
+        Else If Field = 'outline' Then Result := RowsOutlineApply(Region, Value, XOrg, YOrg)
+        Else If Field = 'name' Then Region.Name := Value
+        Else Result := False;
+    Except
+        Result := False;
+    End;
+End;
+
 { UnitStamp_RowsCore - which build of RowsCore.pas Altium compiled; 'dev' here. }
 { install-scripts writes the hash of this file into the deployed copy. }
 Function UnitStamp_RowsCore(Dummy : Integer) : String;
@@ -109620,6 +114461,7 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, Offset, Limit, Matched, Scanned, I : Integer;
     Keep, More, Stop : Boolean;
+    CellT, CellV : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -109737,12 +114579,14 @@ Begin
                                             For I := 0 To Fields.Count - 1 Do
                                             Begin
                                                 F := Fields.Strings[I];
-                                                If Line <> '' Then Line := Line + ',';
-                                                Line := Line + RowsCellCached(Types.Strings[I],
-                                                    RowsPcbLibTrackGet(Track, F, FpName, FpDesc,
-                                                    XOrg, YOrg, Units, PcbLib.Board), I, CellCache);
+                                                CellV := RowsPcbLibTrackGet(Track, F, FpName, FpDesc, XOrg, YOrg, Units, PcbLib.Board);
+                                                CellT := Types.Strings[I];
+                                                If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (CellV <> '') Then
+                                                    Line := Line + ',' + CellV
+                                                Else
+                                                    Line := Line + ',' + RowsCellCached(CellT, CellV, I, CellCache);
                                             End;
-                                            Lines.Add('[' + Line + ']');
+                                            Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
                                         End;
                                     End;
                                 End;
@@ -109797,7 +114641,12 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, K, I, Written, Failed, Repeats, Pass : Integer;
     Ok : Boolean;
+    Robots, Verify : Boolean;
+    Uni, MoreGuards : Boolean;
+    RowWidth : Integer;
 Begin
+    Robots := Not RowsUndoOff(Params);
+    Verify := Not RowsVerifyOff(Params);
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
     Begin
@@ -109829,12 +114678,17 @@ Begin
             Result := BuildErrorResponse(RequestId, Code, Problem);
             Exit;
         End;
+        Uni := RowsGuardNames(RS, RE, FKeys, FVals, Ids.Count, '?footprint', FpNames,
+            MoreGuards, RowWidth);
         For K := 0 To Ids.Count - 1 Do
         Begin
             Hits.Add('0');
-            FpName := RowsFlatValue(FKeys, FVals, StrToInt(RS.Strings[K]),
-                StrToInt(RE.Strings[K]), '?footprint');
-            If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            If Not Uni Then
+            Begin
+                FpName := RowsFlatValue(FKeys, FVals, StrToInt(RS.Strings[K]),
+                    StrToInt(RE.Strings[K]), '?footprint');
+                If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            End;
         End;
 
         LibPath := ExtractJsonValue(Params, 'library_path');
@@ -109848,6 +114702,8 @@ Begin
         { Layers that exist: the document's own. Every other value of a  }
         { row is checked by rows.py before it is sent (rows_rules.py).    }
         LayerCache := '';
+        { no row names a layer: nothing to resolve }
+        If Pos(Chr(10) + 'layer' + Chr(13), Chr(10) + FKeys.Text) > 0 Then
         For K := 0 To Ids.Count - 1 Do
         Begin
             S := StrToInt(RS.Strings[K]);
@@ -109964,6 +114820,7 @@ Begin
                                             Done.Add(Addr);
                                             Ok := True;
                                             Rec := '';
+                                            If Robots Then
                                             Try
                                                 PCBServer.SendMessageToRobots(Track.I_ObjectAddress,
                                                     c_Broadcast, PCBM_BeginModify, c_NoEventData);
@@ -109984,11 +114841,14 @@ Begin
                                                     XOrg, YOrg, Units, LayerId) Then
                                                     Ok := False;
                                             End;
+                                            If Robots Then
                                             Try
                                                 PCBServer.SendMessageToRobots(Track.I_ObjectAddress,
                                                     c_Broadcast, PCBM_EndModify, c_NoEventData);
                                             Except End;
                                             { Read every written field back. }
+                                            If Verify Then
+                                            Begin
                                             S := StrToInt(RS.Strings[K]);
                                             E := StrToInt(RE.Strings[K]);
                                             For F := S To E - 1 Do
@@ -110016,9 +114876,10 @@ Begin
                                                 Rec := Rec + ',"' + Key + '":'
                                                     + RowsCell(FTypes.Strings[F], Have);
                                             End;
+                                            End;
                                             If Not Ok Then Inc(Failed);
                                             Inc(Written);
-                                            Results.Add('{"id":"' + Addr + '","ok":'
+                                            If Verify Then Results.Add('{"id":"' + Addr + '","ok":'
                                                 + BoolToJsonStr(Ok) + Rec + '}');
                                         End;
                                     End;
@@ -110069,7 +114930,7 @@ End;
 { Copyright (c) 2026 Vincent Himpe <vincent.himpe@gmail.com>            }
 {..............................................................................}
 { RowsPcbLibMore.pas - more rows kinds of a PcbLib (docs/ROWS_CONTRACT.md):    }
-{ arc and text, on the shape of RowsPcbLib.pas (track).                        }
+{ arc, text, region and fill (read only), on the shape of RowsPcbLib.pas.      }
 {                                                                              }
 { Scope: footprint = a name or wildcard pattern (default every footprint);    }
 { layer = one layer, resolved once. Coordinates are from each footprints     }
@@ -110111,12 +114972,45 @@ Begin
         + '|keepout:b:r|selected:b:r';
 End;
 
+{ The region table. outline = every vertex x,y from the footprint origin, }
+{ with the sweep of the edge that leaves it when that edge is a true arc   }
+{ (degrees, positive counter-clockwise). name = the tag a tool finds its   }
+{ own regions by. region_kind is Altiums number (0 copper). holes and arcs }
+{ are counts; left .. top the box.                                         }
+Function RowsPcbLibRegionSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|footprint:s:r|description:s:r|layer:s:w|layer_name:s:r'
+        + '|outline:o:w|name:s:w|region_kind:i:r|holes:i:r|arcs:i:r'
+        + '|left:l:r|bottom:l:r|right:l:r|top:l:r|keepout:b:r|selected:b:r';
+End;
+
+{ The fill table: read only, for finding fills (and removing them with      }
+{ rows.delete_rows). x1 .. y2 are the corners as stored, before rotation;   }
+{ left .. top the box as drawn, all from the footprint origin.              }
+Function RowsPcbLibFillSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|footprint:s:r|description:s:r|layer:s:r|layer_name:s:r'
+        + '|x1:l:r|y1:l:r|x2:l:r|y2:l:r|rotation:a:r'
+        + '|left:l:r|bottom:l:r|right:l:r|top:l:r|keepout:b:r|selected:b:r';
+End;
+
 { The table of a kind of this unit;  for a kind it does not build. }
 Function RowsPcbLibMoreSpec(Kind : String) : String;
 Begin
     Result := '';
     If Kind = 'arc' Then Result := RowsPcbLibArcSpec(0)
-    Else If Kind = 'text' Then Result := RowsPcbLibTextSpec(0);
+    Else If Kind = 'text' Then Result := RowsPcbLibTextSpec(0)
+    Else If Kind = 'region' Then Result := RowsPcbLibRegionSpec(0)
+    Else If Kind = 'fill' Then Result := RowsPcbLibFillSpec(0);
+End;
+
+{ The object id a kind of this unit walks. }
+Function RowsPcbLibMoreObj(Kind : String) : Integer;
+Begin
+    If Kind = 'arc' Then Result := eArcObject
+    Else If Kind = 'region' Then Result := eRegionObject
+    Else If Kind = 'fill' Then Result := eFillObject
+    Else Result := eTextObject;
 End;
 
 { An arcs length along its centreline, in the radius own units. }
@@ -110218,6 +115112,77 @@ Begin
     Result := V;
 End;
 
+{ One field of a library region as text;  when it cannot be read. }
+Function RowsPcbLibRegionGet(Rgn : IPCB_Region; Field : String; FpName : String;
+    FpDesc : String; XOrg : Integer; YOrg : Integer; Board : IPCB_Board) : String;
+Var
+    V : String;
+Begin
+    V := '';
+    Try
+        Case Field Of
+            'id':          V := IntToStr(Rgn.I_ObjectAddress);
+            'footprint':   V := FpName;
+            'description': V := FpDesc;
+            'layer':       V := LayerDisplayName(Rgn.Layer);
+            'layer_name':  V := RowsLayerUserName(Board, Rgn.Layer);
+            'keepout':     V := BoolToJsonStr(Rgn.IsKeepout);
+            'selected':    V := BoolToJsonStr(Rgn.Selected);
+        Else
+            V := RowsRegionOwnGet(Rgn, Field, XOrg, YOrg);
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
+{ One field of a library fill as text in the calls unit;  when it }
+{ cannot be read.                                                   }
+Function RowsPcbLibFillGet(Fill : IPCB_Fill; Field : String; FpName : String;
+    FpDesc : String; XOrg : Integer; YOrg : Integer; Units : String;
+    Board : IPCB_Board) : String;
+Var
+    V : String;
+    Rect : TCoordRect;
+    L, B, R, T : Integer;
+Begin
+    V := '';
+    Try
+        Case Field Of
+            'id':          V := IntToStr(Fill.I_ObjectAddress);
+            'footprint':   V := FpName;
+            'description': V := FpDesc;
+            'layer':       V := LayerDisplayName(Fill.Layer);
+            'layer_name':  V := RowsLayerUserName(Board, Fill.Layer);
+            'x1':          V := RowsLen(Fill.X1Location - XOrg, Units);
+            'y1':          V := RowsLen(Fill.Y1Location - YOrg, Units);
+            'x2':          V := RowsLen(Fill.X2Location - XOrg, Units);
+            'y2':          V := RowsLen(Fill.Y2Location - YOrg, Units);
+            'rotation':    V := RowsAngle(Fill.Rotation);
+            'keepout':     V := BoolToJsonStr(Fill.IsKeepout);
+            'selected':    V := BoolToJsonStr(Fill.Selected);
+        Else
+            If (Field = 'left') Or (Field = 'bottom') Or (Field = 'right')
+                Or (Field = 'top') Then
+            Begin
+                Rect := Fill.BoundingRectangle;
+                L := Rect.Left;
+                B := Rect.Bottom;
+                R := Rect.Right;
+                T := Rect.Top;
+                If Field = 'left' Then V := RowsLen(L - XOrg, Units)
+                Else If Field = 'bottom' Then V := RowsLen(B - YOrg, Units)
+                Else If Field = 'right' Then V := RowsLen(R - XOrg, Units)
+                Else V := RowsLen(T - YOrg, Units);
+            End;
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
 { The getter of a kind of this unit, on the walks untyped primitive. }
 Function RowsPcbLibMoreGet(Prim : IPCB_Primitive; Kind : String; Field : String;
     FpName : String; FpDesc : String; XOrg : Integer; YOrg : Integer;
@@ -110225,8 +115190,20 @@ Function RowsPcbLibMoreGet(Prim : IPCB_Primitive; Kind : String; Field : String;
 Var
     Arc : IPCB_Arc;
     Txt : IPCB_Text;
+    Rgn : IPCB_Region;
+    Fill : IPCB_Fill;
 Begin
-    If Kind = 'arc' Then
+    If Kind = 'region' Then
+    Begin
+        Rgn := Prim;
+        Result := RowsPcbLibRegionGet(Rgn, Field, FpName, FpDesc, XOrg, YOrg, Board);
+    End
+    Else If Kind = 'fill' Then
+    Begin
+        Fill := Prim;
+        Result := RowsPcbLibFillGet(Fill, Field, FpName, FpDesc, XOrg, YOrg, Units, Board);
+    End
+    Else If Kind = 'arc' Then
     Begin
         Arc := Prim;
         Result := RowsPcbLibArcGet(Arc, Field, FpName, FpDesc, XOrg, YOrg, Units, Board);
@@ -110292,8 +115269,16 @@ Function RowsPcbLibMoreSet(Prim : IPCB_Primitive; Kind : String; Field : String;
 Var
     Arc : IPCB_Arc;
     Txt : IPCB_Text;
+    Rgn : IPCB_Region;
 Begin
-    If Kind = 'arc' Then
+    If Kind = 'fill' Then
+        Result := False    { read only: rows writes no fill }
+    Else If Kind = 'region' Then
+    Begin
+        Rgn := Prim;
+        Result := RowsRegionSet(Rgn, Field, Value, XOrg, YOrg, Layer);
+    End
+    Else If Kind = 'arc' Then
     Begin
         Arc := Prim;
         Result := RowsPcbLibArcSet(Arc, Field, Value, XOrg, YOrg, Units, Layer);
@@ -110311,6 +115296,11 @@ Procedure RowsPcbLibMoreRefresh(Prim : IPCB_Primitive; Kind : String);
 Var
     Txt : IPCB_Text;
 Begin
+    If Kind = 'region' Then
+    Begin
+        Try Prim.GraphicallyInvalidate; Except End;
+        Exit;
+    End;
     If Kind <> 'text' Then Exit;
     Try
         Txt := Prim;
@@ -110322,6 +115312,19 @@ End;
 {..............................................................................}
 { rows.read_rows doc=pcblib kind=arc / text                                    }
 {..............................................................................}
+
+{ Whether a footprint arc / text field read back after a write holds the  }
+{ value written. A text compares EXACTLY: a case-only change Altium did    }
+{ not take must not pass as written (issue #508). The rest as a guard      }
+{ compares (RowsCondHolds: numbers as canonical text, words ignoring case). }
+Function RowsPcbLibMoreReadBackSame(Key : String; FieldType : String; Have : String;
+    Want : String) : Boolean;
+Begin
+    If Key = 'text' Then
+        Result := Have = Want
+    Else
+        Result := RowsCondHolds(FieldType, Have, '=', Want);
+End;
 
 Function RowsPcbLibMoreRead(Params : String; RequestId : String; Kind : String) : String;
 Var
@@ -110337,6 +115340,7 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, Offset, Limit, Matched, Scanned, I : Integer;
     Keep, More, Stop : Boolean;
+    CellT, CellV : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -110417,10 +115421,7 @@ Begin
                     Try YOrg := Footprint.Y; Except End;
                     GrpIter := Footprint.GroupIterator_Create;
                     Try
-                        If Kind = 'arc' Then
-                            GrpIter.AddFilter_ObjectSet(MkSet(eArcObject))
-                        Else
-                            GrpIter.AddFilter_ObjectSet(MkSet(eTextObject));
+                        GrpIter.AddFilter_ObjectSet(MkSet(RowsPcbLibMoreObj(Kind)));
                         Prim := GrpIter.FirstPCBObject;
                         While (Prim <> Nil) And (Not Stop) Do
                         Begin
@@ -110457,12 +115458,14 @@ Begin
                                             For I := 0 To Fields.Count - 1 Do
                                             Begin
                                                 F := Fields.Strings[I];
-                                                If Line <> '' Then Line := Line + ',';
-                                                Line := Line + RowsCellCached(Types.Strings[I],
-                                                    RowsPcbLibMoreGet(Prim, Kind, F, FpName,
-                                                    FpDesc, XOrg, YOrg, Units, PcbLib.Board), I, CellCache);
+                                                CellV := RowsPcbLibMoreGet(Prim, Kind, F, FpName, FpDesc, XOrg, YOrg, Units, PcbLib.Board);
+                                                CellT := Types.Strings[I];
+                                                If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (CellV <> '') Then
+                                                    Line := Line + ',' + CellV
+                                                Else
+                                                    Line := Line + ',' + RowsCellCached(CellT, CellV, I, CellCache);
                                             End;
-                                            Lines.Add('[' + Line + ']');
+                                            Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
                                         End;
                                     End;
                                 End;
@@ -110517,7 +115520,12 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, K, I, Written, Failed, Repeats, Pass : Integer;
     Ok : Boolean;
+    Robots, Verify : Boolean;
+    Uni, MoreGuards : Boolean;
+    RowWidth : Integer;
 Begin
+    Robots := Not RowsUndoOff(Params);
+    Verify := Not RowsVerifyOff(Params);
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
     Begin
@@ -110549,12 +115557,17 @@ Begin
             Result := BuildErrorResponse(RequestId, Code, Problem);
             Exit;
         End;
+        Uni := RowsGuardNames(RS, RE, FKeys, FVals, Ids.Count, '?footprint', FpNames,
+            MoreGuards, RowWidth);
         For K := 0 To Ids.Count - 1 Do
         Begin
             Hits.Add('0');
-            FpName := RowsFlatValue(FKeys, FVals, StrToInt(RS.Strings[K]),
-                StrToInt(RE.Strings[K]), '?footprint');
-            If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            If Not Uni Then
+            Begin
+                FpName := RowsFlatValue(FKeys, FVals, StrToInt(RS.Strings[K]),
+                    StrToInt(RE.Strings[K]), '?footprint');
+                If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            End;
         End;
 
         LibPath := ExtractJsonValue(Params, 'library_path');
@@ -110568,6 +115581,8 @@ Begin
         { Layers that exist: the document's own. Every other value of a  }
         { row is checked by rows.py before it is sent (rows_rules.py).    }
         LayerCache := '';
+        { no row names a layer: nothing to resolve }
+        If Pos(Chr(10) + 'layer' + Chr(13), Chr(10) + FKeys.Text) > 0 Then
         For K := 0 To Ids.Count - 1 Do
         Begin
             S := StrToInt(RS.Strings[K]);
@@ -110630,10 +115645,7 @@ Begin
                             Try YOrg := Footprint.Y; Except End;
                             GrpIter := Footprint.GroupIterator_Create;
                             Try
-                                If Kind = 'arc' Then
-                                    GrpIter.AddFilter_ObjectSet(MkSet(eArcObject))
-                                Else
-                                    GrpIter.AddFilter_ObjectSet(MkSet(eTextObject));
+                                GrpIter.AddFilter_ObjectSet(MkSet(RowsPcbLibMoreObj(Kind)));
                                 Prim := GrpIter.FirstPCBObject;
                                 While Prim <> Nil Do
                                 Begin
@@ -110699,6 +115711,7 @@ Begin
                                             Done.Add(Addr);
                                             Ok := True;
                                             Rec := '';
+                                            If Robots Then
                                             Try
                                                 PCBServer.SendMessageToRobots(Prim.I_ObjectAddress,
                                                     c_Broadcast, PCBM_BeginModify, c_NoEventData);
@@ -110719,12 +115732,15 @@ Begin
                                                     XOrg, YOrg, Units, LayerId) Then
                                                     Ok := False;
                                             End;
+                                            If Robots Then
                                             Try
                                                 PCBServer.SendMessageToRobots(Prim.I_ObjectAddress,
                                                     c_Broadcast, PCBM_EndModify, c_NoEventData);
                                             Except End;
                                             RowsPcbLibMoreRefresh(Prim, Kind);
                                             { Read every written field back. }
+                                            If Verify Then
+                                            Begin
                                             S := StrToInt(RS.Strings[K]);
                                             E := StrToInt(RE.Strings[K]);
                                             For F := S To E - 1 Do
@@ -110741,8 +115757,8 @@ Begin
                                                         Value, LayerCache);
                                                     If Prim.Layer <> LayerId Then Ok := False;
                                                 End
-                                                Else If Not RowsCondHolds(FTypes.Strings[F],
-                                                    Have, '=', Value) Then
+                                                Else If Not RowsPcbLibMoreReadBackSame(Key,
+                                                    FTypes.Strings[F], Have, Value) Then
                                                 Begin
                                                     Ok := False;
                                                     Notes := Notes + 'row ' + Addr + ': ' + Key
@@ -110752,9 +115768,10 @@ Begin
                                                 Rec := Rec + ',"' + Key + '":'
                                                     + RowsCell(FTypes.Strings[F], Have);
                                             End;
+                                            End;
                                             If Not Ok Then Inc(Failed);
                                             Inc(Written);
-                                            Results.Add('{"id":"' + Addr + '","ok":'
+                                            If Verify Then Results.Add('{"id":"' + Addr + '","ok":'
                                                 + BoolToJsonStr(Ok) + Rec + '}');
                                         End;
                                     End;
@@ -110876,9 +115893,63 @@ Begin
         + '|poured:b:r|keepout:b:r|locked:b:r|selected:b:r';
 End;
 
+{ The text table: every text of the board, a part's designator and comment  }
+{ included. role = designator / comment / part (another text a part owns) /  }
+{ free. text = the stored string, shown = what is drawn. left .. top = the   }
+{ box Altium draws it in. A designator's text is not written here: that     }
+{ renames the part. text_kind 0 stroke / 1 TrueType / 2 barcode; font_id 1   }
+{ Default / 2 Sans Serif / 3 Serif (stroke fonts).                           }
+Function RowsPcbTextSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|owner:s:r|designator:s:r|pattern:s:r|role:s:r'
+        + '|layer:s:w|layer_name:s:r|text:s:w|shown:s:r'
+        + '|x:l:w|y:l:w|rotation:a:w|height:l:w|stroke_width:l:w|mirrored:b:w'
+        + '|text_kind:i:w|font_id:i:w|font_name:s:w|bold:b:w|italic:b:w'
+        + '|left:l:r|bottom:l:r|right:l:r|top:l:r|locked:b:r|selected:b:r';
+End;
+
+{ The part table: a placed component. x / y = its origin; a write MOVES the }
+{ part with everything it owns. left .. top = its box without designator   }
+{ and comment. name_auto / comment_auto = Altium's autoposition number (0  }
+{ manual). union = its union number, written to the part and all it owns.  }
+Function RowsPcbPartSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|designator:s:r|pattern:s:r|comment:s:r|layer:s:r|layer_name:s:r'
+        + '|x:l:w|y:l:w|rotation:a:w|locked:b:w|name_on:b:w|comment_on:b:w'
+        + '|name_auto:i:w|comment_auto:i:w|lock_strings:b:w|lock_primitives:b:w'
+        + '|union:i:w|left:l:r|bottom:l:r|right:l:r|top:l:r|height:l:r|selected:b:r';
+End;
+
+{ The region table: outline = every vertex x,y (absolute), with the sweep }
+{ of the edge that leaves it when that edge is a true arc (degrees, positive }
+{ counter-clockwise). name = the tag a tool finds its own regions by.       }
+{ region_kind is Altiums number (0 copper). poured = a piece of a pour.     }
+Function RowsPcbRegionSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|owner:s:r|designator:s:r|pattern:s:r|net:s:r'
+        + '|layer:s:w|layer_name:s:r|outline:o:w|name:s:w'
+        + '|region_kind:i:r|holes:i:r|arcs:i:r'
+        + '|left:l:r|bottom:l:r|right:l:r|top:l:r'
+        + '|poured:b:r|keepout:b:r|locked:b:r|selected:b:r';
+End;
+
 Function RowsPcbSpec(Kind : String) : String;
 Begin
-    If Kind = 'arc' Then Result := RowsPcbArcSpec(0) Else Result := RowsPcbTrackSpec(0);
+    If Kind = 'arc' Then Result := RowsPcbArcSpec(0)
+    Else If Kind = 'region' Then Result := RowsPcbRegionSpec(0)
+    Else If Kind = 'text' Then Result := RowsPcbTextSpec(0)
+    Else If Kind = 'part' Then Result := RowsPcbPartSpec(0)
+    Else Result := RowsPcbTrackSpec(0);
+End;
+
+{ The object id a kind walks. }
+Function RowsPcbObjType(Kind : String) : Integer;
+Begin
+    If Kind = 'arc' Then Result := eArcObject
+    Else If Kind = 'region' Then Result := eRegionObject
+    Else If Kind = 'text' Then Result := eTextObject
+    Else If Kind = 'part' Then Result := eComponentObject
+    Else Result := eTrackObject;
 End;
 
 {..............................................................................}
@@ -111028,7 +116099,7 @@ End;
 { circle, everything else as the core compares an equal.                    }
 Function RowsPcbFieldSame(Spec : String; Field : String; Have : String; Want : String) : Boolean;
 Begin
-    If (Field = 'start_angle') Or (Field = 'end_angle') Then
+    If (Field = 'start_angle') Or (Field = 'end_angle') Or (Field = 'rotation') Then
         Result := RowsAngleSame(Have, Want)
     Else
         Result := RowsCondHolds(RowsFieldType(Spec, Field), Have, '=', Want);
@@ -111074,8 +116145,14 @@ Begin
     Desig := '';
     Pat := '';
     Try
-        If Not Obj.InComponent Then Exit;
-        Comp := Obj.Component;
+        { a part is its own owner }
+        If Obj.ObjectId = eComponentObject Then
+            Comp := Obj
+        Else
+        Begin
+            If Not Obj.InComponent Then Exit;
+            Comp := Obj.Component;
+        End;
         If Comp = Nil Then Exit;
         Result := True;
         Txt := Comp.Name;
@@ -111142,6 +116219,241 @@ Begin
     Result := V;
 End;
 
+{ One own field of a board text, '' when unreadable. }
+Function RowsPcbTextOwnGet(Obj : IPCB_Primitive; Field : String; Units : String) : String;
+Var
+    Txt : IPCB_Text;
+    V : String;
+    Rect : TCoordRect;
+    L, B, R, T : Integer;
+Begin
+    V := '';
+    Try
+        Txt := Obj;
+        If Field = 'role' Then
+        Begin
+            If Txt.IsDesignator Then V := 'designator'
+            Else If Txt.IsComment Then V := 'comment'
+            Else If Txt.InComponent Then V := 'part'
+            Else V := 'free';
+        End
+        Else If Field = 'text' Then V := Txt.UnderlyingString
+        Else If Field = 'shown' Then V := Txt.Text
+        Else If Field = 'x' Then V := RowsLen(Txt.XLocation, Units)
+        Else If Field = 'y' Then V := RowsLen(Txt.YLocation, Units)
+        Else If Field = 'rotation' Then V := RowsAngle(Txt.Rotation)
+        Else If Field = 'height' Then V := RowsLen(Txt.Size, Units)
+        Else If Field = 'stroke_width' Then V := RowsLen(Txt.Width, Units)
+        Else If Field = 'mirrored' Then V := BoolToJsonStr(Txt.MirrorFlag)
+        Else If Field = 'text_kind' Then V := IntToStr(Txt.TextKind)
+        Else If Field = 'font_id' Then V := IntToStr(Txt.FontID)
+        Else If Field = 'font_name' Then V := Txt.FontName
+        Else If Field = 'bold' Then V := BoolToJsonStr(Txt.Bold)
+        Else If Field = 'italic' Then V := BoolToJsonStr(Txt.Italic)
+        Else If (Field = 'left') Or (Field = 'bottom') Or (Field = 'right') Or (Field = 'top') Then
+        Begin
+            Rect := Txt.BoundingRectangle;
+            L := Rect.Left;
+            B := Rect.Bottom;
+            R := Rect.Right;
+            T := Rect.Top;
+            If Field = 'left' Then V := RowsLen(L, Units)
+            Else If Field = 'bottom' Then V := RowsLen(B, Units)
+            Else If Field = 'right' Then V := RowsLen(R, Units)
+            Else V := RowsLen(T, Units);
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
+{ One own field of a part, '' when unreadable. }
+Function RowsPcbPartOwnGet(Obj : IPCB_Primitive; Field : String; Units : String) : String;
+Var
+    Comp : IPCB_Component;
+    Txt : IPCB_Text;
+    V : String;
+    Rect : TCoordRect;
+    L, B, R, T : Integer;
+Begin
+    V := '';
+    Try
+        Comp := Obj;
+        If Field = 'comment' Then
+        Begin
+            Txt := Comp.Comment;
+            If Txt <> Nil Then V := Txt.Text;
+        End
+        Else If Field = 'x' Then V := RowsLen(Comp.x, Units)
+        Else If Field = 'y' Then V := RowsLen(Comp.y, Units)
+        Else If Field = 'rotation' Then V := RowsAngle(Comp.Rotation)
+        Else If Field = 'name_on' Then V := BoolToJsonStr(Comp.NameOn)
+        Else If Field = 'comment_on' Then V := BoolToJsonStr(Comp.CommentOn)
+        Else If Field = 'name_auto' Then V := IntToStr(Comp.NameAutoPosition)
+        Else If Field = 'comment_auto' Then V := IntToStr(Comp.CommentAutoPosition)
+        Else If Field = 'lock_strings' Then V := BoolToJsonStr(Comp.LockStrings)
+        Else If Field = 'lock_primitives' Then V := BoolToJsonStr(Comp.PrimitiveLock)
+        Else If Field = 'union' Then V := IntToStr(Comp.UnionIndex)
+        Else If Field = 'height' Then V := RowsLen(Comp.Height, Units)
+        Else If (Field = 'left') Or (Field = 'bottom') Or (Field = 'right') Or (Field = 'top') Then
+        Begin
+            Rect := Comp.BoundingRectangleNoNameComment;
+            L := Rect.Left;
+            B := Rect.Bottom;
+            R := Rect.Right;
+            T := Rect.Top;
+            If Field = 'left' Then V := RowsLen(L, Units)
+            Else If Field = 'bottom' Then V := RowsLen(B, Units)
+            Else If Field = 'right' Then V := RowsLen(R, Units)
+            Else V := RowsLen(T, Units);
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
+{ Write one field of a board text. False when it raised, the value is not }
+{ one Altium has, or the field is not written here.                        }
+Function RowsPcbTextSet(Obj : IPCB_Primitive; Field : String; Value : String;
+    Units : String; Layer : TLayer) : Boolean;
+Var
+    Txt : IPCB_Text;
+    N : Integer;
+    Flag : Boolean;
+Begin
+    Result := True;
+    Try
+        Txt := Obj;
+        N := RowsIntOr(Trim(Value), -1);
+        Flag := LowerCase(Trim(Value)) = 'true';
+        If Field = 'layer' Then Txt.Layer := Layer
+        Else If Field = 'text' Then
+        Begin
+            { a designator's text is the part's name: not renamed from here }
+            If Txt.IsDesignator Then Result := False
+            Else Txt.Text := Value;
+        End
+        Else If Field = 'x' Then Txt.XLocation := RowsCoord(Value, Units)
+        Else If Field = 'y' Then Txt.YLocation := RowsCoord(Value, Units)
+        Else If Field = 'rotation' Then
+        Begin
+            { A designator turns about its centre and Altium brings its   }
+            { anchor up to date only at the next geometry operation: the  }
+            { zero move does that, so an x / y after it lands (#305).     }
+            Txt.Rotation := RowsAngleDeg(Value);
+            Txt.MoveByXY(0, 0);
+        End
+        Else If Field = 'height' Then Txt.Size := RowsCoord(Value, Units)
+        Else If Field = 'stroke_width' Then Txt.Width := RowsCoord(Value, Units)
+        Else If Field = 'mirrored' Then Txt.MirrorFlag := Flag
+        Else If Field = 'text_kind' Then
+        Begin
+            If (N < 0) Or (N > 2) Then Result := False
+            Else
+            Begin
+                Txt.TextKind := N;
+                Txt.UseTTFonts := N = 1;
+            End;
+        End
+        Else If Field = 'font_id' Then
+        Begin
+            If (N < 1) Or (N > 3) Then Result := False
+            Else Txt.FontID := N;
+        End
+        Else If Field = 'font_name' Then
+        Begin
+            If Trim(Value) = '' Then Result := False
+            Else Txt.FontName := Value;
+        End
+        Else If Field = 'bold' Then Txt.Bold := Flag
+        Else If Field = 'italic' Then Txt.Italic := Flag
+        Else Result := False;
+    Except
+        Result := False;
+    End;
+End;
+
+{ Write one field of a part. x / y MOVE it (assigning x leaves the pads   }
+{ behind); the union goes to the part and everything it owns.             }
+Function RowsPcbPartSet(Obj : IPCB_Primitive; Field : String; Value : String;
+    Units : String) : Boolean;
+Var
+    Comp : IPCB_Component;
+    N, Delta : Integer;
+    Flag : Boolean;
+Begin
+    Result := True;
+    Try
+        Comp := Obj;
+        N := RowsIntOr(Trim(Value), -1);
+        Flag := LowerCase(Trim(Value)) = 'true';
+        If Field = 'x' Then
+        Begin
+            Delta := RowsCoord(Value, Units) - Comp.x;
+            If Delta <> 0 Then Comp.MoveByXY(Delta, 0);
+        End
+        Else If Field = 'y' Then
+        Begin
+            Delta := RowsCoord(Value, Units) - Comp.y;
+            If Delta <> 0 Then Comp.MoveByXY(0, Delta);
+        End
+        Else If Field = 'rotation' Then Comp.Rotation := RowsAngleDeg(Value)
+        Else If Field = 'locked' Then Comp.Moveable := Not Flag
+        Else If Field = 'name_on' Then Comp.NameOn := Flag
+        Else If Field = 'comment_on' Then Comp.CommentOn := Flag
+        Else If Field = 'name_auto' Then
+        Begin
+            If N < 0 Then Result := False Else Comp.ChangeNameAutoposition(N);
+        End
+        Else If Field = 'comment_auto' Then
+        Begin
+            If N < 0 Then Result := False Else Comp.ChangeCommentAutoposition(N);
+        End
+        Else If Field = 'lock_strings' Then Comp.LockStrings := Flag
+        Else If Field = 'lock_primitives' Then Comp.PrimitiveLock := Flag
+        Else If Field = 'union' Then
+        Begin
+            If N < 0 Then Result := False Else PCBSetComponentUnion(Comp, N);
+        End
+        Else Result := False;
+    Except
+        Result := False;
+    End;
+End;
+
+{ One own field of a board region, '' when unreadable. }
+Function RowsPcbRegionOwnGet(Obj : IPCB_Primitive; Field : String) : String;
+Var
+    Rgn : IPCB_Region;
+Begin
+    Result := '';
+    Try
+        Rgn := Obj;
+        Result := RowsRegionOwnGet(Rgn, Field, 0, 0);
+    Except
+        Result := '';
+    End;
+End;
+
+{ Write one field of a board region. False when it raised. }
+Function RowsPcbRegionSet(Obj : IPCB_Primitive; Field : String; Value : String;
+    Layer : TLayer) : Boolean;
+Var
+    Rgn : IPCB_Region;
+Begin
+    Result := False;
+    Try
+        Rgn := Obj;
+        Result := RowsRegionSet(Rgn, Field, Value, 0, 0, Layer);
+        If Result And (Field = 'outline') Then
+            Try Rgn.GraphicallyInvalidate; Except End;
+    Except
+        Result := False;
+    End;
+End;
+
 { One field of a board track or arc as text in the call unit; '' when it   }
 { cannot be read.                                                           }
 Function RowsPcbGet(Obj : IPCB_Primitive; Kind : String; Field : String; Units : String;
@@ -111165,6 +116477,9 @@ Begin
             'selected':   V := BoolToJsonStr(Obj.Selected);
         Else
             If Kind = 'arc' Then V := RowsPcbArcOwnGet(Obj, Field, Units)
+            Else If Kind = 'region' Then V := RowsPcbRegionOwnGet(Obj, Field)
+            Else If Kind = 'text' Then V := RowsPcbTextOwnGet(Obj, Field, Units)
+            Else If Kind = 'part' Then V := RowsPcbPartOwnGet(Obj, Field, Units)
             Else V := RowsPcbTrackOwnGet(Obj, Field, Units);
         End;
     Except
@@ -111182,6 +116497,21 @@ Var
     Arc : IPCB_Arc;
 Begin
     Result := True;
+    If Kind = 'text' Then
+    Begin
+        Result := RowsPcbTextSet(Obj, Field, Value, Units, Layer);
+        Exit;
+    End;
+    If Kind = 'part' Then
+    Begin
+        Result := RowsPcbPartSet(Obj, Field, Value, Units);
+        Exit;
+    End;
+    If Kind = 'region' Then
+    Begin
+        Result := RowsPcbRegionSet(Obj, Field, Value, Layer);
+        Exit;
+    End;
     Try
         If Kind = 'arc' Then
         Begin
@@ -111232,8 +116562,16 @@ Begin
     Try
         If HasLayer Then
             If Obj.Layer <> LayerId Then Exit;
-        InComp := Obj.InComponent;
-        InPoly := Obj.InPolygon;
+        If Obj.ObjectId = eComponentObject Then
+        Begin
+            InComp := True;
+            InPoly := False;
+        End
+        Else
+        Begin
+            InComp := Obj.InComponent;
+            InPoly := Obj.InPolygon;
+        End;
         If Not RowsPcbOwnerKeeps(OwnerWant, PouredWant, InComp, InPoly) Then Exit;
         If (Desigs.Count > 0) Or (PatWant <> '') Then
         Begin
@@ -111274,6 +116612,7 @@ Var
     Addr, Line, Have : String;
     I, K : Integer;
     Keep : Boolean;
+    CellT, CellV : String;
 Begin
     Result := False;
     Addr := '';
@@ -111319,6 +116658,12 @@ Begin
     End;
     If Not Keep Then Exit;
     Inc(Matched);
+    { Mode collect (a removal): the object itself, no row. }
+    If Mode = 'collect' Then
+    Begin
+        Found.Add(Obj);
+        Exit;
+    End;
     If Matched <= Offset Then Exit;
     If (Limit > 0) And (Lines.Count >= Limit) Then
     Begin
@@ -111329,11 +116674,14 @@ Begin
     Line := '';
     For I := 0 To Fields.Count - 1 Do
     Begin
-        If Line <> '' Then Line := Line + ',';
-        Line := Line + RowsCellCached(Types.Strings[I],
-            RowsPcbGet(Obj, Kind, Fields.Strings[I], Units, Board), I, CellCache);
+        CellV := RowsPcbGet(Obj, Kind, Fields.Strings[I], Units, Board);
+        CellT := Types.Strings[I];
+        If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (CellV <> '') Then
+            Line := Line + ',' + CellV
+        Else
+            Line := Line + ',' + RowsCellCached(CellT, CellV, I, CellCache);
     End;
-    Lines.Add('[' + Line + ']');
+    Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
 End;
 
 { THE WALK: one route, every object it hands out visited. Returns the route. }
@@ -111360,14 +116708,17 @@ Var
     Seen : TStringList;
     Stop, Take : Boolean;
 Begin
-    If Kind = 'arc' Then ObjType := eArcObject Else ObjType := eTrackObject;
+    ObjType := RowsPcbObjType(Kind);
     Route := RowsPcbRoute(NetWant, Desigs.Count, PatWant, OwnerWant, HasBounds);
     Result := Route;
     Stop := False;
     Seen := Nil;
     { Only the net route with pours can hand out one object twice (a pour   }
     { piece is not in the net group, but keep the guard where it is cheap). }
-    If (Route = 'net') And (PouredWant <> 'exclude') Then
+    { A part's designator and comment are handed out by name on the         }
+    { component route, and may be in its group too.                         }
+    If ((Route = 'net') And (PouredWant <> 'exclude'))
+        Or ((Route = 'component') And (Kind = 'text')) Then
     Begin
         Seen := TStringList.Create;
         Seen.Sorted := True;
@@ -111482,6 +116833,37 @@ Begin
                         Value := '';
                         Try Value := Comp.Pattern; Except End;
                         Take := FilterWildMatch(Value, PatWant);
+                    End;
+                    { the part itself }
+                    If Take And (Kind = 'part') Then
+                    Begin
+                        Stop := RowsPcbVisit(Comp, Board, CellCache, Kind, Mode, Units, HasLayer,
+                            LayerId, OwnerWant, PouredWant, Desigs, PatWant, HasBounds,
+                            BL, BB, BR, BT, Fields, Types, CF, CO, CV, CT, Lines,
+                            Offset, Limit, Matched, More, Ids, Hits, Found, FoundK,
+                            Repeats, Seen, Scanned);
+                        Take := False;
+                    End;
+                    { its designator and comment: the group walk does not hand them out }
+                    If Take And (Kind = 'text') Then
+                    Begin
+                        Txt := Nil;
+                        Try Txt := Comp.Name; Except Txt := Nil; End;
+                        If Txt <> Nil Then
+                            Stop := RowsPcbVisit(Txt, Board, CellCache, Kind, Mode, Units, HasLayer,
+                                LayerId, OwnerWant, PouredWant, Desigs, PatWant, HasBounds,
+                                BL, BB, BR, BT, Fields, Types, CF, CO, CV, CT, Lines,
+                                Offset, Limit, Matched, More, Ids, Hits, Found, FoundK,
+                                Repeats, Seen, Scanned);
+                        Txt := Nil;
+                        Try Txt := Comp.Comment; Except Txt := Nil; End;
+                        If (Txt <> Nil) And (Not Stop) Then
+                            Stop := RowsPcbVisit(Txt, Board, CellCache, Kind, Mode, Units, HasLayer,
+                                LayerId, OwnerWant, PouredWant, Desigs, PatWant, HasBounds,
+                                BL, BB, BR, BT, Fields, Types, CF, CO, CV, CT, Lines,
+                                Offset, Limit, Matched, More, Ids, Hits, Found, FoundK,
+                                Repeats, Seen, Scanned);
+                        If Stop Then Take := False;
                     End;
                     If Take Then
                     Begin
@@ -111768,7 +117150,10 @@ Var
     LayerId, WriteLayer : TLayer;
     HasLayer, HasBounds, More, Ok : Boolean;
     BL, BB, BR, BT, K, I, J, Written, Failed, Repeats, Matched, Scanned : Integer;
+    Robots, Verify : Boolean;
 Begin
+    Robots := Not RowsUndoOff(Params);
+    Verify := Not RowsVerifyOff(Params);
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
     Begin
@@ -111915,6 +117300,7 @@ Begin
                 Addr := Ids.Strings[K];
                 Ok := True;
                 Rec := '';
+                If Robots Then
                 Try
                     PCBServer.SendMessageToRobots(Obj.I_ObjectAddress, c_Broadcast,
                         PCBM_BeginModify, c_NoEventData);
@@ -111935,6 +117321,7 @@ Begin
                         Notes := Notes + 'row ' + Addr + ': writing ' + Key + ' raised;';
                     End;
                 End;
+                If Robots Then
                 Try
                     PCBServer.SendMessageToRobots(Obj.I_ObjectAddress, c_Broadcast,
                         PCBM_EndModify, c_NoEventData);
@@ -111947,6 +117334,8 @@ Begin
                 { per object, most of a write's time.                           }
                 Try Obj.GraphicallyInvalidate; Except End;
                 { Read every written field back. }
+                If Verify Then
+                Begin
                 S := StrToInt(RS.Strings[K]);
                 E := StrToInt(RE.Strings[K]);
                 For F := S To E - 1 Do
@@ -111972,9 +117361,10 @@ Begin
                     End;
                     Rec := Rec + ',"' + Key + '":' + RowsCell(FTypes.Strings[F], Have);
                 End;
+                End;
                 If Not Ok Then Inc(Failed);
                 Inc(Written);
-                Results.Add('{"id":"' + Addr + '","ok":' + BoolToJsonStr(Ok) + Rec + '}');
+                If Verify Then Results.Add('{"id":"' + Addr + '","ok":' + BoolToJsonStr(Ok) + Rec + '}');
             End;
         Finally
             PcbEndEdit(0);
@@ -112034,7 +117424,11 @@ End;
 {          through the pad cache.                                            }
 { A middle via size can read 0 after a write that took (issues #65, #140):  }
 { such a read-back is reported as unverified, never as a failed write.      }
-{ Testpoint flags and the IPC-4761 structure type are READ only.            }
+{ Testpoint flags are READ only. The IPC-4761 type (#511: structure_type,   }
+{ 0 .. 12, Utils.pas ViaStructureName) is written before tenting and the    }
+{ mask, so                                                                   }
+{ a tenting or mask given in the same row is what the via keeps; structure  }
+{ is its name, read only.                                                   }
 {                                                                            }
 { pcblib: coordinates from each footprint reference point (Footprint.X / Y).}
 { pcb: the FOCUSED PcbDoc only, ABSOLUTE board coordinates (as rows         }
@@ -112057,7 +117451,7 @@ Begin
         + '|mask_top:l:w|mask_bottom:l:w|mask_separate:b:w|mask_manual:b:w'
         + '|mask_from_hole_edge:b:w|tenting_top:b:w|tenting_bottom:b:w'
         + '|testpoint_top:b:r|testpoint_bottom:b:r|assy_testpoint_top:b:r'
-        + '|assy_testpoint_bottom:b:r|structure_type:i:r|net:s:r|selected:b:r';
+        + '|assy_testpoint_bottom:b:r|structure_type:i:w|structure:s:r|net:s:r|selected:b:r';
 End;
 
 { A pad own fields. Moveable is w for a library pad (name, x, y) and r on a }
@@ -112227,20 +117621,17 @@ Begin
 End;
 
 { The IPC-4761 structure type, Altium own number as pcb.via_structures     }
-{ reports it (PCB.pas ViaStructureJson, the same members); -1 for none.     }
-Function RowsPVViaStructure(Via : IPCB_Via) : String;
+{ reports it (Utils.pas ViaStructureOf): 0 for none, '' when unreadable.   }
+{ Name = True gives its short name ('none', 'type1a' .. 'type7') instead.  }
+Function RowsPVViaStructure(Via : IPCB_Via; Name : Boolean) : String;
 Var
-    VS : IPCB_ViaStructure;
+    N : Integer;
 Begin
     Result := '';
-    VS := Nil;
-    Try VS := Via.ViaStructure; Except VS := Nil; End;
-    If VS = Nil Then
-    Begin
-        Result := '-1';
-        Exit;
-    End;
-    Try Result := IntToStr(VS.StructureType); Except Result := ''; End;
+    N := ViaStructureOf(Via);
+    If N < 0 Then Exit;
+    If Name Then Result := ViaStructureName(N)
+    Else Result := IntToStr(N);
 End;
 
 { One via field (not the context ones) as text in the call unit. }
@@ -112272,7 +117663,8 @@ Begin
             'testpoint_bottom':      V := BoolToJsonStr(Via.IsTestpoint_Bottom);
             'assy_testpoint_top':    V := BoolToJsonStr(Via.IsAssyTestpoint_Top);
             'assy_testpoint_bottom': V := BoolToJsonStr(Via.IsAssyTestpoint_Bottom);
-            'structure_type':        V := RowsPVViaStructure(Via);
+            'structure_type':        V := RowsPVViaStructure(Via, False);
+            'structure':             V := RowsPVViaStructure(Via, True);
         End;
     Except
         V := '';
@@ -112456,7 +117848,8 @@ End;
 
 { Write one via row, in the order Lib_SetViaProperties measured: stack     }
 { mode, then drill and top size (the hole first unless it would not fit    }
-{ the present size), per-layer sizes, tenting (the mask made manual first:  }
+{ the present size), per-layer sizes, the IPC-4761 type, tenting (the mask  }
+{ made manual first:                                                         }
 { a tenting write on a rule-driven mask is dropped, AD 26.11), mask from   }
 { the hole edge, then the mask through the pad cache. Robots BeginModify / }
 { EndModify round it unless Robots is False (undo=false). Only the       }
@@ -112467,6 +117860,7 @@ Function RowsPVViaApply(Via : IPCB_Via; Keys : TStringList; Vals : TStringList;
     Var Notes : String; Robots : Boolean) : Boolean;
 Var
     HoleS, SizeS, MidS, BotS, StackS, TTop, TBot, Edge, MaskS, MaskBotS, SepS, ManS : String;
+    TypeS : String;
     AsPad : IPCB_Pad;
     Cache : TPadCache;
     HoleC, SizeC, F : Integer;
@@ -112476,6 +117870,7 @@ Begin
     { Every field of the row in ONE pass (see RowsPVPadApply). }
     HoleS := '';  SizeS := '';  MidS := '';  BotS := '';  StackS := '';  TTop := '';
     TBot := '';  Edge := '';  MaskS := '';  MaskBotS := '';  SepS := '';  ManS := '';
+    TypeS := '';
     For F := S To E - 1 Do
     Begin
         If (Keep <> '') And (Copy(Keep, F - S + 1, 1) <> '1') Then Continue;
@@ -112493,6 +117888,7 @@ Begin
             'mask_bottom':         MaskBotS := V;
             'mask_separate':       SepS := LowerCase(V);
             'mask_manual':         ManS := LowerCase(V);
+            'structure_type':      TypeS := V;
         End;
     End;
     Ok := True;
@@ -112541,6 +117937,12 @@ Begin
         Try Via.SizeOnLayer(eMidLayers) := RowsCoord(MidS, Units); Except Ok := False; End;
     If BotS <> '' Then
         Try Via.SizeOnLayer(eBottomLayer) := RowsCoord(BotS, Units); Except Ok := False; End;
+
+    { 3b. The IPC-4761 type, before tenting and the mask, so the ones given }
+    { in this row are what the via keeps. rows.py checked it is 0 .. 12.   }
+    If TypeS <> '' Then
+        If ViaStructureCode(TypeS) < 0 Then Ok := False
+        Else If Not ViaStructureSet(Via, ViaStructureCode(TypeS)) Then Ok := False;
 
     { 4. Tenting, on a manual mask. }
     If (TTop <> '') Or (TBot <> '') Then
@@ -112878,6 +118280,22 @@ Begin
     End;
 End;
 
+{ Whether a pad / via field read back after a write holds the value      }
+{ written. The name is free text and compares EXACTLY: a case-only rename }
+{ Altium did not take must not pass as written (issue #508). Shapes, modes }
+{ and booleans are words from a list and compare ignoring case, as the     }
+{ writer takes them; numbers are canonical integers, compared as text.    }
+Function RowsPVReadBackSame(Key : String; FieldType : String; Have : String;
+    Want : String) : Boolean;
+Begin
+    If Key = 'name' Then
+        Result := Have = Want
+    Else If (FieldType = 's') Or (FieldType = 'b') Then
+        Result := UpperCase(Have) = UpperCase(Want)
+    Else
+        Result := Have = Want;
+End;
+
 { Read every written field back; False when one does not hold. Rec gets   }
 { the fields as JSON pairs with a leading comma. A middle via size that     }
 { reads 0 or unreadable is noted as unverified, not failed.                 }
@@ -112904,10 +118322,7 @@ Begin
         { RowsPVGet and RowsCondHolds cost a few hundred us a field).       }
         If IsVia Then Have := RowsPVViaGet(Via, Key, XOrg, YOrg, Units)
         Else Have := RowsPVPadGet(Pad, Key, XOrg, YOrg, Units);
-        If (FieldType = 's') Or (FieldType = 'b') Then
-            Eq := UpperCase(Have) = UpperCase(Value)
-        Else
-            Eq := Have = Value;
+        Eq := RowsPVReadBackSame(Key, FieldType, Have, Value);
         If IsVia And (Key = 'size_mid') And ((Have = '') Or (Have = '0')) Then
             Notes := Notes + 'row ' + Addr + ': size_mid was written but reads '
                 + 'back 0 / unreadable on this build (issues #65, #140): unverified;'
@@ -113154,6 +118569,7 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, Offset, Limit, Matched, Scanned, I, ObjKind, LastLayer : Integer;
     Keep, More, Stop, Whole, PasteOk : Boolean;
+    CellT, CellV : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -113308,10 +118724,13 @@ Begin
                                                 F := Fields.Strings[I];
                                                 Have := RowsPVGet(Prim, IsVia, F, FpName, FpDesc,
                                                     '', XOrg, YOrg, Units);
-                                                If Line <> '' Then Line := Line + ',';
-                                                Line := Line + RowsCellCached(Types.Strings[I], Have, I, CellCache);
+                                                CellT := Types.Strings[I];
+                                                If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (Have <> '') Then
+                                                    Line := Line + ',' + Have
+                                                Else
+                                                    Line := Line + ',' + RowsCellCached(CellT, Have, I, CellCache);
                                             End;
-                                            Lines.Add('[' + Line + ']');
+                                            Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
                                             End;
                                         End;
                                     End;
@@ -113364,7 +118783,10 @@ Var
     KeepL, RecL, FpChanged : TStringList;
     XOrg, YOrg, K, S, E, Written, Unchanged, Failed, Repeats, Pass, ObjKind : Integer;
     NChanged : Integer;
-    Ok, Changed, Robots : Boolean;
+    Ok, Changed, Robots, Verify : Boolean;
+    Uni, MoreGuards, Light : Boolean;
+    RowWidth : Integer;
+    KeepAll : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -113415,14 +118837,19 @@ Begin
         { The values of a row are checked by rows.py before it is sent        }
         { (rows_rules.py: the only way in); only what needs the document is  }
         { checked here.                                                      }
+        Uni := RowsGuardNames(RS, RE, Keys, Vals, Ids.Count, '?footprint', FpNames,
+            MoreGuards, RowWidth);
         For K := 0 To Ids.Count - 1 Do
         Begin
             Hits.Add('0');
             KeepL.Add('-');
             RecL.Add('-');
-            FpName := RowsFlatValue(Keys, Vals, StrToInt(RS.Strings[K]),
-                StrToInt(RE.Strings[K]), '?footprint');
-            If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            If Not Uni Then
+            Begin
+                FpName := RowsFlatValue(Keys, Vals, StrToInt(RS.Strings[K]),
+                    StrToInt(RE.Strings[K]), '?footprint');
+                If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            End;
         End;
 
         LibPath := ExtractJsonValue(Params, 'library_path');
@@ -113442,6 +118869,25 @@ Begin
         { copy of the library first. BeginIgnoreChanges gained               }
         { nothing in a library and is not used.                             }
         Robots := Not RowsUndoOff(Params);
+        { verify=false: no read-back after the write and no result a row }
+        Verify := Not RowsVerifyOff(Params);
+        { THE LIGHT FIRST PASS. Pass 1 looks at every object to compare its  }
+        { guards and to leave a row alone that would change nothing: reads of }
+        { every written field, most of the "find" stage (0.6-1.0 s a thousand }
+        { objects). With verify=false, one footprint named by every row, no   }
+        { guard besides it and no via drill or size in the row, there is      }
+        { nothing to compare: pass 1 only proves every id is there, and pass  }
+        { 2 writes every row.                                                 }
+        Light := Uni And (Not Verify) And (Not MoreGuards) And (FpNames.Count = 1);
+        If Light And IsVia Then
+            If (Pos(Chr(10) + 'hole' + Chr(13), Chr(10) + Keys.Text) > 0)
+                Or (Pos(Chr(10) + 'size' + Chr(13), Chr(10) + Keys.Text) > 0) Then
+                Light := False;
+        KeepAll := '';
+        If Light Then
+            For K := 0 To RowWidth - 1 Do
+                If RowsFlatWrites(Keys, K) Then KeepAll := KeepAll + '1'
+                Else KeepAll := KeepAll + '0';
         { Pass 1 finds every row object, checks its guards and works out    }
         { what each row would change (reads only: KeepL / RecL). Pass 2     }
         { writes only the rows that change, walking only the footprints that }
@@ -113508,7 +118954,18 @@ Begin
                                     Try Addr := IntToStr(Prim.I_ObjectAddress); Except End;
                                     K := -1;
                                     If Addr <> '' Then K := Ids.IndexOf(Addr);
-                                    If K >= 0 Then
+                                    If (K >= 0) And Light And (Pass = 1) Then
+                                    Begin
+                                        If Seen.IndexOf(Addr) < 0 Then
+                                        Begin
+                                            Seen.Add(Addr);
+                                            Hits.Strings[K] := '1';
+                                            KeepL.Strings[K] := KeepAll;
+                                        End
+                                        Else
+                                            Inc(Repeats);
+                                    End
+                                    Else If K >= 0 Then
                                     Begin
                                         S := StrToInt(RS.Strings[K]);
                                         E := StrToInt(RE.Strings[K]);
@@ -113550,12 +119007,13 @@ Begin
                                                 Notes, Robots);
                                             Inc(Written);
                                             Rec := '';
-                                            If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types,
-                                                S, E, FpName, FpDesc, '', XOrg, YOrg, Units,
-                                                Addr, Rec, Notes) Then
-                                                Ok := False;
+                                            If Verify Then
+                                                If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types,
+                                                    S, E, FpName, FpDesc, '', XOrg, YOrg, Units,
+                                                    Addr, Rec, Notes) Then
+                                                    Ok := False;
                                             If Not Ok Then Inc(Failed);
-                                            Results.Add('{"id":"' + Addr + '","ok":'
+                                            If Verify Then Results.Add('{"id":"' + Addr + '","ok":'
                                                 + BoolToJsonStr(Ok) + ',"changed":true' + Rec + '}');
                                         End;
                                     End;
@@ -113587,7 +119045,7 @@ Begin
             If Pos('1', KeepL.Strings[K]) = 0 Then
             Begin
                 Inc(Unchanged);
-                Results.Add('{"id":"' + Ids.Strings[K] + '","ok":true,"changed":false'
+                If Verify Then Results.Add('{"id":"' + Ids.Strings[K] + '","ok":true,"changed":false'
                     + RecL.Strings[K] + '}');
             End
             Else If Done.IndexOf(Ids.Strings[K]) < 0 Then
@@ -113918,6 +119376,7 @@ Var
     LayerId : TLayer;
     HasBounds, Keep, More : Boolean;
     BX1, BY1, BX2, BY2, XOrg, YOrg, Offset, Limit, Matched, Scanned, I, J : Integer;
+    CellT, CellV : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -114013,11 +119472,14 @@ Begin
                     For I := 0 To Fields.Count - 1 Do
                     Begin
                         F := Fields.Strings[I];
-                        If Line <> '' Then Line := Line + ',';
-                        Line := Line + RowsCellCached(Types.Strings[I],
-                            RowsPVGet(Prim, IsVia, F, Owner, Des, Pat, XOrg, YOrg, Units), I, CellCache);
+                        CellV := RowsPVGet(Prim, IsVia, F, Owner, Des, Pat, XOrg, YOrg, Units);
+                        CellT := Types.Strings[I];
+                        If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (CellV <> '') Then
+                            Line := Line + ',' + CellV
+                        Else
+                            Line := Line + ',' + RowsCellCached(CellT, CellV, I, CellCache);
                     End;
-                    Lines.Add('[' + Line + ']');
+                    Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
                 End;
             End;
         End;
@@ -114056,9 +119518,11 @@ Var
     Ids, Texts, Hits, Results : TStringList;
     RS, RE, Keys, Vals, Types : TStringList;
     LayerId : TLayer;
-    HasBounds, Ok, Indexed : Boolean;
+    HasBounds, Ok, Indexed, Robots, Verify : Boolean;
     BX1, BY1, BX2, BY2, XOrg, YOrg, J, K, F, S, E, Written, Failed, Before, Held : Integer;
 Begin
+    Robots := Not RowsUndoOff(Params);
+    Verify := Not RowsVerifyOff(Params);
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
     Begin
@@ -114187,7 +119651,7 @@ Begin
                 If Indexed Then Before := BoardIndexState(Board, Prim);
                 Rec := '';
                 Ok := RowsPVApply(Prim, IsVia, Keys, Vals, S, E, '', XOrg, YOrg, Units,
-                    False, Addr, Notes, True);
+                    False, Addr, Notes, Robots);
                 If Indexed Then
                 Begin
                     Held := EnsureIndexed(Board, Prim, Before);
@@ -114195,12 +119659,13 @@ Begin
                         Notes := Notes + 'row ' + Addr + ': the spatial index may hold the old '
                             + 'box (a search by area can miss it until the board is reopened);';
                 End;
-                If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types, S, E, Owner, Des, Pat,
-                    XOrg, YOrg, Units, Addr, Rec, Notes) Then
-                    Ok := False;
+                If Verify Then
+                    If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types, S, E, Owner, Des, Pat,
+                        XOrg, YOrg, Units, Addr, Rec, Notes) Then
+                        Ok := False;
                 If Not Ok Then Inc(Failed);
                 Inc(Written);
-                Results.Add('{"id":"' + Addr + '","ok":' + BoolToJsonStr(Ok) + Rec + '}');
+                If Verify Then Results.Add('{"id":"' + Addr + '","ok":' + BoolToJsonStr(Ok) + Rec + '}');
             End;
         Finally
             PcbEndEdit(0);
@@ -115117,6 +120582,11 @@ End;
 { Tail, Solid Tail, Circle, Square); arc angles in degrees as type a.       }
 { Every member is read and written through the typed interface of its own   }
 { object kind only: a member asked of another kind halts the script.        }
+{                                                                              }
+{ schlib only, read and write only: parameter (a symbol's parameters, the    }
+{ comment among them) and designator, for their colour; name, text and     }
+{ hidden come with them to read and guard by. They are never made or        }
+{ removed here: RowsSGObjectId does not know them, RowsSGKindId does.        }
 {..............................................................................}
 
 { The object id of a kind; 0 for a kind this unit does not draw. }
@@ -115125,7 +120595,23 @@ Begin
     If Kind = 'line' Then Result := eLine
     Else If Kind = 'polyline' Then Result := ePolyline
     Else If Kind = 'arc' Then Result := eArc
+    Else If Kind = 'polygon' Then Result := ePolygon
+    Else If Kind = 'rectangle' Then Result := eRectangle
+    Else If Kind = 'text' Then Result := eLabel
+    Else If Kind = 'frame' Then Result := eTextFrame
+    Else If Kind = 'round_rectangle' Then Result := eRoundRectangle
+    Else If Kind = 'ellipse' Then Result := eEllipse
+    Else If Kind = 'elliptical_arc' Then Result := eEllipticalArc
     Else Result := 0;
+End;
+
+{ The object id of a kind rows can read and write: the drawing kinds, and   }
+{ a symbol's parameters and designator (schlib, never made nor removed).   }
+Function RowsSGKindId(Kind : String) : Integer;
+Begin
+    If Kind = 'parameter' Then Result := eParameter
+    Else If Kind = 'designator' Then Result := eDesignator
+    Else Result := RowsSGObjectId(Kind);
 End;
 
 { The field table of a kind on a doc. }
@@ -115140,6 +120626,32 @@ Begin
     Else If Kind = 'polyline' Then
         Result := Ctx + '|vertices:v:w|points:i:r|width:i:w|style:i:w|color:i:w'
             + '|start_shape:s:w|end_shape:s:w|shape_size:i:w'
+    Else If Kind = 'polygon' Then
+        Result := Ctx + '|vertices:v:w|points:i:r|width:i:w|color:i:w|fill:i:w'
+            + '|solid:b:w|transparent:b:w'
+    Else If Kind = 'rectangle' Then
+        Result := Ctx + '|x1:l:w|y1:l:w|x2:l:w|y2:l:w|width:i:w|color:i:w|fill:i:w'
+            + '|solid:b:w|transparent:b:w'
+    Else If Kind = 'text' Then
+        Result := Ctx + '|x:l:w|y:l:w|text:s:w|font_id:i:w|color:i:w'
+            + '|orientation:i:w|justification:i:w'
+    Else If Kind = 'frame' Then
+        Result := Ctx + '|x1:l:w|y1:l:w|x2:l:w|y2:l:w|text:s:w|font_id:i:w|align:s:w'
+            + '|width:i:w|color:i:w|fill:i:w|text_color:i:w|solid:b:w|border:b:w'
+            + '|wrap:b:w|clip:b:w|margin:l:w'
+    Else If Kind = 'round_rectangle' Then
+        Result := Ctx + '|x1:l:w|y1:l:w|x2:l:w|y2:l:w|corner_x:l:w|corner_y:l:w'
+            + '|width:i:w|color:i:w|fill:i:w|solid:b:w'
+    Else If Kind = 'ellipse' Then
+        Result := Ctx + '|x:l:w|y:l:w|radius:l:w|radius_y:l:w|width:i:w|color:i:w'
+            + '|fill:i:w|solid:b:w|transparent:b:w'
+    Else If Kind = 'elliptical_arc' Then
+        Result := Ctx + '|x:l:w|y:l:w|radius:l:w|radius_y:l:w|start_angle:a:w'
+            + '|end_angle:a:w|width:i:w|color:i:w'
+    Else If Kind = 'parameter' Then
+        Result := Ctx + '|name:s:r|text:s:r|hidden:b:r|color:i:w'
+    Else If Kind = 'designator' Then
+        Result := Ctx + '|text:s:r|hidden:b:r|color:i:w'
     Else
         Result := Ctx + '|x:l:w|y:l:w|radius:l:w|start_angle:a:w|end_angle:a:w'
             + '|width:i:w|color:i:w';
@@ -115195,6 +120707,7 @@ End;
 Function RowsSGAnchor(Obj : ISch_GraphicalObject; Kind : String) : String;
 Var
     Poly : ISch_Polyline;
+    Pgn : ISch_Polygon;
     P : TLocation;
 Begin
     Result := '';
@@ -115204,6 +120717,12 @@ Begin
             Poly := Obj;
             If Poly.VerticesCount < 1 Then Exit;
             P := Poly.Vertex[1];
+        End
+        Else If Kind = 'polygon' Then
+        Begin
+            Pgn := Obj;
+            If Pgn.VerticesCount < 1 Then Exit;
+            P := Pgn.Vertex[1];
         End
         Else
             P := Obj.Location;
@@ -115227,6 +120746,14 @@ Var
     Ln : ISch_Line;
     Poly : ISch_Polyline;
     Arc : ISch_Arc;
+    Pgn : ISch_Polygon;
+    Rect : ISch_Rectangle;
+    Lbl : ISch_Label;
+    TF : ISch_TextFrame;
+    RR : ISch_RoundRectangle;
+    Ell : ISch_Ellipse;
+    ElArc : ISch_EllipticalArc;
+    Prm : ISch_Parameter;
     P : TLocation;
 Begin
     Result := '';
@@ -115277,6 +120804,148 @@ Begin
             Else If Field = 'radius' Then Result := RowsLen(Arc.Radius, 'coord')
             Else If Field = 'start_angle' Then Result := RowsAngle(Arc.StartAngle)
             Else If Field = 'end_angle' Then Result := RowsAngle(Arc.EndAngle);
+        End
+        Else If Kind = 'polygon' Then
+        Begin
+            Pgn := Obj;
+            If Field = 'width' Then Result := IntToStr(Pgn.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(Pgn.Color)
+            Else If Field = 'fill' Then Result := IntToStr(Pgn.AreaColor)
+            Else If Field = 'solid' Then Result := BoolToJsonStr(Pgn.IsSolid)
+            Else If Field = 'transparent' Then Result := BoolToJsonStr(Pgn.Transparent)
+            Else If Field = 'vertices' Then Result := RowsSGVertices(Pgn)
+            Else If Field = 'points' Then Result := IntToStr(Pgn.VerticesCount);
+        End
+        Else If Kind = 'rectangle' Then
+        Begin
+            Rect := Obj;
+            If Field = 'width' Then Result := IntToStr(Rect.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(Rect.Color)
+            Else If Field = 'fill' Then Result := IntToStr(Rect.AreaColor)
+            Else If Field = 'solid' Then Result := BoolToJsonStr(Rect.IsSolid)
+            Else If Field = 'transparent' Then Result := BoolToJsonStr(Rect.Transparent)
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := Rect.Location;
+                If Field = 'x1' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := Rect.Corner;
+                If Field = 'x2' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'text' Then
+        Begin
+            Lbl := Obj;
+            If Field = 'text' Then Result := Lbl.Text
+            Else If Field = 'font_id' Then Result := IntToStr(Lbl.FontId)
+            Else If Field = 'color' Then Result := IntToStr(Lbl.Color)
+            Else If Field = 'orientation' Then Result := IntToStr(Lbl.Orientation)
+            Else If Field = 'justification' Then Result := IntToStr(Lbl.Justification)
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := Lbl.Location;
+                If Field = 'x' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'frame' Then
+        Begin
+            TF := Obj;
+            If Field = 'text' Then Result := TF.Text
+            Else If Field = 'font_id' Then Result := IntToStr(TF.FontId)
+            Else If Field = 'width' Then Result := IntToStr(TF.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(TF.Color)
+            Else If Field = 'fill' Then Result := IntToStr(TF.AreaColor)
+            Else If Field = 'text_color' Then Result := IntToStr(TF.TextColor)
+            Else If Field = 'solid' Then Result := BoolToJsonStr(TF.IsSolid)
+            Else If Field = 'border' Then Result := BoolToJsonStr(TF.ShowBorder)
+            Else If Field = 'wrap' Then Result := BoolToJsonStr(TF.WordWrap)
+            Else If Field = 'clip' Then Result := BoolToJsonStr(TF.ClipToRect)
+            Else If Field = 'margin' Then Result := IntToStr(TF.TextMargin)
+            Else If Field = 'align' Then
+            Begin
+                If TF.Alignment = eHorizontalCentreAlign Then Result := 'center'
+                Else If TF.Alignment = eRightAlign Then Result := 'right'
+                Else Result := 'left';
+            End
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := TF.Location;
+                If Field = 'x1' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := TF.Corner;
+                If Field = 'x2' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'round_rectangle' Then
+        Begin
+            RR := Obj;
+            If Field = 'width' Then Result := IntToStr(RR.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(RR.Color)
+            Else If Field = 'fill' Then Result := IntToStr(RR.AreaColor)
+            Else If Field = 'solid' Then Result := BoolToJsonStr(RR.IsSolid)
+            Else If Field = 'corner_x' Then Result := RowsLen(RR.CornerXRadius, 'coord')
+            Else If Field = 'corner_y' Then Result := RowsLen(RR.CornerYRadius, 'coord')
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := RR.Location;
+                If Field = 'x1' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := RR.Corner;
+                If Field = 'x2' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'ellipse' Then
+        Begin
+            Ell := Obj;
+            If Field = 'width' Then Result := IntToStr(Ell.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(Ell.Color)
+            Else If Field = 'fill' Then Result := IntToStr(Ell.AreaColor)
+            Else If Field = 'solid' Then Result := BoolToJsonStr(Ell.IsSolid)
+            Else If Field = 'transparent' Then Result := BoolToJsonStr(Ell.Transparent)
+            Else If Field = 'radius' Then Result := RowsLen(Ell.Radius, 'coord')
+            Else If Field = 'radius_y' Then Result := RowsLen(Ell.SecondaryRadius, 'coord')
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := Ell.Location;
+                If Field = 'x' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'elliptical_arc' Then
+        Begin
+            ElArc := Obj;
+            If Field = 'width' Then Result := IntToStr(ElArc.LineWidth)
+            Else If Field = 'color' Then Result := IntToStr(ElArc.Color)
+            Else If Field = 'radius' Then Result := RowsLen(ElArc.Radius, 'coord')
+            Else If Field = 'radius_y' Then Result := RowsLen(ElArc.SecondaryRadius, 'coord')
+            Else If Field = 'start_angle' Then Result := RowsAngle(ElArc.StartAngle)
+            Else If Field = 'end_angle' Then Result := RowsAngle(ElArc.EndAngle)
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := ElArc.Location;
+                If Field = 'x' Then Result := IntToStr(P.X) Else Result := IntToStr(P.Y);
+            End;
+        End
+        Else If Kind = 'parameter' Then
+        Begin
+            Prm := Obj;
+            If Field = 'color' Then Result := IntToStr(Prm.Color)
+            Else If Field = 'name' Then Result := Prm.Name
+            Else If Field = 'text' Then Result := Prm.Text
+            Else If Field = 'hidden' Then Result := BoolToJsonStr(Prm.IsHidden);
+        End
+        Else If Kind = 'designator' Then
+        Begin
+            { a designator IS an ISch_Label (Library.pas reads its colour so) }
+            Lbl := Obj;
+            If Field = 'color' Then Result := IntToStr(Lbl.Color)
+            Else If Field = 'text' Then Result := Lbl.Text
+            Else If Field = 'hidden' Then Result := BoolToJsonStr(Lbl.IsHidden);
         End;
     Except
         Result := '';
@@ -115324,6 +120993,14 @@ Var
     Ln : ISch_Line;
     Poly : ISch_Polyline;
     Arc : ISch_Arc;
+    Pgn : ISch_Polygon;
+    Rect : ISch_Rectangle;
+    Lbl : ISch_Label;
+    TF : ISch_TextFrame;
+    RR : ISch_RoundRectangle;
+    Ell : ISch_Ellipse;
+    ElArc : ISch_EllipticalArc;
+    Prm : ISch_Parameter;
     P : TLocation;
     Xs, Ys : TStringList;
     I, N : Integer;
@@ -115450,6 +121127,372 @@ Begin
                 Arc.EndAngle := RowsAngleDeg(V);
                 Result := True;
             End;
+        End
+        Else If Kind = 'polygon' Then
+        Begin
+            Pgn := Obj;
+            If Field = 'width' Then
+            Begin
+                Pgn.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                Pgn.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'fill' Then
+            Begin
+                Pgn.AreaColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'solid' Then
+            Begin
+                Pgn.IsSolid := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'transparent' Then
+            Begin
+                Pgn.Transparent := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'vertices' Then
+            Begin
+                Xs := TStringList.Create;
+                Ys := TStringList.Create;
+                Try
+                    If Not RowsSGPoints(V, Xs, Ys) Then Exit;
+                    { an area needs three corners }
+                    If Xs.Count < 3 Then Exit;
+                    Pgn.VerticesCount := Xs.Count;
+                    For I := 1 To Xs.Count Do
+                        Pgn.Vertex[I] := Point(StrToInt(Xs.Strings[I - 1]),
+                            StrToInt(Ys.Strings[I - 1]));
+                    Result := Pgn.VerticesCount = Xs.Count;
+                Finally
+                    Xs.Free;
+                    Ys.Free;
+                End;
+            End;
+        End
+        Else If Kind = 'rectangle' Then
+        Begin
+            Rect := Obj;
+            If Field = 'width' Then
+            Begin
+                Rect.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                Rect.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'fill' Then
+            Begin
+                Rect.AreaColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'solid' Then
+            Begin
+                Rect.IsSolid := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'transparent' Then
+            Begin
+                Rect.Transparent := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := Rect.Location;
+                If Field = 'x1' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                Rect.Location := P;
+                Result := True;
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := Rect.Corner;
+                If Field = 'x2' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                Rect.Corner := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'text' Then
+        Begin
+            Lbl := Obj;
+            If Field = 'text' Then
+            Begin
+                Lbl.Text := Value;
+                Result := True;
+            End
+            Else If Field = 'font_id' Then
+            Begin
+                { font ids start at 1 and belong to this Altium session }
+                If RowsIntOr(V, 0) < 1 Then Exit;
+                Lbl.FontId := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                Lbl.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'orientation' Then
+            Begin
+                If (RowsIntOr(V, -1) < 0) Or (RowsIntOr(V, -1) > 3) Then Exit;
+                Lbl.Orientation := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'justification' Then
+            Begin
+                If (RowsIntOr(V, -1) < 0) Or (RowsIntOr(V, -1) > 8) Then Exit;
+                Lbl.Justification := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := Lbl.Location;
+                If Field = 'x' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                Lbl.Location := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'frame' Then
+        Begin
+            TF := Obj;
+            If Field = 'text' Then
+            Begin
+                TF.Text := Value;
+                Result := True;
+            End
+            Else If Field = 'font_id' Then
+            Begin
+                If RowsIntOr(V, 0) < 1 Then Exit;
+                TF.FontId := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'width' Then
+            Begin
+                TF.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                TF.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'fill' Then
+            Begin
+                TF.AreaColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'text_color' Then
+            Begin
+                TF.TextColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'solid' Then
+            Begin
+                TF.IsSolid := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'border' Then
+            Begin
+                TF.ShowBorder := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'wrap' Then
+            Begin
+                TF.WordWrap := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'clip' Then
+            Begin
+                TF.ClipToRect := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'margin' Then
+            Begin
+                If RowsIntOr(V, -1) < 0 Then Exit;
+                TF.TextMargin := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If Field = 'align' Then
+            Begin
+                If LowerCase(V) = 'center' Then TF.Alignment := eHorizontalCentreAlign
+                Else If LowerCase(V) = 'right' Then TF.Alignment := eRightAlign
+                Else If LowerCase(V) = 'left' Then TF.Alignment := eLeftAlign
+                Else Exit;
+                Result := True;
+            End
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := TF.Location;
+                If Field = 'x1' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                TF.Location := P;
+                Result := True;
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := TF.Corner;
+                If Field = 'x2' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                TF.Corner := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'round_rectangle' Then
+        Begin
+            RR := Obj;
+            If Field = 'width' Then
+            Begin
+                RR.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                RR.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'fill' Then
+            Begin
+                RR.AreaColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'solid' Then
+            Begin
+                RR.IsSolid := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'corner_x' Then
+            Begin
+                RR.CornerXRadius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If Field = 'corner_y' Then
+            Begin
+                RR.CornerYRadius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If (Field = 'x1') Or (Field = 'y1') Then
+            Begin
+                P := RR.Location;
+                If Field = 'x1' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                RR.Location := P;
+                Result := True;
+            End
+            Else If (Field = 'x2') Or (Field = 'y2') Then
+            Begin
+                P := RR.Corner;
+                If Field = 'x2' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                RR.Corner := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'ellipse' Then
+        Begin
+            Ell := Obj;
+            If Field = 'width' Then
+            Begin
+                Ell.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                Ell.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'fill' Then
+            Begin
+                Ell.AreaColor := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'solid' Then
+            Begin
+                Ell.IsSolid := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'transparent' Then
+            Begin
+                Ell.Transparent := LowerCase(V) = 'true';
+                Result := True;
+            End
+            Else If Field = 'radius' Then
+            Begin
+                Ell.Radius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If Field = 'radius_y' Then
+            Begin
+                Ell.SecondaryRadius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := Ell.Location;
+                If Field = 'x' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                Ell.Location := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'elliptical_arc' Then
+        Begin
+            ElArc := Obj;
+            If Field = 'width' Then
+            Begin
+                ElArc.LineWidth := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'color' Then
+            Begin
+                ElArc.Color := RowsIntOr(V, 0);
+                Result := True;
+            End
+            Else If Field = 'radius' Then
+            Begin
+                ElArc.Radius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If Field = 'radius_y' Then
+            Begin
+                ElArc.SecondaryRadius := RowsCoord(V, 'coord');
+                Result := True;
+            End
+            Else If Field = 'start_angle' Then
+            Begin
+                ElArc.StartAngle := RowsAngleDeg(V);
+                Result := True;
+            End
+            Else If Field = 'end_angle' Then
+            Begin
+                ElArc.EndAngle := RowsAngleDeg(V);
+                Result := True;
+            End
+            Else If (Field = 'x') Or (Field = 'y') Then
+            Begin
+                P := ElArc.Location;
+                If Field = 'x' Then P.X := RowsCoord(V, 'coord') Else P.Y := RowsCoord(V, 'coord');
+                ElArc.Location := P;
+                Result := True;
+            End;
+        End
+        Else If Kind = 'parameter' Then
+        Begin
+            Prm := Obj;
+            If Field = 'color' Then
+            Begin
+                Prm.Color := RowsIntOr(V, 0);
+                Result := True;
+            End;
+        End
+        Else If Kind = 'designator' Then
+        Begin
+            Lbl := Obj;
+            If Field = 'color' Then
+            Begin
+                Lbl.Color := RowsIntOr(V, 0);
+                Result := True;
+            End;
         End;
     Except
         Result := False;
@@ -115545,7 +121588,7 @@ Begin
     End;
     Units := 'coord';    { numbers are scaled integers (RowsCore) }
     OnSheet := Doc = 'sch';
-    ObjId := RowsSGObjectId(Kind);
+    ObjId := RowsSGKindId(Kind);
     Spec := RowsSGSpec(Doc, Kind);
     SymPattern := Trim(ExtractJsonValue(Params, 'symbol'));
     Offset := RowsIntOr(ExtractJsonValue(Params, 'offset'), 0);
@@ -115740,7 +121783,7 @@ Begin
     End;
     Units := 'coord';    { numbers are scaled integers (RowsCore) }
     OnSheet := Doc = 'sch';
-    ObjId := RowsSGObjectId(Kind);
+    ObjId := RowsSGKindId(Kind);
     Spec := RowsSGSpec(Doc, Kind);
     What := Kind;
 
@@ -115971,6 +122014,2964 @@ Begin
     Result := 'dev';
 End;
 
+{=== RowsCreate.pas ===}
+{ SPDX-License-Identifier: Apache-2.0                                   }
+{ Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>       }
+{ Copyright (c) 2026 Vincent Himpe <vincent.himpe@gmail.com>            }
+{..............................................................................}
+{ RowsCreate.pas - rows.create_rows and rows.delete_rows: the ONE rows unit   }
+{ that adds and removes objects. Compiles after the kinds it handles         }
+{ (RowsPadVia, RowsPcbLib, RowsSchLib) and before Rows.pas, which routes     }
+{ to it.                                                                      }
+{..............................................................................}
+{ rows.create_rows doc=pcblib kind=pad|via|track                               }
+{                                                                              }
+{ One new object per row, in ONE footprint (every row carries the same         }
+{ ?footprint). like=<id>: each is a copy of that object (same kind, same       }
+{ footprint) with the row's fields written over it -- a row of a pad cluster    }
+{ is then only x, y, name. like empty: each is a new default object, so the    }
+{ row carries everything. A row's id is the caller's own label; the reply      }
+{ pairs it with the new object's id. No modify messages (the objects are not   }
+{ placed while written) and no read-back: read the rows afterwards when the    }
+{ result matters. A via takes x and y here, a pad its layer, although a        }
+{ write_rows does not.                                                         }
+{ Measured (AD 26.12, 2026-11-30): 1000 copied pads                            }
+{ 1.1 s against 20 s through the pad creator.                                  }
+{..............................................................................}
+
+{ The kind's table with the fields only a create may set marked writable. }
+Function RowsCreateSpec(Kind : String) : String;
+Begin
+    Result := '';
+    If Kind = 'pad' Then
+        Result := StringReplace(RowsPcbLibPadSpec(0), '|layer:s:r', '|layer:s:w', -1)
+    Else If Kind = 'via' Then
+        Result := StringReplace(RowsPcbLibViaSpec(0), '|x:l:r|y:l:r', '|x:l:w|y:l:w', -1)
+    Else If Kind = 'track' Then
+        Result := RowsPcbLibTrackSpec(0)
+    Else If Kind = 'arc' Then
+        Result := RowsPcbLibArcSpec(0)
+    Else If Kind = 'text' Then
+        Result := RowsPcbLibTextSpec(0)
+    Else If Kind = 'region' Then
+        Result := RowsPcbLibRegionSpec(0);
+End;
+
+{ The object with that id among the footprint's objects of one kind, as an }
+{ UNPLACED COPY (the reference a group iterator hands out dies with it).   }
+Function RowsCreateCopyOf(Footprint : IPCB_LibComponent; ObjKind : Integer;
+    LikeId : String) : IPCB_Primitive;
+Var
+    GrpIter : IPCB_GroupIterator;
+    Prim : IPCB_Primitive;
+    Addr : String;
+Begin
+    Result := Nil;
+    GrpIter := Footprint.GroupIterator_Create;
+    Try
+        GrpIter.AddFilter_ObjectSet(MkSet(ObjKind));
+        Prim := GrpIter.FirstPCBObject;
+        While (Prim <> Nil) And (Result = Nil) Do
+        Begin
+            Addr := '';
+            Try Addr := IntToStr(Prim.I_ObjectAddress); Except End;
+            If Addr = LikeId Then Result := Prim.Replicate
+            Else Prim := GrpIter.NextPCBObject;
+        End;
+    Finally
+        Footprint.GroupIterator_Destroy(GrpIter);
+    End;
+End;
+
+{ A wire integer for the fast path: the exact character check, then the   }
+{ conversion. MEASURED (AD 26.12, 2026-11-30, 20000 rounds):                }
+{ RowsIntStr 97 us, StrToInt 43 us, StrToIntDef 188 us -- the "quick"       }
+{ StrToIntDef route tried first was the SLOWER one, so it is gone. Clean is }
+{ kept in the signature for the callers; it is not read.                    }
+Function RowsFastInt(V : String; Clean : Boolean; Var N : Integer) : Boolean;
+Begin
+    Result := RowsIntStr(V);
+    If Result Then N := StrToInt(V) Else N := 0;
+End;
+
+Function RowsPcbLibCreate(Kind : String; Params : String; RequestId : String) : String;
+Var
+    Spec, Units, LibPath, UsedPath, Problem, Code, FpName, LikeId, Notes, Keep : String;
+    Key, V, LastLayerS, GeomProblem : String;
+    PcbLib : IPCB_Library;
+    Footprint : IPCB_LibComponent;
+    Master, PrimNew : IPCB_Primitive;
+    PadNew : IPCB_Pad;
+    ViaNew : IPCB_Via;
+    TrackNew : IPCB_Track;
+    ArcNew : IPCB_Arc;
+    TxtNew : IPCB_Text;
+    Ids, Texts, Results : TStringList;
+    RS, RE, Keys, Vals, Types : TStringList;
+    XOrg, YOrg, K, S, E, F, ObjKind, Created, Failed : Integer;
+    W0, O1, O2, O3, O4, OName, OId, OFp, N1, N2, N3, N4 : Integer;
+    NRows, Last, I, KindNo : Integer;
+    Fast, PlainIds, Uniform, Eligible, Clean : Boolean;
+    Row0, VT, CRLF, IdsJ : String;
+    LibBoard : IPCB_Board;
+    LastLayer : TLayer;
+    Ok : Boolean;
+Begin
+    Units := 'coord';
+    Spec := RowsCreateSpec(Kind);
+    If Kind = 'pad' Then ObjKind := ePadObject
+    Else If Kind = 'via' Then ObjKind := eViaObject
+    Else If Kind = 'arc' Then ObjKind := eArcObject
+    Else If Kind = 'text' Then ObjKind := eTextObject
+    Else If Kind = 'region' Then ObjKind := eRegionObject
+    Else ObjKind := eTrackObject;
+    LikeId := Trim(ExtractJsonValue(Params, 'like'));
+
+    Ids := TStringList.Create;
+    Texts := TStringList.Create;
+    Results := TStringList.Create;
+    RS := TStringList.Create;
+    RE := TStringList.Create;
+    Keys := TStringList.Create;
+    Vals := TStringList.Create;
+    Types := TStringList.Create;
+    Try
+        Problem := RowsTakeRows(Spec, Params, 'footprint',
+            Ids, Texts, RS, RE, Keys, Vals, Types, Code);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, Code, Problem);
+            Exit;
+        End;
+        { THE PLAN, once for the table. Uniform = every row has the first row's }
+        { fields in the first row's order: the key list is then that row's keys }
+        { repeated, which ONE native replace tells (a walk of the rows cost     }
+        { 0.33 s a thousand). The columns are found on that first row. Eligible }
+        { = every written field only places the object (a pad also its name     }
+        { and rotation): what a pad cluster, a via field or a row of lines is.  }
+        CRLF := Chr(13) + Chr(10);
+        NRows := Ids.Count;
+        W0 := StrToInt(RE.Strings[0]) - StrToInt(RS.Strings[0]);
+        KindNo := 3;
+        If Kind = 'pad' Then KindNo := 1
+        Else If Kind = 'via' Then KindNo := 2
+        Else If Kind = 'arc' Then KindNo := 4
+        Else If Kind = 'text' Then KindNo := 5
+        Else If Kind = 'region' Then KindNo := 6;
+        O1 := -1;  O2 := -1;  O3 := -1;  O4 := -1;  OName := -1;  OId := -1;  OFp := -1;
+        Uniform := (W0 > 0) And (Keys.Count = NRows * W0);
+        Eligible := True;
+        Row0 := '';
+        If Uniform Then
+            For F := 0 To W0 - 1 Do
+            Begin
+                Key := Keys.Strings[F];
+                Row0 := Row0 + Key + CRLF;
+                If Key = 'id' Then OId := F
+                Else If Key = '?footprint' Then OFp := F
+                Else If Copy(Key, 1, 1) = '?' Then Eligible := False
+                Else If KindNo = 1 Then
+                Begin
+                    If Key = 'x' Then O1 := F
+                    Else If Key = 'y' Then O2 := F
+                    Else If Key = 'rotation' Then O3 := F
+                    Else If Key = 'name' Then OName := F
+                    Else Eligible := False;
+                End
+                Else If KindNo = 2 Then
+                Begin
+                    If Key = 'x' Then O1 := F
+                    Else If Key = 'y' Then O2 := F
+                    Else Eligible := False;
+                End
+                Else If KindNo = 3 Then
+                Begin
+                    If Key = 'x1' Then O1 := F
+                    Else If Key = 'y1' Then O2 := F
+                    Else If Key = 'x2' Then O3 := F
+                    Else If Key = 'y2' Then O4 := F
+                    Else Eligible := False;
+                End
+                { arcs and texts take the general writers }
+                Else Eligible := False;
+            End;
+        If Uniform Then
+            Uniform := (OId >= 0) And (StringReplace(Keys.Text, Row0, '', -1) = '');
+        VT := CRLF + Vals.Text;
+        Clean := (Pos('$', VT) = 0) And (Pos('+', VT) = 0) And (Pos('0x', VT) = 0)
+            And (Pos('0X', VT) = 0) And (Pos('-x', VT) = 0) And (Pos('-X', VT) = 0)
+            And (Pos(CRLF + 'x', VT) = 0) And (Pos(CRLF + 'X', VT) = 0)
+            And (Pos(CRLF + ' ', VT) = 0);
+        { labels with nothing to escape go into the reply as they are }
+        PlainIds := (Pos('"', Ids.Text) = 0) And (Pos('\', Ids.Text) = 0);
+
+        { one footprint a call, named by every row }
+        FpName := '';
+        If Uniform And (OFp >= 0) Then
+        Begin
+            FpName := Vals.Strings[OFp];
+            I := 0;
+            While (I < NRows) And (Vals.Strings[I * W0 + OFp] = FpName) Do Inc(I);
+            If (I < NRows) Or (FpName = '') Then
+            Begin
+                If I >= NRows Then I := 0;
+                Result := BuildErrorResponse(RequestId, 'BAD_ROWS',
+                    'every row needs the same ?footprint= (row ' + Vals.Strings[I * W0 + OId]
+                    + ' has "' + Vals.Strings[I * W0 + OFp] + '", the first "' + FpName
+                    + '"); nothing was created');
+                Exit;
+            End;
+        End
+        Else
+        For K := 0 To Ids.Count - 1 Do
+        Begin
+            V := RowsFlatValue(Keys, Vals, StrToInt(RS.Strings[K]),
+                StrToInt(RE.Strings[K]), '?footprint');
+            If K = 0 Then FpName := V;
+            If (V = '') Or (V <> FpName) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'BAD_ROWS',
+                    'every row needs the same ?footprint= (row ' + Ids.Strings[K]
+                    + ' has "' + V + '", the first "' + FpName + '"); nothing was created');
+                Exit;
+            End;
+        End;
+        RowsProfMark('plan');
+
+        LibPath := ExtractJsonValue(Params, 'library_path');
+        PcbLib := RowsOpenPcbLib(LibPath, UsedPath, Problem);
+        If PcbLib = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_PCBLIB', Problem);
+            Exit;
+        End;
+        RowsProfMark('open');
+        Footprint := PcbLibTarget(PcbLib, FpName, Problem);
+        If Footprint = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_FOOTPRINT',
+                Problem + '; nothing was created');
+            Exit;
+        End;
+        XOrg := 0;  YOrg := 0;
+        Try XOrg := Footprint.X; Except End;
+        Try YOrg := Footprint.Y; Except End;
+
+        { The master every row is copied from: the object named, else a new }
+        { default one. It is used itself for the last row.                  }
+        Master := Nil;
+        If LikeId <> '' Then
+        Begin
+            Master := RowsCreateCopyOf(Footprint, ObjKind, LikeId);
+            If Master = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'ROWS_REFUSED',
+                    'like=' + LikeId + ': no ' + Kind + ' with that id in ' + FpName
+                    + '; nothing was created; read the ' + Kind + 's again');
+                Exit;
+            End;
+        End
+        Else
+            Master := PCBServer.PCBObjectFactory(ObjKind, eNoDimension, eCreate_Default);
+        RowsProfMark('find');
+
+        { Every row checked against the document before the first object: a }
+        { layer that resolves, a via whose hole fits its size. A fast table  }
+        { carries neither a layer nor a size.                                }
+        Fast := Uniform And Eligible And (LikeId <> '');
+        Notes := '';
+        LastLayerS := Chr(1);
+        LastLayer := eNoLayer;
+        If Not Fast Then
+        For K := 0 To Ids.Count - 1 Do
+        Begin
+            S := StrToInt(RS.Strings[K]);
+            E := StrToInt(RE.Strings[K]);
+            V := RowsFlatValue(Keys, Vals, S, E, 'layer');
+            If V <> '' Then
+            Begin
+                If V <> LastLayerS Then
+                Begin
+                    LastLayerS := V;
+                    LastLayer := ResolveLayerId(PcbLib.Board, V);
+                End;
+                If LastLayer = eNoLayer Then
+                    Notes := Notes + 'row ' + Ids.Strings[K] + ': no layer named "' + V + '";';
+            End
+            Else If (LikeId = '') And (Kind <> 'via') Then
+                Notes := Notes + 'row ' + Ids.Strings[K] + ': a new ' + Kind + ' needs layer=;';
+            If (Kind = 'region') And (LikeId = '') Then
+            Begin
+                V := RowsFlatValue(Keys, Vals, S, E, 'outline');
+                If V = '' Then
+                    Notes := Notes + 'row ' + Ids.Strings[K] + ': a new region needs outline=;'
+                Else If Not RowsOutlineOk(V) Then
+                    Notes := Notes + 'row ' + Ids.Strings[K] + ': outline is not three or more vertices x,y or x,y,sweep;';
+            End;
+            If Kind = 'via' Then
+            Begin
+                ViaNew := Master;
+                GeomProblem := RowsPVViaGeomProblem(ViaNew,
+                    RowsFlatValue(Keys, Vals, S, E, 'hole'),
+                    RowsFlatValue(Keys, Vals, S, E, 'size'), Units);
+                If GeomProblem <> '' Then
+                    Notes := Notes + 'row ' + Ids.Strings[K] + ': ' + GeomProblem + ';';
+            End;
+        End;
+        If Notes <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'ROWS_REFUSED',
+                Notes + ' nothing was created');
+            Exit;
+        End;
+
+
+
+        Created := 0;
+        Failed := 0;
+        LastLayerS := Chr(1);
+        LastLayer := eNoLayer;
+        PcbBeginEdit(0);
+        Try
+            If Fast Then
+            Begin
+                { THE FAST PATH: the rows in table order, row I at cell I * W0; }
+                { a row costs its copy, its property writes and its filing.     }
+                { The filing is written out here with the library's board in a }
+                { local (AttachToCurrentFootprint asks the library for it twice  }
+                { an object), and the reply takes the new ids as one list in the  }
+                { order the rows came, not an object a row: a bare copy of a      }
+                { pad is 0.8 ms and this loop took 1.5 with both.                 }
+                Last := NRows - 1;
+                LibBoard := PcbLib.Board;
+                For I := 0 To Last Do
+                Begin
+                    S := I * W0;
+                    Ok := True;
+                    V := '';
+                    Try
+                        If I = Last Then PrimNew := Master
+                        Else PrimNew := Master.Replicate;
+                        If O1 >= 0 Then Ok := RowsFastInt(Vals.Strings[S + O1], Clean, N1);
+                        If Ok And (O2 >= 0) Then Ok := RowsFastInt(Vals.Strings[S + O2], Clean, N2);
+                        If Ok And (O3 >= 0) Then Ok := RowsFastInt(Vals.Strings[S + O3], Clean, N3);
+                        If Ok And (O4 >= 0) Then Ok := RowsFastInt(Vals.Strings[S + O4], Clean, N4);
+                        If Ok Then
+                        Begin
+                            If KindNo = 1 Then
+                            Begin
+                                PadNew := PrimNew;
+                                If O3 >= 0 Then PadNew.Rotation := N3 / 10000.0;
+                                If O1 >= 0 Then PadNew.X := XOrg + N1;
+                                If O2 >= 0 Then PadNew.Y := YOrg + N2;
+                                If OName >= 0 Then PadNew.Name := Vals.Strings[S + OName];
+                            End
+                            Else If KindNo = 2 Then
+                            Begin
+                                ViaNew := PrimNew;
+                                If O1 >= 0 Then ViaNew.X := XOrg + N1;
+                                If O2 >= 0 Then ViaNew.Y := YOrg + N2;
+                            End
+                            Else
+                            Begin
+                                TrackNew := PrimNew;
+                                If O1 >= 0 Then TrackNew.X1 := XOrg + N1;
+                                If O2 >= 0 Then TrackNew.Y1 := YOrg + N2;
+                                If O3 >= 0 Then TrackNew.X2 := XOrg + N3;
+                                If O4 >= 0 Then TrackNew.Y2 := YOrg + N4;
+                            End;
+                            { footprint and library board; only the board is told }
+                            Footprint.AddPCBObject(PrimNew);
+                            LibBoard.AddPCBObject(PrimNew);
+                            PCBServer.SendMessageToRobots(LibBoard.I_ObjectAddress,
+                                c_Broadcast, PCBM_BoardRegisteration, PrimNew.I_ObjectAddress);
+                            V := IntToStr(PrimNew.I_ObjectAddress);
+                        End;
+                    Except
+                        Ok := False;
+                    End;
+                    If Ok Then
+                    Begin
+                        Inc(Created);
+                        Results.Add(V);
+                    End
+                    Else
+                    Begin
+                        Inc(Failed);
+                        Notes := Notes + 'row ' + Vals.Strings[S + OId] + ': not created (a value is not a whole number, or Altium refused it);';
+                        Results.Add('-');
+                    End;
+                End;
+            End
+            Else
+            For K := 0 To Ids.Count - 1 Do
+            Begin
+                S := StrToInt(RS.Strings[K]);
+                E := StrToInt(RE.Strings[K]);
+                If K = Ids.Count - 1 Then PrimNew := Master
+                Else PrimNew := Master.Replicate;
+                Ok := PrimNew <> Nil;
+                If Ok Then
+                Begin
+                    { the fields a write takes: not the label, not the guard }
+                    Keep := '';
+                    For F := S To E - 1 Do
+                        If RowsFlatWrites(Keys, F) Then Keep := Keep + '1'
+                        Else Keep := Keep + '0';
+                    V := RowsFlatValue(Keys, Vals, S, E, 'layer');
+                    If (V <> '') And (V <> LastLayerS) Then
+                    Begin
+                        LastLayerS := V;
+                        LastLayer := ResolveLayerId(PcbLib.Board, V);
+                    End;
+                    Try
+                        If Kind = 'pad' Then
+                        Begin
+                            PadNew := PrimNew;
+                            If V <> '' Then PadNew.Layer := LastLayer;
+                            Ok := RowsPVPadApply(PadNew, Keys, Vals, S, E, Keep, XOrg, YOrg,
+                                True, Notes, False);
+                        End
+                        Else If Kind = 'via' Then
+                        Begin
+                            ViaNew := PrimNew;
+                            Ok := RowsPVViaApply(ViaNew, Keys, Vals, S, E, Keep, Units,
+                                Ids.Strings[K], Notes, False);
+                            V := RowsFlatValue(Keys, Vals, S, E, 'x');
+                            If V <> '' Then ViaNew.X := XOrg + RowsCoord(V, Units);
+                            V := RowsFlatValue(Keys, Vals, S, E, 'y');
+                            If V <> '' Then ViaNew.Y := YOrg + RowsCoord(V, Units);
+                        End
+                        Else If Kind = 'arc' Then
+                        Begin
+                            ArcNew := PrimNew;
+                            For F := S To E - 1 Do
+                                If RowsFlatWrites(Keys, F) Then
+                                Begin
+                                    Key := Keys.Strings[F];
+                                    If Not RowsPcbLibArcSet(ArcNew, Key, Vals.Strings[F],
+                                        XOrg, YOrg, Units, LastLayer) Then
+                                    Begin
+                                        Ok := False;
+                                        Notes := Notes + 'row ' + Ids.Strings[K] + ': ' + Key
+                                            + ' was not written;';
+                                    End;
+                                End;
+                        End
+                        Else If Kind = 'text' Then
+                        Begin
+                            TxtNew := PrimNew;
+                            For F := S To E - 1 Do
+                                If RowsFlatWrites(Keys, F) Then
+                                Begin
+                                    Key := Keys.Strings[F];
+                                    If Not RowsPcbLibTextSet(TxtNew, Key, Vals.Strings[F],
+                                        XOrg, YOrg, Units, LastLayer) Then
+                                    Begin
+                                        Ok := False;
+                                        Notes := Notes + 'row ' + Ids.Strings[K] + ': ' + Key
+                                            + ' was not written;';
+                                    End;
+                                End;
+                        End
+                        Else If Kind = 'region' Then
+                        Begin
+                            For F := S To E - 1 Do
+                                If RowsFlatWrites(Keys, F) Then
+                                Begin
+                                    Key := Keys.Strings[F];
+                                    If Not RowsPcbLibMoreSet(PrimNew, 'region', Key, Vals.Strings[F],
+                                        XOrg, YOrg, Units, LastLayer) Then
+                                    Begin
+                                        Ok := False;
+                                        Notes := Notes + 'row ' + Ids.Strings[K] + ': ' + Key
+                                            + ' was not written;';
+                                    End;
+                                End;
+                        End
+                        Else
+                        Begin
+                            TrackNew := PrimNew;
+                            For F := S To E - 1 Do
+                                If RowsFlatWrites(Keys, F) Then
+                                Begin
+                                    Key := Keys.Strings[F];
+                                    If Not RowsPcbLibTrackSet(TrackNew, Key, Vals.Strings[F],
+                                        XOrg, YOrg, Units, LastLayer) Then Ok := False;
+                                End;
+                        End;
+                        AttachToCurrentFootprint(PcbLib, Footprint, PrimNew);
+                    Except
+                        Ok := False;
+                    End;
+                End;
+                If Ok Then Inc(Created) Else Inc(Failed);
+                V := '';
+                If PrimNew <> Nil Then
+                    Try V := IntToStr(PrimNew.I_ObjectAddress); Except End;
+                If PlainIds And Ok Then
+                    Results.Add('{"row":"' + Ids.Strings[K] + '","id":"' + V + '","ok":true}')
+                Else
+                    Results.Add('{"row":"' + EscapeJsonString(Ids.Strings[K]) + '","id":"' + V
+                        + '","ok":' + BoolToJsonStr(Ok) + '}');
+            End;
+        Finally
+            PcbEndEdit(0);
+        End;
+        RowsProfMark('create');
+        SettleCurrentFootprint(0);
+        Try PcbLib.Board.ViewManager_FullUpdate; Except End;
+        MarkDocDirtyByPath(UsedPath);
+        RowsProfMark('settle');
+
+        { fast: "ids", one text per row in the order the rows came ('-' = not }
+        { created) and no "results"; else "results", one object a row.       }
+        IdsJ := '';
+        If Fast Then
+        Begin
+            IdsJ := '"' + StringReplace(Results.Text, CRLF, '","', -1);
+            IdsJ := Copy(IdsJ, 1, Length(IdsJ) - 2);
+            Results.Text := '';
+        End;
+        Result := BuildSuccessResponse(RequestId,
+            '{"doc":"pcblib","kind":"' + Kind + '"'
+            + ',"footprint":"' + EscapeJsonString(FpName) + '"'
+            + ',"like":"' + EscapeJsonString(LikeId) + '"'
+            + ',"rows":' + IntToStr(Ids.Count)
+            + ',"created":' + IntToStr(Created)
+            + ',"failed":' + IntToStr(Failed)
+            + ',"fast":' + BoolToJsonStr(Fast)
+            + ',"results":[' + RowsJoin(Results) + ']'
+            + ',"ids":[' + IdsJ + ']'
+            + ',"note":"' + EscapeJsonString(Notes) + '"'
+            + RowsProfJson(0) + '}');
+    Finally
+        Ids.Free;  Texts.Free;  Results.Free;
+        RS.Free;  RE.Free;  Keys.Free;  Vals.Free;  Types.Free;
+    End;
+End;
+
+{..............................................................................}
+{ rows.create_rows / rows.delete_rows doc=schlib kind=pin                      }
+{                                                                              }
+{ A symbol's pins are made in bulk and removed in bulk: a symbol generator      }
+{ erases what is there and sends the new set. ONE symbol a call, named by      }
+{ every row's ?symbol (create) or by symbol= (delete), found by a walk of the  }
+{ library, never by a by-name lookup (RowsSchLib.pas says why).                }
+{                                                                              }
+{ create: like=<pin id> = every row a copy of that pin with the row's fields   }
+{ over it; empty = a new default pin. A row may carry part and mode (0 = every }
+{ part / the normal mode); a row without them takes the call's part= / mode=   }
+{ (default 1 / 0). functions_from=description gives every pin whose row has   }
+{ no functions the function list its description spells ("A/B/C").            }
+{ Each pin goes in by the bridge's own route (AddLibSymbolPrim: through the    }
+{ library for the symbol on screen, through the component otherwise).          }
+{ A new pin's id is its place in the symbol's walk: read the pins afterwards.  }
+{                                                                              }
+{ delete: every pin of the symbol that part= / mode= / where= select (all      }
+{ three optional: none = every pin). Taken out of the component first; what    }
+{ is still there after that is taken out of the library (a shown symbol's      }
+{ drawn children belong to the library: measured on parameters, AD 25.8).      }
+{ The reply counts what a fresh walk no longer finds.                          }
+{..............................................................................}
+
+{ The pin table as a create sees it: part and mode may be given. }
+Function RowsSchLibPinCreateSpec(Dummy : Integer) : String;
+Begin
+    Result := StringReplace(RowsSchLibPinSpec(0), '|part:i:r|mode:i:r',
+        '|part:i:w|mode:i:w', -1);
+End;
+
+{ The one symbol of that exact name (case ignored), by a walk; Nil and a }
+{ Problem when there is none. SymPos gets its walk position.             }
+Function RowsCreateSymbol(SchLib : ISch_Lib; SymName : String; Var SymPos : String;
+    Var Problem : String) : ISch_Component;
+Var
+    SymKeys, Addrs, Names : TStringList;
+Begin
+    Result := Nil;
+    Problem := '';
+    SymPos := '';
+    SymKeys := TStringList.Create;
+    Addrs := TStringList.Create;
+    Names := TStringList.Create;
+    Try
+        SymKeys.Add(UpperCase(SymName));
+        SymPos := RowsSchLibSymbols(SchLib, '', True, SymKeys, Addrs, Names);
+        SymPos := '';
+        If Addrs.Count = 0 Then
+        Begin
+            Problem := 'no symbol named "' + SymName + '" in this library';
+            Exit;
+        End;
+        SymPos := Addrs.Strings[0];
+        Result := RowsSchLibSymbolAt(SchLib, SymPos);
+        If Result = Nil Then Problem := 'the symbol "' + SymName + '" could not be fetched';
+    Finally
+        SymKeys.Free;  Addrs.Free;  Names.Free;
+    End;
+End;
+
+{ The pin with that id ("symbol place:pin place") as an UNPLACED COPY; Nil }
+{ when there is none.                                                      }
+Function RowsCreatePinCopy(SchLib : ISch_Lib; PinId : String) : ISch_Pin;
+Var
+    Comp : ISch_Component;
+    PinIter : ISch_Iterator;
+    Pin : ISch_Pin;
+    P, Want, N : Integer;
+Begin
+    Result := Nil;
+    P := Pos(':', PinId);
+    If P < 2 Then Exit;
+    Want := RowsIntOr(Copy(PinId, P + 1, Length(PinId)), 0);
+    If Want < 1 Then Exit;
+    Comp := RowsSchLibSymbolAt(SchLib, Copy(PinId, 1, P - 1));
+    If Comp = Nil Then Exit;
+    PinIter := Comp.SchIterator_Create;
+    Try
+        PinIter.AddFilter_ObjectSet(MkSet(ePin));
+        N := 0;
+        Pin := PinIter.FirstSchObject;
+        While (Pin <> Nil) And (Result = Nil) Do
+        Begin
+            Inc(N);
+            If N = Want Then Result := Pin.Replicate
+            Else Pin := PinIter.NextSchObject;
+        End;
+    Finally
+        Comp.SchIterator_Destroy(PinIter);
+    End;
+End;
+
+Function RowsSchLibPinCreate(Params : String; RequestId : String) : String;
+Var
+    Spec, Units, LibPath, Problem, Code, SymName, SymPos, LikeId, Notes : String;
+    Key, V, Row0, CRLF, FuncFrom, Desc : String;
+    SchLib : ISch_Lib;
+    Comp : ISch_Component;
+    Master, PinNew : ISch_Pin;
+    Ids, Texts, SymNames, Writes : TStringList;
+    RS, RE, Keys, Vals, Types : TStringList;
+    K, S, E, F, I, W0, NRows, Last, Created, Failed : Integer;
+    DefPart, DefMode, RowPart, RowMode, N1, N2 : Integer;
+    OX, OY, ODes, OName, OId : Integer;
+    Uni, MoreGuards, Fast, Eligible, Ok, HasFunc : Boolean;
+Begin
+    Units := 'coord';
+    Spec := RowsSchLibPinCreateSpec(0);
+    LikeId := Trim(ExtractJsonValue(Params, 'like'));
+    FuncFrom := LowerCase(Trim(ExtractJsonValue(Params, 'functions_from')));
+    If (FuncFrom <> '') And (FuncFrom <> 'description') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'functions_from is description or left out, not ' + FuncFrom
+            + '; nothing was created');
+        Exit;
+    End;
+    DefPart := RowsIntOr(Trim(ExtractJsonValue(Params, 'part')), 1);
+    DefMode := RowsIntOr(Trim(ExtractJsonValue(Params, 'mode')), 0);
+    If (DefPart < 0) Or (DefMode < 0) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'part and mode are 0 or more; nothing was created');
+        Exit;
+    End;
+
+    Ids := TStringList.Create;
+    Texts := TStringList.Create;
+    SymNames := TStringList.Create;
+    RS := TStringList.Create;
+    RE := TStringList.Create;
+    Keys := TStringList.Create;
+    Vals := TStringList.Create;
+    Types := TStringList.Create;
+    Try
+        Problem := RowsTakeRows(Spec, Params, 'symbol',
+            Ids, Texts, RS, RE, Keys, Vals, Types, Code);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, Code, Problem);
+            Exit;
+        End;
+        NRows := Ids.Count;
+        Uni := RowsGuardNames(RS, RE, Keys, Vals, NRows, '?symbol', SymNames, MoreGuards, W0);
+        If Not Uni Then
+            For K := 0 To NRows - 1 Do
+            Begin
+                V := RowsFlatValue(Keys, Vals, StrToInt(RS.Strings[K]),
+                    StrToInt(RE.Strings[K]), '?symbol');
+                If SymNames.IndexOf(V) < 0 Then SymNames.Add(V);
+            End;
+        If (SymNames.Count <> 1) Or (Trim(SymNames.Strings[0]) = '') Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_ROWS',
+                'every row needs the same ?symbol= (one symbol a call; these rows name '
+                + IntToStr(SymNames.Count) + '); nothing was created');
+            Exit;
+        End;
+        SymName := SymNames.Strings[0];
+
+        { THE FAST PATH: copies that only take a place, a designator and a  }
+        { name, every row of one shape -- a pin column. Columns found once. }
+        CRLF := Chr(13) + Chr(10);
+        OX := -1;  OY := -1;  ODes := -1;  OName := -1;  OId := -1;
+        Eligible := Uni And (Not MoreGuards) And (LikeId <> '') And (FuncFrom = '');
+        If Eligible Then
+            For F := 0 To W0 - 1 Do
+            Begin
+                Key := Keys.Strings[F];
+                If Key = 'id' Then OId := F
+                Else If Key = 'x' Then OX := F
+                Else If Key = 'y' Then OY := F
+                Else If Key = 'designator' Then ODes := F
+                Else If Key = 'name' Then OName := F
+                Else If Key <> '?symbol' Then Eligible := False;
+            End;
+        Fast := Eligible And (OId >= 0);
+        RowsProfMark('plan');
+
+        LibPath := ExtractJsonValue(Params, 'library_path');
+        SchLib := FocusSchLib(LibPath);
+        If SchLib = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_SCHLIB',
+                'No schematic library is active and library_path did not resolve');
+            Exit;
+        End;
+        Comp := RowsCreateSymbol(SchLib, SymName, SymPos, Problem);
+        If Comp = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_SYMBOL',
+                Problem + '; nothing was created');
+            Exit;
+        End;
+        Master := Nil;
+        If LikeId <> '' Then
+        Begin
+            Master := RowsCreatePinCopy(SchLib, LikeId);
+            If Master = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'ROWS_REFUSED',
+                    'like=' + LikeId + ': no pin with that id; nothing was created; '
+                    + 'read the pins again');
+                Exit;
+            End;
+        End
+        Else
+            Master := SchServer.SchObjectFactory(ePin, eCreate_Default);
+        RowsProfMark('find');
+
+        Created := 0;
+        Failed := 0;
+        Notes := '';
+        Last := NRows - 1;
+        SchBeginEdit(SchLib, '');
+        Try
+            If Fast Then
+            Begin
+                For I := 0 To Last Do
+                Begin
+                    S := I * W0;
+                    Ok := True;
+                    Try
+                        If I = Last Then PinNew := Master
+                        Else PinNew := Master.Replicate;
+                        N1 := 0;  N2 := 0;
+                        If OX >= 0 Then Ok := RowsFastInt(Vals.Strings[S + OX], True, N1);
+                        If Ok And (OY >= 0) Then Ok := RowsFastInt(Vals.Strings[S + OY], True, N2);
+                        If Ok Then
+                        Begin
+                            PinNew.OwnerPartId := DefPart;
+                            PinNew.OwnerPartDisplayMode := DefMode;
+                            If (OX >= 0) And (OY >= 0) Then PinNew.Location := Point(N1, N2);
+                            If ODes >= 0 Then PinNew.Designator := Vals.Strings[S + ODes];
+                            If OName >= 0 Then PinNew.Name := Vals.Strings[S + OName];
+                            AddLibSymbolPrim(SchLib, Comp, PinNew);
+                        End;
+                    Except
+                        Ok := False;
+                    End;
+                    If Ok Then Inc(Created)
+                    Else
+                    Begin
+                        Inc(Failed);
+                        Notes := Notes + 'row ' + Vals.Strings[S + OId] + ': not created;';
+                    End;
+                End;
+            End
+            Else
+            For K := 0 To Last Do
+            Begin
+                S := StrToInt(RS.Strings[K]);
+                E := StrToInt(RE.Strings[K]);
+                Ok := True;
+                Try
+                    If K = Last Then PinNew := Master
+                    Else PinNew := Master.Replicate;
+                    RowPart := DefPart;
+                    RowMode := DefMode;
+                    HasFunc := False;
+                    Desc := '';
+                    Writes := RowsSchLibPinOrder(Keys, S, E);
+                    Try
+                        For I := 0 To Writes.Count - 1 Do
+                        Begin
+                            F := StrToInt(Writes.Strings[I]);
+                            Key := Keys.Strings[F];
+                            V := Vals.Strings[F];
+                            If Key = 'part' Then RowPart := RowsIntOr(V, DefPart)
+                            Else If Key = 'mode' Then RowMode := RowsIntOr(V, DefMode)
+                            Else
+                            Begin
+                                If Key = 'functions' Then HasFunc := True;
+                                If Key = 'description' Then Desc := V;
+                                If Not RowsSchLibPinSet(PinNew, Key, V, Units) Then
+                                Begin
+                                    Ok := False;
+                                    Notes := Notes + 'row ' + Ids.Strings[K] + ': ' + Key
+                                        + ' was not written;';
+                                End;
+                            End;
+                        End;
+                    Finally
+                        Writes.Free;
+                    End;
+                    { the function list a description spells, when the row gave none }
+                    If (FuncFrom = 'description') And (Not HasFunc) And (Pos('/', Desc) > 0) Then
+                        If Not RowsSchLibPinSet(PinNew, 'functions', Desc, Units) Then
+                        Begin
+                            Ok := False;
+                            Notes := Notes + 'row ' + Ids.Strings[K]
+                                + ': the functions were not written;';
+                        End;
+                    PinNew.OwnerPartId := RowPart;
+                    PinNew.OwnerPartDisplayMode := RowMode;
+                    AddLibSymbolPrim(SchLib, Comp, PinNew);
+                Except
+                    Ok := False;
+                    Notes := Notes + 'row ' + Ids.Strings[K] + ': raised;';
+                End;
+                If Ok Then Inc(Created) Else Inc(Failed);
+            End;
+        Finally
+            SchEndEdit(SchLib, 'Edit');
+        End;
+        RowsProfMark('create');
+        Try SchLib.GraphicallyInvalidate; Except End;
+        MarkLibDirty(SchLib);
+        RowsProfMark('settle');
+
+        Result := BuildSuccessResponse(RequestId,
+            '{"doc":"schlib","kind":"pin"'
+            + ',"symbol":"' + EscapeJsonString(SymName) + '"'
+            + ',"like":"' + EscapeJsonString(LikeId) + '"'
+            + ',"rows":' + IntToStr(NRows)
+            + ',"created":' + IntToStr(Created)
+            + ',"failed":' + IntToStr(Failed)
+            + ',"fast":' + BoolToJsonStr(Fast)
+            + ',"results":[],"ids":[]'
+            + ',"note":"' + EscapeJsonString(Notes) + '"'
+            + RowsProfJson(0) + '}');
+    Finally
+        Ids.Free;  Texts.Free;  SymNames.Free;
+        RS.Free;  RE.Free;  Keys.Free;  Vals.Free;  Types.Free;
+    End;
+End;
+
+{ The pins of a symbol that part / mode / the conditions select, into Found }
+{ (a new list every call, never freed: it holds Altium's objects). WantPart }
+{ / WantMode -1 = any. Returns how many.                                    }
+Function RowsCreatePinsOf(Comp : ISch_Component; SymName : String; WantPart : Integer;
+    WantMode : Integer; CF : TStringList; CO : TStringList; CV : TStringList;
+    CT : TStringList; NConds : Integer; Var Found : TInterfaceList) : Integer;
+Var
+    PinIter : ISch_Iterator;
+    Pin : ISch_Pin;
+    Keep : Boolean;
+    I : Integer;
+    Have : String;
+Begin
+    Found := TInterfaceList.Create;
+    PinIter := Comp.SchIterator_Create;
+    Try
+        PinIter.AddFilter_ObjectSet(MkSet(ePin));
+        Pin := PinIter.FirstSchObject;
+        While Pin <> Nil Do
+        Begin
+            Keep := True;
+            If WantPart >= 0 Then Keep := Pin.OwnerPartId = WantPart;
+            If Keep And (WantMode >= 0) Then Keep := Pin.OwnerPartDisplayMode = WantMode;
+            I := 0;
+            While Keep And (I < NConds) Do
+            Begin
+                Have := RowsSchLibPinGet(Pin, RowsCol(CF, I), '', SymName, 'coord');
+                Keep := RowsCondHolds(RowsCol(CT, I), Have, RowsCol(CO, I), RowsCol(CV, I));
+                Inc(I);
+            End;
+            If Keep Then Found.Add(Pin);
+            Pin := PinIter.NextSchObject;
+        End;
+    Finally
+        Comp.SchIterator_Destroy(PinIter);
+    End;
+    Result := Found.Count;
+End;
+
+Function RowsSchLibPinDelete(Params : String; RequestId : String) : String;
+Var
+    LibPath, Problem, SymName, SymPos, PartS, ModeS, Route : String;
+    SchLib : ISch_Lib;
+    Comp : ISch_Component;
+    Found : TInterfaceList;
+    Pin : ISch_Pin;
+    Conds, CF, CO, CV, CT : TStringList;
+    WantPart, WantMode, Before, Remain, J, NConds : Integer;
+Begin
+    SymName := Trim(ExtractJsonValue(Params, 'symbol'));
+    If SymName = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'symbol (the exact name) is required; nothing was removed');
+        Exit;
+    End;
+    PartS := Trim(ExtractJsonValue(Params, 'part'));
+    ModeS := Trim(ExtractJsonValue(Params, 'mode'));
+    If ((PartS <> '') And (Not RowsIntStr(PartS))) Or ((ModeS <> '') And (Not RowsIntStr(ModeS))) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'part and mode are whole numbers or left out; nothing was removed');
+        Exit;
+    End;
+    WantPart := RowsIntOr(PartS, -1);
+    WantMode := RowsIntOr(ModeS, -1);
+    Conds := Nil;
+    CF := Nil;  CO := Nil;  CV := Nil;  CT := Nil;
+    Try
+        Conds := RowsCompileWhere(RowsSchLibPinSpec(0), ExtractJsonValue(Params, 'where'), Problem);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_WHERE',
+                Problem + '; nothing was removed');
+            Exit;
+        End;
+        CF := RowsColumn(Conds, 0);
+        CO := RowsColumn(Conds, 1);
+        CV := RowsColumn(Conds, 2);
+        CT := RowsColumn(Conds, 3);
+        NConds := Conds.Count;
+        LibPath := ExtractJsonValue(Params, 'library_path');
+        SchLib := FocusSchLib(LibPath);
+        If SchLib = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_SCHLIB',
+                'No schematic library is active and library_path did not resolve');
+            Exit;
+        End;
+        Comp := RowsCreateSymbol(SchLib, SymName, SymPos, Problem);
+        If Comp = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_SYMBOL',
+                Problem + '; nothing was removed');
+            Exit;
+        End;
+        RowsProfMark('open');
+        Before := RowsCreatePinsOf(Comp, SymName, WantPart, WantMode, CF, CO, CV, CT,
+            NConds, Found);
+        RowsProfMark('find');
+        Route := 'none';
+        Remain := Before;
+        If Before > 0 Then
+        Begin
+            { 1. out of the component }
+            Route := 'component';
+            SchBeginEdit(SchLib, '');
+            Try
+                For J := 0 To Found.Count - 1 Do
+                Begin
+                    Pin := Found.Items[J];
+                    Try
+                        Comp.RemoveSchObject(Pin);
+                        SchRegisterObject(Comp, Pin);
+                    Except
+                        { not lost: the fresh walk after the edit counts what stayed }
+                    End;
+                End;
+            Finally
+                SchEndEdit(SchLib, 'Edit');
+            End;
+            Remain := RowsCreatePinsOf(Comp, SymName, WantPart, WantMode, CF, CO, CV, CT,
+                NConds, Found);
+            If Remain > 0 Then
+            Begin
+                { 2. what the component kept is the library's to remove }
+                Route := 'component, then library';
+                SchBeginEdit(SchLib, '');
+                Try
+                    For J := 0 To Found.Count - 1 Do
+                    Begin
+                        Pin := Found.Items[J];
+                        Try SchLib.RemoveSchObject(Pin); Except { counted by the fresh walk below } End;
+                    End;
+                Finally
+                    SchEndEdit(SchLib, 'Edit');
+                End;
+                Remain := RowsCreatePinsOf(Comp, SymName, WantPart, WantMode, CF, CO, CV, CT,
+                    NConds, Found);
+            End;
+            Try SchLib.GraphicallyInvalidate; Except End;
+            MarkLibDirty(SchLib);
+        End;
+        RowsProfMark('remove');
+        Result := BuildSuccessResponse(RequestId,
+            '{"doc":"schlib","kind":"pin"'
+            + ',"symbol":"' + EscapeJsonString(SymName) + '"'
+            + ',"matched":' + IntToStr(Before)
+            + ',"removed":' + IntToStr(Before - Remain)
+            + ',"left":' + IntToStr(Remain)
+            + ',"route":"' + Route + '"'
+            + RowsProfJson(0) + '}');
+    Finally
+        If Conds <> Nil Then Conds.Free;
+        If CF <> Nil Then CF.Free;
+        If CO <> Nil Then CO.Free;
+        If CV <> Nil Then CV.Free;
+        If CT <> Nil Then CT.Free;
+    End;
+End;
+
+{..............................................................................}
+{ rows.create_rows / rows.delete_rows doc=sch|schlib                           }
+{ kind=line|polyline|arc|polygon|rectangle|text|frame (a text frame)           }
+{                                                                              }
+{ DRAWINGS ARE ERASED AND MADE AGAIN, not edited: a table, a logo, a symbol's  }
+{ art. Create makes one new object a row (Altium's default object with the    }
+{ row's fields over it) on a sheet, or in ONE symbol of a library, where a     }
+{ row may carry part and mode. Delete removes the objects of one kind that    }
+{ the conditions select: on a sheet the first level only (never a template's  }
+{ or a part's children) and never everything unless all=true says so; in a    }
+{ library one named symbol, part and mode optional. The reply counts what a   }
+{ fresh walk no longer finds.                                                  }
+{..............................................................................}
+
+{ The drawing table as a create sees it: in a library part and mode may be given. }
+Function RowsSGCreateSpec(Doc : String; Kind : String) : String;
+Begin
+    Result := StringReplace(RowsSGSpec(Doc, Kind), '|part:i:r|mode:i:r',
+        '|part:i:w|mode:i:w', -1);
+End;
+
+Function RowsSGCreate(Doc : String; Kind : String; Params : String;
+    RequestId : String) : String;
+Var
+    Spec, Problem, Code, SymName, SymPos, Path, Notes, Key, V, Need : String;
+    SchLib : ISch_Lib;
+    Sheet : ISch_Document;
+    Comp : ISch_Component;
+    Obj : ISch_GraphicalObject;
+    Ln : ISch_Line;
+    Rect : ISch_Rectangle;
+    TF : ISch_TextFrame;
+    RR : ISch_RoundRectangle;
+    Ids, Texts, SymNames, RS, RE, Keys, Vals, Types : TStringList;
+    K, S, E, F, NRows, Created, Failed, ObjId : Integer;
+    DefPart, DefMode, RowPart, RowMode, XA, YA, XB, YB : Integer;
+    HasA, HasB, Ok, OnSheet : Boolean;
+Begin
+    OnSheet := Doc = 'sch';
+    ObjId := RowsSGObjectId(Kind);
+    Spec := RowsSGCreateSpec(Doc, Kind);
+    DefPart := RowsIntOr(Trim(ExtractJsonValue(Params, 'part')), 1);
+    DefMode := RowsIntOr(Trim(ExtractJsonValue(Params, 'mode')), 0);
+    If (DefPart < 0) Or (DefMode < 0) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'part and mode are 0 or more; nothing was created');
+        Exit;
+    End;
+
+    Ids := TStringList.Create;
+    Texts := TStringList.Create;
+    SymNames := TStringList.Create;
+    RS := TStringList.Create;
+    RE := TStringList.Create;
+    Keys := TStringList.Create;
+    Vals := TStringList.Create;
+    Types := TStringList.Create;
+    Try
+        If OnSheet Then Need := '' Else Need := 'symbol';
+        Problem := RowsTakeRows(Spec, Params, Need,
+            Ids, Texts, RS, RE, Keys, Vals, Types, Code);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, Code, Problem);
+            Exit;
+        End;
+        NRows := Ids.Count;
+        SchLib := Nil;
+        Sheet := Nil;
+        Comp := Nil;
+        SymName := '';
+        If OnSheet Then
+        Begin
+            Path := Trim(ExtractJsonValue(Params, 'document_path'));
+            Sheet := RowsSGSheet(Path);
+            If Sheet = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'NO_SCHDOC',
+                    'No schematic sheet is in front and document_path did not name an '
+                    + 'open one; nothing was created');
+                Exit;
+            End;
+        End
+        Else
+        Begin
+            For K := 0 To NRows - 1 Do
+            Begin
+                V := RowsFlatValue(Keys, Vals, StrToInt(RS.Strings[K]),
+                    StrToInt(RE.Strings[K]), '?symbol');
+                If SymNames.IndexOf(V) < 0 Then SymNames.Add(V);
+            End;
+            If (SymNames.Count <> 1) Or (Trim(SymNames.Strings[0]) = '') Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'BAD_ROWS',
+                    'every row needs the same ?symbol= (one symbol a call; these rows name '
+                    + IntToStr(SymNames.Count) + '); nothing was created');
+                Exit;
+            End;
+            SymName := SymNames.Strings[0];
+            Path := ExtractJsonValue(Params, 'library_path');
+            SchLib := FocusSchLib(Path);
+            If SchLib = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'NO_SCHLIB',
+                    'No schematic library is active and library_path did not resolve');
+                Exit;
+            End;
+            Comp := RowsCreateSymbol(SchLib, SymName, SymPos, Problem);
+            If Comp = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'NO_SYMBOL',
+                    Problem + '; nothing was created');
+                Exit;
+            End;
+        End;
+        RowsProfMark('find');
+
+        Created := 0;
+        Failed := 0;
+        Notes := '';
+        If OnSheet Then SchBeginEdit(Sheet, '') Else SchBeginEdit(SchLib, '');
+        Try
+            For K := 0 To NRows - 1 Do
+            Begin
+                S := StrToInt(RS.Strings[K]);
+                E := StrToInt(RE.Strings[K]);
+                Ok := True;
+                Try
+                    Obj := SchServer.SchObjectFactory(ObjId, eCreate_Default);
+                    RowPart := DefPart;
+                    RowMode := DefMode;
+                    HasA := False;
+                    HasB := False;
+                    XA := 0;  YA := 0;  XB := 0;  YB := 0;
+                    For F := S To E - 1 Do
+                        If RowsFlatWrites(Keys, F) Then
+                        Begin
+                            Key := Keys.Strings[F];
+                            V := Vals.Strings[F];
+                            If Key = 'part' Then RowPart := RowsIntOr(V, DefPart)
+                            Else If Key = 'mode' Then RowMode := RowsIntOr(V, DefMode)
+                            { the two points are written whole, once, after the loop }
+                            Else If (Key = 'x1') Or (Key = 'x') Then
+                            Begin
+                                XA := RowsCoord(V, 'coord');
+                                HasA := True;
+                            End
+                            Else If (Key = 'y1') Or (Key = 'y') Then
+                            Begin
+                                YA := RowsCoord(V, 'coord');
+                                HasA := True;
+                            End
+                            Else If Key = 'x2' Then
+                            Begin
+                                XB := RowsCoord(V, 'coord');
+                                HasB := True;
+                            End
+                            Else If Key = 'y2' Then
+                            Begin
+                                YB := RowsCoord(V, 'coord');
+                                HasB := True;
+                            End
+                            Else If Not RowsSGSet(Obj, Kind, Key, V) Then
+                            Begin
+                                Ok := False;
+                                Notes := Notes + 'row ' + Ids.Strings[K] + ': ' + Key
+                                    + ' was not written;';
+                            End;
+                        End;
+                    If HasA Then Obj.Location := Point(XA, YA);
+                    If HasB Then
+                    Begin
+                        If Kind = 'line' Then
+                        Begin
+                            Ln := Obj;
+                            Ln.Corner := Point(XB, YB);
+                        End
+                        Else If Kind = 'rectangle' Then
+                        Begin
+                            Rect := Obj;
+                            Rect.Corner := Point(XB, YB);
+                        End
+                        Else If Kind = 'frame' Then
+                        Begin
+                            TF := Obj;
+                            TF.Corner := Point(XB, YB);
+                        End
+                        Else If Kind = 'round_rectangle' Then
+                        Begin
+                            RR := Obj;
+                            RR.Corner := Point(XB, YB);
+                        End;
+                    End;
+                    If OnSheet Then
+                        Sheet.RegisterSchObjectInContainer(Obj)
+                    Else
+                    Begin
+                        Obj.OwnerPartId := RowPart;
+                        Obj.OwnerPartDisplayMode := RowMode;
+                        AddLibSymbolPrim(SchLib, Comp, Obj);
+                    End;
+                Except
+                    Ok := False;
+                    Notes := Notes + 'row ' + Ids.Strings[K] + ': raised;';
+                End;
+                If Ok Then Inc(Created) Else Inc(Failed);
+            End;
+        Finally
+            If OnSheet Then SchEndEdit(Sheet, 'Edit') Else SchEndEdit(SchLib, 'Edit');
+        End;
+        RowsProfMark('create');
+        If OnSheet Then
+        Begin
+            Try Sheet.GraphicallyInvalidate; Except End;
+            MarkDocDirtyByPath(Sheet.DocumentName);
+        End
+        Else
+        Begin
+            Try SchLib.GraphicallyInvalidate; Except End;
+            MarkLibDirty(SchLib);
+        End;
+        RowsProfMark('settle');
+
+        Result := BuildSuccessResponse(RequestId,
+            '{"doc":"' + Doc + '","kind":"' + Kind + '"'
+            + ',"symbol":"' + EscapeJsonString(SymName) + '"'
+            + ',"rows":' + IntToStr(NRows)
+            + ',"created":' + IntToStr(Created)
+            + ',"failed":' + IntToStr(Failed)
+            + ',"results":[],"ids":[]'
+            + ',"note":"' + EscapeJsonString(Notes) + '"'
+            + RowsProfJson(0) + '}');
+    Finally
+        Ids.Free;  Texts.Free;  SymNames.Free;
+        RS.Free;  RE.Free;  Keys.Free;  Vals.Free;  Types.Free;
+    End;
+End;
+
+{ The drawing objects of one kind in a container that part / mode / the     }
+{ conditions select, into Found (a new list every call, never freed: it     }
+{ holds Altium's objects). WantPart / WantMode -1 = any. Returns how many.  }
+Function RowsSGFind(Container : ISch_BasicContainer; ObjId : Integer; OnSheet : Boolean;
+    Kind : String; SymName : String; WantPart : Integer; WantMode : Integer;
+    CF : TStringList; CO : TStringList; CV : TStringList; CT : TStringList;
+    NConds : Integer; Var Found : TInterfaceList) : Integer;
+Var
+    Iter : ISch_Iterator;
+    Obj : ISch_GraphicalObject;
+    Keep : Boolean;
+    I : Integer;
+    Have : String;
+Begin
+    Found := TInterfaceList.Create;
+    Iter := RowsSGIter(Container, ObjId, OnSheet);
+    Try
+        Obj := Iter.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            Keep := True;
+            If WantPart >= 0 Then Keep := Obj.OwnerPartId = WantPart;
+            If Keep And (WantMode >= 0) Then Keep := Obj.OwnerPartDisplayMode = WantMode;
+            I := 0;
+            While Keep And (I < NConds) Do
+            Begin
+                Have := RowsSGGet(Obj, Kind, RowsCol(CF, I), '', SymName);
+                Keep := RowsCondHolds(RowsCol(CT, I), Have, RowsCol(CO, I), RowsCol(CV, I));
+                Inc(I);
+            End;
+            If Keep Then Found.Add(Obj);
+            Obj := Iter.NextSchObject;
+        End;
+    Finally
+        Container.SchIterator_Destroy(Iter);
+    End;
+    Result := Found.Count;
+End;
+
+Function RowsSGDelete(Doc : String; Kind : String; Params : String;
+    RequestId : String) : String;
+Var
+    Path, Problem, SymName, SymPos, PartS, ModeS, Route, Everything : String;
+    SchLib : ISch_Lib;
+    Sheet : ISch_Document;
+    Comp : ISch_Component;
+    Container : ISch_BasicContainer;
+    Found : TInterfaceList;
+    Obj : ISch_GraphicalObject;
+    Conds, CF, CO, CV, CT : TStringList;
+    WantPart, WantMode, Before, Remain, J, NConds, ObjId : Integer;
+    OnSheet : Boolean;
+Begin
+    OnSheet := Doc = 'sch';
+    ObjId := RowsSGObjectId(Kind);
+    SymName := Trim(ExtractJsonValue(Params, 'symbol'));
+    If (Not OnSheet) And (SymName = '') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'symbol (the exact name) is required; nothing was removed');
+        Exit;
+    End;
+    PartS := Trim(ExtractJsonValue(Params, 'part'));
+    ModeS := Trim(ExtractJsonValue(Params, 'mode'));
+    If ((PartS <> '') And (Not RowsIntStr(PartS))) Or ((ModeS <> '') And (Not RowsIntStr(ModeS))) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+            'part and mode are whole numbers or left out; nothing was removed');
+        Exit;
+    End;
+    WantPart := -1;
+    WantMode := -1;
+    If Not OnSheet Then
+    Begin
+        WantPart := RowsIntOr(PartS, -1);
+        WantMode := RowsIntOr(ModeS, -1);
+    End;
+    Everything := LowerCase(Trim(ExtractJsonValue(Params, 'all')));
+    Conds := Nil;
+    CF := Nil;  CO := Nil;  CV := Nil;  CT := Nil;
+    Try
+        Conds := RowsCompileWhere(RowsSGSpec(Doc, Kind), ExtractJsonValue(Params, 'where'), Problem);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_WHERE',
+                Problem + '; nothing was removed');
+            Exit;
+        End;
+        CF := RowsColumn(Conds, 0);
+        CO := RowsColumn(Conds, 1);
+        CV := RowsColumn(Conds, 2);
+        CT := RowsColumn(Conds, 3);
+        NConds := Conds.Count;
+        { a sheet holds other people's drawings: no condition means nothing, }
+        { unless the caller says all                                         }
+        If OnSheet And (NConds = 0) And (Everything <> 'true') Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+                'on a sheet give where= (which ' + Kind + ' objects), or all=true for '
+                + 'every one of the kind; nothing was removed');
+            Exit;
+        End;
+        SchLib := Nil;
+        Sheet := Nil;
+        Comp := Nil;
+        If OnSheet Then
+        Begin
+            Path := Trim(ExtractJsonValue(Params, 'document_path'));
+            Sheet := RowsSGSheet(Path);
+            If Sheet = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'NO_SCHDOC',
+                    'No schematic sheet is in front and document_path did not name an '
+                    + 'open one; nothing was removed');
+                Exit;
+            End;
+            Container := Sheet;
+        End
+        Else
+        Begin
+            Path := ExtractJsonValue(Params, 'library_path');
+            SchLib := FocusSchLib(Path);
+            If SchLib = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'NO_SCHLIB',
+                    'No schematic library is active and library_path did not resolve');
+                Exit;
+            End;
+            Comp := RowsCreateSymbol(SchLib, SymName, SymPos, Problem);
+            If Comp = Nil Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'NO_SYMBOL',
+                    Problem + '; nothing was removed');
+                Exit;
+            End;
+            Container := Comp;
+        End;
+        RowsProfMark('open');
+        Before := RowsSGFind(Container, ObjId, OnSheet, Kind, SymName, WantPart, WantMode,
+            CF, CO, CV, CT, NConds, Found);
+        RowsProfMark('find');
+        Route := 'none';
+        Remain := Before;
+        If (Before > 0) And OnSheet Then
+        Begin
+            Route := 'sheet';
+            SchBeginEdit(Sheet, '');
+            Try
+                For J := 0 To Found.Count - 1 Do
+                Begin
+                    Obj := Found.Items[J];
+                    Try
+                        Sheet.RemoveSchObject(Obj);
+                        SchRegisterObject(Sheet, Obj);
+                    Except
+                        { not lost: the fresh walk after the edit counts what stayed }
+                    End;
+                End;
+            Finally
+                SchEndEdit(Sheet, 'Edit');
+            End;
+            Remain := RowsSGFind(Container, ObjId, OnSheet, Kind, SymName, WantPart, WantMode,
+                CF, CO, CV, CT, NConds, Found);
+            Try Sheet.GraphicallyInvalidate; Except End;
+            MarkDocDirtyByPath(Sheet.DocumentName);
+        End
+        Else If Before > 0 Then
+        Begin
+            { 1. out of the component }
+            Route := 'component';
+            SchBeginEdit(SchLib, '');
+            Try
+                For J := 0 To Found.Count - 1 Do
+                Begin
+                    Obj := Found.Items[J];
+                    Try
+                        Comp.RemoveSchObject(Obj);
+                        SchRegisterObject(Comp, Obj);
+                    Except
+                        { not lost: the fresh walk after the edit counts what stayed }
+                    End;
+                End;
+            Finally
+                SchEndEdit(SchLib, 'Edit');
+            End;
+            Remain := RowsSGFind(Container, ObjId, OnSheet, Kind, SymName, WantPart, WantMode,
+                CF, CO, CV, CT, NConds, Found);
+            If Remain > 0 Then
+            Begin
+                { 2. what the component kept is the library's to remove (a  }
+                { shown symbol's drawn children: measured on pins, AD 26.12) }
+                Route := 'component, then library';
+                SchBeginEdit(SchLib, '');
+                Try
+                    For J := 0 To Found.Count - 1 Do
+                    Begin
+                        Obj := Found.Items[J];
+                        Try SchLib.RemoveSchObject(Obj); Except { counted by the fresh walk below } End;
+                    End;
+                Finally
+                    SchEndEdit(SchLib, 'Edit');
+                End;
+                Remain := RowsSGFind(Container, ObjId, OnSheet, Kind, SymName, WantPart,
+                    WantMode, CF, CO, CV, CT, NConds, Found);
+            End;
+            Try SchLib.GraphicallyInvalidate; Except End;
+            MarkLibDirty(SchLib);
+        End;
+        RowsProfMark('remove');
+        Result := BuildSuccessResponse(RequestId,
+            '{"doc":"' + Doc + '","kind":"' + Kind + '"'
+            + ',"symbol":"' + EscapeJsonString(SymName) + '"'
+            + ',"matched":' + IntToStr(Before)
+            + ',"removed":' + IntToStr(Before - Remain)
+            + ',"left":' + IntToStr(Remain)
+            + ',"route":"' + Route + '"'
+            + RowsProfJson(0) + '}');
+    Finally
+        If Conds <> Nil Then Conds.Free;
+        If CF <> Nil Then CF.Free;
+        If CO <> Nil Then CO.Free;
+        If CV <> Nil Then CV.Free;
+        If CT <> Nil Then CT.Free;
+    End;
+End;
+
+{..............................................................................}
+{ rows.delete_rows doc=pcblib kind=track|arc|text|region|fill                  }
+{                                                                              }
+{ The objects of one kind in ONE footprint that layer=, bounds= and the        }
+{ conditions select. bounds = x1,y1,x2,y2 from the footprint origin: an object }
+{ whose drawn box overlaps or touches it, as the board's bounds scope takes.   }
+{ The route is the one Lib_DeleteFootprintPrimitives proved: the               }
+{ footprint must NOT be current while it loses objects (the library board      }
+{ writes the current footprint back at the next switch), so another footprint  }
+{ -- a temporary one in a one-footprint library -- holds the editor meanwhile; }
+{ one match a pass, removed while its iterator is still open. The reply counts }
+{ what a fresh walk no longer finds.                                           }
+{..............................................................................}
+
+{ The table of a footprint kind a removal reads its conditions against. }
+Function RowsPcbLibDeleteSpec(Kind : String) : String;
+Begin
+    If Kind = 'track' Then Result := RowsPcbLibTrackSpec(0)
+    Else Result := RowsPcbLibMoreSpec(Kind);
+End;
+
+{ Whether a footprint object is one the removal asked for. }
+Function RowsPcbLibDeleteKeeps(Prim : IPCB_Primitive; Kind : String; WantLayer : TLayer;
+    CF : TStringList; CO : TStringList; CV : TStringList; CT : TStringList;
+    NConds : Integer; FpName : String; XOrg : Integer; YOrg : Integer;
+    Board : IPCB_Board; HasBounds : Boolean; BL : Integer; BB : Integer;
+    BR : Integer; BT : Integer) : Boolean;
+Var
+    Track : IPCB_Track;
+    Have, Field : String;
+    Rect : TCoordRect;
+    I, L, B, R, T : Integer;
+Begin
+    Result := False;
+    Try
+        If WantLayer <> eNoLayer Then
+            If Prim.Layer <> WantLayer Then Exit;
+        If HasBounds Then
+        Begin
+            Rect := Prim.BoundingRectangle;
+            L := Rect.Left - XOrg;
+            B := Rect.Bottom - YOrg;
+            R := Rect.Right - XOrg;
+            T := Rect.Top - YOrg;
+            If Not RowsBoxesTouch(L, B, R, T, BL, BB, BR, BT) Then Exit;
+        End;
+        Result := True;
+        I := 0;
+        While Result And (I < NConds) Do
+        Begin
+            Field := RowsCol(CF, I);
+            If Kind = 'track' Then
+            Begin
+                Track := Prim;
+                Have := RowsPcbLibTrackGet(Track, Field, FpName, '', XOrg, YOrg, 'coord', Board);
+            End
+            Else
+                Have := RowsPcbLibMoreGet(Prim, Kind, Field, FpName, '', XOrg, YOrg, 'coord', Board);
+            Result := RowsCondHolds(RowsCol(CT, I), Have, RowsCol(CO, I), RowsCol(CV, I));
+            Inc(I);
+        End;
+    Except
+        Result := False;
+    End;
+End;
+
+{ How many objects of the footprint the removal asks for. }
+Function RowsPcbLibDeleteCount(Target : IPCB_LibComponent; ObjKind : Integer; Kind : String;
+    WantLayer : TLayer; CF : TStringList; CO : TStringList; CV : TStringList;
+    CT : TStringList; NConds : Integer; FpName : String; XOrg : Integer; YOrg : Integer;
+    Board : IPCB_Board; HasBounds : Boolean; BL : Integer; BB : Integer;
+    BR : Integer; BT : Integer) : Integer;
+Var
+    GrpIter : IPCB_GroupIterator;
+    Prim : IPCB_Primitive;
+Begin
+    Result := 0;
+    GrpIter := Target.GroupIterator_Create;
+    Try
+        GrpIter.AddFilter_ObjectSet(MkSet(ObjKind));
+        Prim := GrpIter.FirstPCBObject;
+        While Prim <> Nil Do
+        Begin
+            If RowsPcbLibDeleteKeeps(Prim, Kind, WantLayer, CF, CO, CV, CT, NConds, FpName,
+                XOrg, YOrg, Board, HasBounds, BL, BB, BR, BT) Then Inc(Result);
+            Prim := GrpIter.NextPCBObject;
+        End;
+    Finally
+        Target.GroupIterator_Destroy(GrpIter);
+    End;
+End;
+
+Function RowsPcbLibDelete(Kind : String; Params : String; RequestId : String) : String;
+Var
+    LibPath, UsedPath, Problem, FpName, LayerStr, BoundsStr : String;
+    PcbLib : IPCB_Library;
+    Target, Holder : IPCB_LibComponent;
+    LibBoard : IPCB_Board;
+    GrpIter : IPCB_GroupIterator;
+    Prim : IPCB_Primitive;
+    Conds, CF, CO, CV, CT : TStringList;
+    WantLayer : TLayer;
+    ObjKind, XOrg, YOrg, Before, Remain, NConds, Pass : Integer;
+    BL, BB, BR, BT : Integer;
+    WasCurrent, TempMade, Hit, Go, HasBounds : Boolean;
+Begin
+    If Kind = 'arc' Then ObjKind := eArcObject
+    Else If Kind = 'text' Then ObjKind := eTextObject
+    Else If Kind = 'region' Then ObjKind := eRegionObject
+    Else If Kind = 'fill' Then ObjKind := eFillObject
+    Else ObjKind := eTrackObject;
+    FpName := Trim(ExtractJsonValue(Params, 'footprint'));
+    If FpName = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'footprint (the exact name) is required; nothing was removed');
+        Exit;
+    End;
+    HasBounds := False;
+    BL := 0;  BB := 0;  BR := 0;  BT := 0;
+    BoundsStr := Trim(ExtractJsonValue(Params, 'bounds'));
+    If BoundsStr <> '' Then
+    Begin
+        Problem := RowsParseBounds(BoundsStr, 'coord', BL, BB, BR, BT);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_SCOPE',
+                Problem + '; nothing was removed');
+            Exit;
+        End;
+        HasBounds := True;
+    End;
+    Conds := Nil;
+    CF := Nil;  CO := Nil;  CV := Nil;  CT := Nil;
+    Try
+        Conds := RowsCompileWhere(RowsPcbLibDeleteSpec(Kind), ExtractJsonValue(Params, 'where'), Problem);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_WHERE',
+                Problem + '; nothing was removed');
+            Exit;
+        End;
+        CF := RowsColumn(Conds, 0);
+        CO := RowsColumn(Conds, 1);
+        CV := RowsColumn(Conds, 2);
+        CT := RowsColumn(Conds, 3);
+        NConds := Conds.Count;
+        LibPath := ExtractJsonValue(Params, 'library_path');
+        PcbLib := RowsOpenPcbLib(LibPath, UsedPath, Problem);
+        If PcbLib = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_PCBLIB', Problem);
+            Exit;
+        End;
+        Target := PcbLibTarget(PcbLib, FpName, Problem);
+        If Target = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_FOOTPRINT',
+                Problem + '; nothing was removed');
+            Exit;
+        End;
+        LibBoard := PcbLib.Board;
+        WantLayer := eNoLayer;
+        LayerStr := Trim(ExtractJsonValue(Params, 'layer'));
+        If LayerStr <> '' Then
+        Begin
+            WantLayer := ResolveLayerId(LibBoard, LayerStr);
+            If WantLayer = eNoLayer Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'BAD_LAYER',
+                    'No layer named "' + LayerStr + '" in this library; nothing was removed');
+                Exit;
+            End;
+        End;
+        RowsProfMark('open');
+
+        WasCurrent := IsCurrentFootprint(PcbLib, Target);
+        TempMade := False;
+        Holder := Nil;
+        If WasCurrent Then
+        Begin
+            Holder := FootprintToHoldFocus(PcbLib, Target, TempMade);
+            PcbLib.SetState_CurrentComponent(Holder);
+        End;
+        { the origin as the objects stand NOW, off screen: read while the       }
+        { footprint was still current it is the library board's (50000 mil),     }
+        { while its objects have gone back to the footprint's own frame -- every }
+        { coordinate condition and box would be 50000 mil off (seen live).       }
+        XOrg := 0;  YOrg := 0;
+        Try XOrg := Target.X; Except End;
+        Try YOrg := Target.Y; Except End;
+        Before := 0;
+        Remain := 0;
+        Try
+            Before := RowsPcbLibDeleteCount(Target, ObjKind, Kind, WantLayer, CF, CO, CV, CT,
+                NConds, FpName, XOrg, YOrg, LibBoard,
+                HasBounds, BL, BB, BR, BT);
+            RowsProfMark('find');
+            PcbBeginEdit(0);
+            Try
+                Go := Before > 0;
+                Pass := 0;
+                While Go And (Pass < Before + 5) Do
+                Begin
+                    Inc(Pass);
+                    Hit := False;
+                    GrpIter := Target.GroupIterator_Create;
+                    Try
+                        GrpIter.AddFilter_ObjectSet(MkSet(ObjKind));
+                        Prim := GrpIter.FirstPCBObject;
+                        While (Prim <> Nil) And (Not Hit) Do
+                        Begin
+                            If RowsPcbLibDeleteKeeps(Prim, Kind, WantLayer, CF, CO, CV, CT, NConds,
+                                FpName, XOrg, YOrg, LibBoard, HasBounds, BL, BB, BR, BT) Then Hit := True
+                            Else Prim := GrpIter.NextPCBObject;
+                        End;
+                        { removed while the iterator is open: closing it first  }
+                        { releases the object it handed out                    }
+                        If Hit And (Prim <> Nil) Then
+                        Begin
+                            Try
+                                Target.RemovePCBObject(Prim);
+                                PCBServer.DestroyPCBObject(Prim);
+                            Except
+                                Hit := False;
+                            End;
+                        End;
+                    Finally
+                        Target.GroupIterator_Destroy(GrpIter);
+                    End;
+                    Go := Hit;
+                End;
+            Finally
+                PcbEndEdit(0);
+            End;
+            Remain := RowsPcbLibDeleteCount(Target, ObjKind, Kind, WantLayer, CF, CO, CV, CT,
+                NConds, FpName, XOrg, YOrg, LibBoard,
+                HasBounds, BL, BB, BR, BT);
+        Finally
+            If WasCurrent Then
+            Begin
+                PcbLib.SetState_CurrentComponent(Target);
+                If TempMade Then
+                Begin
+                    PcbLib.RemoveComponent(Holder);
+                    PcbLib.DeRegisterComponent(Holder);
+                    PCBServer.DestroyPCBLibComp(Holder);
+                End;
+            End;
+        End;
+        If Before > Remain Then
+        Begin
+            Try LibBoard.ViewManager_FullUpdate; Except End;
+            MarkDocDirtyByPath(UsedPath);
+        End;
+        RowsProfMark('remove');
+        Result := BuildSuccessResponse(RequestId,
+            '{"doc":"pcblib","kind":"' + Kind + '"'
+            + ',"footprint":"' + EscapeJsonString(FpName) + '"'
+            + ',"matched":' + IntToStr(Before)
+            + ',"removed":' + IntToStr(Before - Remain)
+            + ',"left":' + IntToStr(Remain)
+            + ',"route":"footprint off screen"'
+            + RowsProfJson(0) + '}');
+    Finally
+        If Conds <> Nil Then Conds.Free;
+        If CF <> Nil Then CF.Free;
+        If CO <> Nil Then CO.Free;
+        If CV <> Nil Then CV.Free;
+        If CT <> Nil Then CT.Free;
+    End;
+End;
+
+{..............................................................................}
+{ rows.create_rows / rows.delete_rows doc=pcb kind=track|arc|text              }
+{                                                                              }
+{ FREE objects of the board in front. Create: one new object a row (layer is  }
+{ required; net names a net the board has), every layer and net checked       }
+{ before the first object, each object added to the board with its           }
+{ registration. Delete: the read's scope (net, layer, bounds) and conditions, }
+{ FREE objects only -- never a part's or a pour's -- and never everything     }
+{ unless all=true; collected first, then removed, as the generic delete does. }
+{..............................................................................}
+
+{ The board table as a create sees it: the net may be given. }
+Function RowsPcbCreateSpec(Kind : String) : String;
+Begin
+    Result := StringReplace(RowsPcbSpec(Kind), '|net:s:r', '|net:s:w', -1);
+End;
+
+Function RowsPcbCreate(Kind : String; Params : String; RequestId : String) : String;
+Var
+    Spec, Problem, Code, Path, Notes, Key, V, LayerCache, IdsJ, Addr : String;
+    Board : IPCB_Board;
+    Obj : IPCB_Primitive;
+    Iterator : IPCB_BoardIterator;
+    Net : IPCB_Net;
+    Nets : TInterfaceList;
+    NetNames, Ids, Texts, RS, RE, Keys, Vals, Types : TStringList;
+    K, S, E, F, NRows, Created, Failed, ObjType, NetAt : Integer;
+    WriteLayer : TLayer;
+    Ok, HasLayer, WantNets : Boolean;
+Begin
+    ObjType := RowsPcbObjType(Kind);
+    Spec := RowsPcbCreateSpec(Kind);
+    Ids := TStringList.Create;
+    Texts := TStringList.Create;
+    RS := TStringList.Create;
+    RE := TStringList.Create;
+    Keys := TStringList.Create;
+    Vals := TStringList.Create;
+    Types := TStringList.Create;
+    NetNames := TStringList.Create;
+    Nets := TInterfaceList.Create;
+    Try
+        Problem := RowsTakeRows(Spec, Params, '',
+            Ids, Texts, RS, RE, Keys, Vals, Types, Code);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, Code, Problem);
+            Exit;
+        End;
+        NRows := Ids.Count;
+        Board := RowsFocusedBoard(Path, Problem);
+        If Board = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_PCB', Problem);
+            Exit;
+        End;
+        WantNets := Keys.IndexOf('net') >= 0;
+        If WantNets Then
+        Begin
+            Iterator := Board.BoardIterator_Create;
+            Try
+                Iterator.AddFilter_ObjectSet(MkSet(eNetObject));
+                Iterator.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+                Iterator.AddFilter_Method(eProcessAll);
+                Net := Iterator.FirstPCBObject;
+                While Net <> Nil Do
+                Begin
+                    V := '';
+                    Try V := Net.Name; Except End;
+                    NetNames.Add(UpperCase(V));
+                    Nets.Add(Net);
+                    Net := Iterator.NextPCBObject;
+                End;
+            Finally
+                Board.BoardIterator_Destroy(Iterator);
+            End;
+        End;
+
+        { every layer and net, before the first object }
+        Notes := '';
+        LayerCache := '';
+        For K := 0 To NRows - 1 Do
+        Begin
+            S := StrToInt(RS.Strings[K]);
+            E := StrToInt(RE.Strings[K]);
+            HasLayer := False;
+            For F := S To E - 1 Do
+            Begin
+                Key := Keys.Strings[F];
+                V := Vals.Strings[F];
+                If Key = 'layer' Then
+                Begin
+                    HasLayer := True;
+                    If ResolveLayerIdCached(Board, V, LayerCache) = eNoLayer Then
+                        Notes := Notes + 'row ' + Ids.Strings[K] + ': no layer named "' + V + '";';
+                End
+                Else If (Key = 'net') And (Trim(V) <> '') Then
+                    If NetNames.IndexOf(UpperCase(Trim(V))) < 0 Then
+                        Notes := Notes + 'row ' + Ids.Strings[K] + ': no net named "' + V + '";';
+            End;
+            If Not HasLayer Then
+                Notes := Notes + 'row ' + Ids.Strings[K] + ': a new ' + Kind + ' needs layer=;';
+            If Kind = 'region' Then
+            Begin
+                V := RowsFlatValue(Keys, Vals, S, E, 'outline');
+                If V = '' Then
+                    Notes := Notes + 'row ' + Ids.Strings[K] + ': a new region needs outline=;'
+                Else If Not RowsOutlineOk(V) Then
+                    Notes := Notes + 'row ' + Ids.Strings[K] + ': outline is not three or more vertices x,y or x,y,sweep;';
+            End;
+        End;
+        If Notes <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'ROWS_REFUSED',
+                Notes + ' nothing was created');
+            Exit;
+        End;
+        RowsProfMark('find');
+
+        Created := 0;
+        Failed := 0;
+        IdsJ := '';
+        PcbBeginEdit(0);
+        Try
+            For K := 0 To NRows - 1 Do
+            Begin
+                S := StrToInt(RS.Strings[K]);
+                E := StrToInt(RE.Strings[K]);
+                Ok := True;
+                Addr := '-';
+                Try
+                    Obj := PCBServer.PCBObjectFactory(ObjType, eNoDimension, eCreate_Default);
+                    For F := S To E - 1 Do
+                        If RowsFlatWrites(Keys, F) Then
+                        Begin
+                            Key := Keys.Strings[F];
+                            V := Vals.Strings[F];
+                            If Key = 'net' Then
+                            Begin
+                                If Trim(V) <> '' Then
+                                Begin
+                                    NetAt := NetNames.IndexOf(UpperCase(Trim(V)));
+                                    Net := Nets.Items[NetAt];
+                                    Obj.Net := Net;
+                                End;
+                            End
+                            Else
+                            Begin
+                                WriteLayer := eNoLayer;
+                                If Key = 'layer' Then
+                                    WriteLayer := ResolveLayerIdCached(Board, V, LayerCache);
+                                If Not RowsPcbSet(Obj, Kind, Key, V, 'coord', WriteLayer) Then
+                                Begin
+                                    Ok := False;
+                                    Notes := Notes + 'row ' + Ids.Strings[K] + ': ' + Key
+                                        + ' was not written;';
+                                End;
+                            End;
+                        End;
+                    Board.AddPCBObject(Obj);
+                    PCBServer.SendMessageToRobots(Board.I_ObjectAddress, c_Broadcast,
+                        PCBM_BoardRegisteration, Obj.I_ObjectAddress);
+                    Addr := IntToStr(Obj.I_ObjectAddress);
+                Except
+                    Ok := False;
+                    Notes := Notes + 'row ' + Ids.Strings[K] + ': raised;';
+                End;
+                If Ok Then Inc(Created) Else Inc(Failed);
+                IdsJ := IdsJ + ',"' + Addr + '"';
+            End;
+        Finally
+            PcbEndEdit(0);
+        End;
+        RowsProfMark('create');
+        Try Board.ViewManager_FullUpdate; Except End;
+        MarkDocDirtyByPath(Board.FileName);
+        RowsProfMark('settle');
+
+        Result := BuildSuccessResponse(RequestId,
+            '{"doc":"pcb","kind":"' + Kind + '"'
+            + ',"rows":' + IntToStr(NRows)
+            + ',"created":' + IntToStr(Created)
+            + ',"failed":' + IntToStr(Failed)
+            + ',"results":[]'
+            + ',"ids":[' + Copy(IdsJ, 2, Length(IdsJ)) + ']'
+            + ',"note":"' + EscapeJsonString(Notes) + '"'
+            + RowsProfJson(0) + '}');
+    Finally
+        Ids.Free;  Texts.Free;  NetNames.Free;
+        RS.Free;  RE.Free;  Keys.Free;  Vals.Free;  Types.Free;
+    End;
+End;
+
+Function RowsPcbDelete(Kind : String; Params : String; RequestId : String) : String;
+Var
+    Spec, Problem, Code, Path, Route, NetWant, OwnerWant, PouredWant, PatWant, Everything : String;
+    Board : IPCB_Board;
+    Obj : IPCB_Primitive;
+    Conds, CF, CO, CV, CT, Desigs, Fields, Types, Lines, Ids, Hits, FoundK : TStringList;
+    Found, Again : TInterfaceList;
+    LayerId : TLayer;
+    HasLayer, HasBounds, More : Boolean;
+    BL, BB, BR, BT, Matched, Scanned, Repeats, Before, Remain, J : Integer;
+Begin
+    Spec := RowsPcbSpec(Kind);
+    Everything := LowerCase(Trim(ExtractJsonValue(Params, 'all')));
+    Conds := Nil;
+    CF := Nil;  CO := Nil;  CV := Nil;  CT := Nil;
+    Desigs := TStringList.Create;
+    Desigs.Sorted := True;
+    Fields := TStringList.Create;
+    Types := TStringList.Create;
+    Lines := TStringList.Create;
+    Ids := TStringList.Create;
+    Hits := TStringList.Create;
+    FoundK := TStringList.Create;
+    Found := TInterfaceList.Create;
+    Again := TInterfaceList.Create;
+    Try
+        Conds := RowsCompileWhere(Spec, ExtractJsonValue(Params, 'where'), Problem);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_WHERE',
+                Problem + '; nothing was removed');
+            Exit;
+        End;
+        CF := RowsColumn(Conds, 0);
+        CO := RowsColumn(Conds, 1);
+        CV := RowsColumn(Conds, 2);
+        CT := RowsColumn(Conds, 3);
+        Board := RowsFocusedBoard(Path, Problem);
+        If Board = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_PCB', Problem);
+            Exit;
+        End;
+        Problem := RowsPcbScope(Params, Board, 'coord', NetWant, OwnerWant, PouredWant, PatWant,
+            Desigs, HasLayer, LayerId, HasBounds, BL, BB, BR, BT, Code);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, Code, Problem + '; nothing was removed');
+            Exit;
+        End;
+        { free objects only: a part's and a pour's are theirs }
+        OwnerWant := 'free';
+        PouredWant := 'exclude';
+        PatWant := '';
+        Desigs.Text := '';
+        If (Conds.Count = 0) And (NetWant = '') And (Not HasLayer) And (Not HasBounds)
+            And (Everything <> 'true') Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+                'give where=, or a net / layer / bounds scope, or all=true for every free '
+                + Kind + ' of the board; nothing was removed');
+            Exit;
+        End;
+        RowsProfMark('open');
+        Matched := 0;  Scanned := 0;  Repeats := 0;  More := False;
+        Route := RowsPcbWalk(Board, Fields, Kind, 'collect', 'coord', NetWant, HasLayer, LayerId,
+            OwnerWant, PouredWant, Desigs, PatWant, HasBounds, BL, BB, BR, BT, Fields, Types,
+            CF, CO, CV, CT, Lines, 0, 0, Matched, More, Ids, Hits, Found, FoundK,
+            Repeats, Scanned);
+        Before := Found.Count;
+        RowsProfMark('find');
+        Remain := Before;
+        If Before > 0 Then
+        Begin
+            PcbBeginEdit(0);
+            Try
+                For J := 0 To Found.Count - 1 Do
+                Begin
+                    Obj := Found.Items[J];
+                    Try
+                        PCBServer.SendMessageToRobots(Board.I_ObjectAddress, c_Broadcast,
+                            PCBM_BoardRegisteration, Obj.I_ObjectAddress);
+                        Board.RemovePCBObject(Obj);
+                    Except
+                        { not lost: the fresh walk after the edit counts what stayed }
+                    End;
+                End;
+            Finally
+                PcbEndEdit(0);
+            End;
+            Matched := 0;  Scanned := 0;  Repeats := 0;  More := False;
+            RowsPcbWalk(Board, Fields, Kind, 'collect', 'coord', NetWant, HasLayer, LayerId,
+                OwnerWant, PouredWant, Desigs, PatWant, HasBounds, BL, BB, BR, BT, Fields, Types,
+                CF, CO, CV, CT, Lines, 0, 0, Matched, More, Ids, Hits, Again, FoundK,
+                Repeats, Scanned);
+            Remain := Again.Count;
+            Try Board.ViewManager_FullUpdate; Except End;
+            MarkDocDirtyByPath(Board.FileName);
+        End;
+        RowsProfMark('remove');
+        Result := BuildSuccessResponse(RequestId,
+            '{"doc":"pcb","kind":"' + Kind + '"'
+            + ',"matched":' + IntToStr(Before)
+            + ',"removed":' + IntToStr(Before - Remain)
+            + ',"left":' + IntToStr(Remain)
+            + ',"route":"' + Route + '"'
+            + RowsProfJson(0) + '}');
+    Finally
+        If Conds <> Nil Then Conds.Free;
+        If CF <> Nil Then CF.Free;
+        If CO <> Nil Then CO.Free;
+        If CV <> Nil Then CV.Free;
+        If CT <> Nil Then CT.Free;
+        Desigs.Free;  Fields.Free;  Types.Free;  Lines.Free;
+        Ids.Free;  Hits.Free;  FoundK.Free;
+    End;
+End;
+
+{ UnitStamp_RowsCreate - which build of RowsCreate.pas Altium compiled; 'dev' here. }
+{ install-scripts writes the hash of this file into the deployed copy. }
+Function UnitStamp_RowsCreate(Dummy : Integer) : String;
+Begin
+    Result := 'dev';
+End;
+
+{=== AnnotationMatrix.pas ===}
+{ SPDX-License-Identifier: Apache-2.0                                   }
+{ Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>       }
+{ Copyright (c) 2026 Vincent Himpe <vincent.himpe@gmail.com>            }
+{..............................................................................}
+{ AnnotationMatrix.pas - every placed part's designator across a project, read }
+{ in one call and written back by sheet + place (docs/ROWS_CONTRACT.md, the   }
+{ rows kind project/part), and the annotation_matrix.* commands built on it.  }
+{                                                                              }
+{ The bridge does not annotate: it reads the annotation state and writes the  }
+{ designators the caller worked out. No annotation process, no dialog.       }
+{                                                                              }
+{ READ: an open sheet from the sheet itself; a sheet that is not open from    }
+{ the project's compiled model (DM_LogicalDocuments -> DM_Components ->       }
+{ DM_SubParts), without loading it. MEASURED (AD 26.12, 2026-12-01): the      }
+{ model equals the sheet iterator field for field on an unchanged sheet, in   }
+{ the same internal units, and DM_UniqueId reads '$$$\' + the part's own id; }
+{ but for an OPEN sheet it can hold an earlier compile (parts placed by      }
+{ script missing after DM_Compile). Unannotated U? sub-parts are separate    }
+{ components. One row per placed sub-part.                                   }
+{                                                                              }
+{ THE ID is the sheet's full path, an @, and the part's place: 'path@x,y'     }
+{ (internal units). Two parts never sit at one place on a sheet, a designator }
+{ is the thing being changed, and a unique id repeats on a sheet copied as a  }
+{ file: the place is the key. A swap needs no temporary names.               }
+{                                                                              }
+{ WRITE: per sheet named by the rows, the sheet is loaded when it is not      }
+{ (SchDocByPathLoading: no tab, the focused project kept) and walked once per }
+{ pass. Pass 1 finds every row's part (none, or two at one place, refuses),  }
+{ compares the guards and the locks; pass 2 writes in one edit per sheet,     }
+{ skips a row already as asked, reads every written field back. Nothing is   }
+{ saved: the reply names the sheets changed.                                 }
+{                                                                              }
+{ LOCKS: a row that changes a LOCKED designator is refused unless the same    }
+{ row writes locked too (the table decides), or the request says             }
+{ ignore_locks=true. The same for part on a part whose part id is locked.    }
+{..............................................................................}
+
+{ The field table of project/part. }
+Function AmxSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|sheet:s:r|x:l:r|y:l:r|designator:s:w|locked:b:w|part:i:w'
+        + '|part_locked:b:w|part_count:i:r|designator_x:l:r|designator_y:l:r'
+        + '|unique_id:s:r|lib_ref:s:r|comment:s:r';
+End;
+
+Function RowsPrjPartSpec(Dummy : Integer) : String;
+Begin
+    Result := AmxSpec(0);
+End;
+
+{ Where the place starts in an id: the position of its LAST @, 0 for none. }
+Function AmxAt(Id : String) : Integer;
+Var
+    I : Integer;
+Begin
+    Result := 0;
+    For I := Length(Id) DownTo 1 Do
+        If Copy(Id, I, 1) = '@' Then
+        Begin
+            Result := I;
+            Exit;
+        End;
+End;
+
+{ The sheet path of an id, '' when it has no @. }
+Function AmxIdSheet(Id : String) : String;
+Var
+    P : Integer;
+Begin
+    Result := '';
+    P := AmxAt(Id);
+    If P > 1 Then Result := Copy(Id, 1, P - 1);
+End;
+
+{ Whether an id is path@x,y with x and y canonical integers. }
+Function AmxIdOk(Id : String) : Boolean;
+Var
+    P, C : Integer;
+    Place : String;
+Begin
+    Result := False;
+    P := AmxAt(Id);
+    If P <= 1 Then Exit;
+    Place := Copy(Id, P + 1, Length(Id));
+    C := Pos(',', Place);
+    If C <= 1 Then Exit;
+    Result := RowsIntStr(Copy(Place, 1, C - 1)) And RowsIntStr(Copy(Place, C + 1, Length(Place)));
+End;
+
+{ The part's own id out of a compiled-model unique id ('$$$\' + the id). }
+Function AmxUid(Text : String) : String;
+Var
+    I : Integer;
+Begin
+    Result := Text;
+    For I := Length(Text) DownTo 1 Do
+        If Copy(Text, I, 1) = '\' Then
+        Begin
+            Result := Copy(Text, I + 1, Length(Text));
+            Exit;
+        End;
+End;
+
+{ The project a call works on: project_path (or document_path), else the  }
+{ focused project. Nil when there is none.                                 }
+Function AmxProjectOf(Params : String; Var Path : String) : IProject;
+Var
+    Workspace : IWorkspace;
+Begin
+    Result := Nil;
+    Path := Trim(ExtractJsonValue(Params, 'project_path'));
+    If Path = '' Then Path := Trim(ExtractJsonValue(Params, 'document_path'));
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Exit;
+    If Path <> '' Then
+        Result := FindProjectByPath(Workspace, Path)
+    Else
+        Result := Workspace.DM_FocusedProject;
+    If Result <> Nil Then
+    Begin
+        Try Path := Result.DM_ProjectFullPath; Except End;
+    End;
+End;
+
+{ One field of a compiled-model part. PartV is the IPart (or, for a part  }
+{ with no sub-parts, the IComponent), Comp its component.                 }
+Function AmxDmGet(PartV : Variant; Comp : IComponent; Field : String; Id : String;
+    Sheet : String) : String;
+Begin
+    Result := '';
+    Try
+        If Field = 'id' Then Result := Id
+        Else If Field = 'sheet' Then Result := Sheet
+        Else If Field = 'x' Then Result := IntToStr(PartV.DM_LocationX)
+        Else If Field = 'y' Then Result := IntToStr(PartV.DM_LocationY)
+        Else If Field = 'designator' Then Result := PartV.DM_LogicalDesignator
+        Else If Field = 'locked' Then Result := BoolToJsonStr(PartV.DM_DesignatorLocked)
+        Else If Field = 'part' Then Result := IntToStr(PartV.DM_PartID)
+        Else If Field = 'part_locked' Then Result := BoolToJsonStr(PartV.DM_PartIdLocked)
+        Else If Field = 'part_count' Then Result := IntToStr(Comp.DM_MaxPartCount)
+        Else If Field = 'designator_x' Then Result := IntToStr(PartV.DM_DesignatorLocationX)
+        Else If Field = 'designator_y' Then Result := IntToStr(PartV.DM_DesignatorLocationY)
+        Else If Field = 'unique_id' Then Result := AmxUid(PartV.DM_UniqueId)
+        Else If Field = 'lib_ref' Then Result := PartV.DM_LibraryReference
+        Else If Field = 'comment' Then Result := Comp.DM_Comment;
+    Except
+        Result := '';
+    End;
+End;
+
+{ One field of a placed part on its sheet (the writer's guards and read-back). }
+Function AmxSchGet(Comp : ISch_Component; Field : String; Id : String;
+    Sheet : String) : String;
+Begin
+    Result := '';
+    Try
+        If Field = 'id' Then Result := Id
+        Else If Field = 'sheet' Then Result := Sheet
+        Else If Field = 'x' Then Result := IntToStr(Comp.Location.X)
+        Else If Field = 'y' Then Result := IntToStr(Comp.Location.Y)
+        Else If Field = 'designator' Then Result := Comp.Designator.Text
+        Else If Field = 'locked' Then Result := BoolToJsonStr(Comp.DesignatorLocked)
+        Else If Field = 'part' Then Result := IntToStr(Comp.CurrentPartID)
+        Else If Field = 'part_locked' Then Result := BoolToJsonStr(Comp.PartIdLocked)
+        Else If Field = 'part_count' Then Result := IntToStr(Comp.PartCount)
+        Else If Field = 'designator_x' Then Result := IntToStr(Comp.Designator.Location.X)
+        Else If Field = 'designator_y' Then Result := IntToStr(Comp.Designator.Location.Y)
+        Else If Field = 'unique_id' Then Result := Trim(Comp.UniqueId)
+        Else If Field = 'lib_ref' Then Result := Comp.LibReference
+        Else If Field = 'comment' Then Result := Comp.Comment.Text;
+    Except
+        Result := '';
+    End;
+End;
+
+{ Write one field of a placed part (inside the caller's modify bracket). }
+Function AmxSchSet(Comp : ISch_Component; Field : String; Value : String) : Boolean;
+Var
+    N : Integer;
+Begin
+    Result := False;
+    Try
+        If Field = 'designator' Then
+        Begin
+            Comp.Designator.Text := Value;
+            Result := True;
+        End
+        Else If Field = 'locked' Then
+        Begin
+            Comp.DesignatorLocked := LowerCase(Value) = 'true';
+            Result := True;
+        End
+        Else If Field = 'part_locked' Then
+        Begin
+            Comp.PartIdLocked := LowerCase(Value) = 'true';
+            Result := True;
+        End
+        Else If Field = 'part' Then
+        Begin
+            N := RowsIntOf(Value);
+            { Two spellings of one write (as SetSchPartId); the read-back decides. }
+            Try Comp.SetState_CurrentPartID(N); Except { read back by the writer } End;
+            Try Comp.CurrentPartID := N; Except { read back by the writer } End;
+            Result := True;
+        End;
+    Except
+        Result := False;
+    End;
+End;
+
+{ Whether a value read is the one a guard (Exact false: text ignoring case) }
+{ or a write (Exact true: text exactly) asked for.                          }
+Function AmxSame(FieldType : String; Have : String; Want : String; Exact : Boolean) : Boolean;
+Begin
+    If Exact And (FieldType = 's') Then
+        Result := Have = Trim(Want)
+    Else
+        Result := RowsCondHolds(FieldType, Have, '=', Trim(Want));
+End;
+
+{ Whether a sheet is in the read's scope: no pattern, or the pattern       }
+{ (wildcards * ?) matches its file name or its full path.                  }
+Function AmxSheetWanted(Path : String; Pattern : String) : Boolean;
+Begin
+    Result := True;
+    If Pattern = '' Then Exit;
+    Result := RowsCondHolds('s', ExtractFileName(Path), '~', Pattern)
+        Or RowsCondHolds('s', Path, '~', Pattern);
+End;
+
+{ Whether fields S .. E - 1 of a row write Name. }
+Function AmxRowWrites(Keys : TStringList; S : Integer; E : Integer; Name : String) : Boolean;
+Var
+    F : Integer;
+Begin
+    Result := False;
+    For F := S To E - 1 Do
+        If Keys.Strings[F] = Name Then
+        Begin
+            Result := True;
+            Exit;
+        End;
+End;
+
+{ A schematic sheet by path, loaded without a tab when it is not; Nil for  }
+{ none, or a library.                                                      }
+Function AmxSheetDoc(Path : String) : ISch_Document;
+Var
+    Doc : ISch_Document;
+    IsLib : Boolean;
+Begin
+    Result := Nil;
+    Doc := SchDocByPathLoading(Path);
+    If Doc = Nil Then Exit;
+    IsLib := False;
+    Try IsLib := (Doc.ObjectId = eSchLib); Except IsLib := False; End;
+    If Not IsLib Then Result := Doc;
+End;
+
+{..............................................................................}
+{ rows.read_rows doc=project kind=part / annotation_matrix.get_state          }
+{ An OPEN sheet is read from the sheet itself (its placed parts, first level): }
+{ MEASURED (AD 26.12, 2026-12-01) the compiled model kept the parts of an open }
+{ sheet as they were at an earlier compile: parts placed by script were       }
+{ missing after DM_Compile, and a sheet written and saved still read its old  }
+{ designator. A sheet that is NOT open is read from the compiled model, which }
+{ for it is the file: no sheet is loaded. Scope: sheet = a file name or full  }
+{ path, wildcards * ?; compile=false skips the compile (the closed sheets are }
+{ then read as last compiled). document_path or project_path = an open        }
+{ .PrjPcb, default the focused project.                                       }
+{..............................................................................}
+
+{ One field of a row, from the sheet (OnSheet) or the compiled model. }
+Function AmxGet(OnSheet : Boolean; Comp : ISch_Component; PartV : Variant;
+    DmComp : IComponent; Field : String; Id : String; Sheet : String) : String;
+Begin
+    If OnSheet Then
+        Result := AmxSchGet(Comp, Field, Id, Sheet)
+    Else
+        Result := AmxDmGet(PartV, DmComp, Field, Id, Sheet);
+End;
+
+{ Whether a row meets every condition of the where. }
+Function AmxKeep(OnSheet : Boolean; Comp : ISch_Component; PartV : Variant;
+    DmComp : IComponent; Id : String; Sheet : String; Conds : TStringList;
+    CF : TStringList; CO : TStringList; CV : TStringList; CT : TStringList) : Boolean;
+Var
+    C : Integer;
+Begin
+    Result := True;
+    C := 0;
+    While Result And (C < Conds.Count) Do
+    Begin
+        Result := RowsCondHolds(RowsCol(CT, C),
+            AmxGet(OnSheet, Comp, PartV, DmComp, RowsCol(CF, C), Id, Sheet),
+            RowsCol(CO, C), RowsCol(CV, C));
+        Inc(C);
+    End;
+End;
+
+{ The reply row of a part: its fields in the order asked. }
+Function AmxLine(OnSheet : Boolean; Comp : ISch_Component; PartV : Variant;
+    DmComp : IComponent; Id : String; Sheet : String; Fields : TStringList;
+    Types : TStringList; CellCache : TStringList) : String;
+Var
+    FI : Integer;
+Begin
+    Result := '';
+    For FI := 0 To Fields.Count - 1 Do
+    Begin
+        If Result <> '' Then Result := Result + ',';
+        Result := Result + RowsCellCached(Types.Strings[FI],
+            AmxGet(OnSheet, Comp, PartV, DmComp, Fields.Strings[FI], Id, Sheet), FI, CellCache);
+    End;
+    Result := '[' + Result + ']';
+End;
+
+Function AmxRead(Params : String; RequestId : String; DefaultLimit : Integer) : String;
+Var
+    CellCache, Fields, Types, Conds, Lines, CF, CO, CV, CT : TStringList;
+    Spec, Units, Problem, PrjPath, Pattern, Sheet, Kind, Id, Xs, Ys : String;
+    Note : String;
+    Project : IProject;
+    Doc : IDocument;
+    DmComp : IComponent;
+    DmPart : IPart;
+    PartV : Variant;
+    SheetDoc : ISch_Document;
+    Iter : ISch_Iterator;
+    Gfx : ISch_GraphicalObject;
+    Comp : ISch_Component;
+    Offset, Limit, Matched, Scanned, I, J, K, N, CompN, SubN, FromSheet, FromModel : Integer;
+    More, Stop, Compiled, HavePart, IsLib : Boolean;
+Begin
+    Units := ExtractJsonValue(Params, 'units');
+    If UnitsProblem(Units) <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_UNITS', UnitsProblem(Units));
+        Exit;
+    End;
+    Units := 'coord';    { numbers are scaled integers (RowsCore) }
+    Spec := AmxSpec(0);
+    Pattern := Trim(ExtractJsonValue(Params, 'sheet'));
+    Offset := RowsIntOr(ExtractJsonValue(Params, 'offset'), 0);
+    If Offset < 0 Then Offset := 0;
+    Limit := RowsIntOr(ExtractJsonValue(Params, 'limit'), DefaultLimit);
+    If Limit < 0 Then Limit := 0;
+
+    Fields := RowsParseFields(Spec, ExtractJsonValue(Params, 'fields'), Problem);
+    Types := RowsFieldTypes(Spec, Fields);
+    CellCache := RowsCellCache(Fields.Count);
+    Conds := Nil;
+    CF := Nil;  CO := Nil;  CV := Nil;  CT := Nil;
+    Lines := TStringList.Create;
+    Try
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_FIELD', Problem);
+            Exit;
+        End;
+        Conds := RowsCompileWhere(Spec, ExtractJsonValue(Params, 'where'), Problem);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_WHERE', Problem);
+            Exit;
+        End;
+        CF := RowsColumn(Conds, 0);
+        CO := RowsColumn(Conds, 1);
+        CV := RowsColumn(Conds, 2);
+        CT := RowsColumn(Conds, 3);
+        Project := AmxProjectOf(Params, PrjPath);
+        If Project = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_PROJECT',
+                'No project is focused and project_path did not name an open one');
+            Exit;
+        End;
+        Compiled := LowerCase(Trim(ExtractJsonValue(Params, 'compile'))) <> 'false';
+        If Compiled Then
+        Begin
+            Try Project.DM_Compile; Except Compiled := False; End;
+        End;
+        RowsProfMark('compile');
+
+        Matched := 0;
+        Scanned := 0;
+        FromSheet := 0;
+        FromModel := 0;
+        More := False;
+        Stop := False;
+        N := Project.DM_LogicalDocumentCount;
+        I := 0;
+        While (I < N) And (Not Stop) Do
+        Begin
+            Doc := Nil;
+            Try Doc := Project.DM_LogicalDocuments(I); Except Doc := Nil; End;
+            Inc(I);
+            If Doc = Nil Then Continue;
+            Kind := '';
+            Try Kind := Doc.DM_DocumentKind; Except Kind := ''; End;
+            If UpperCase(Kind) <> 'SCH' Then Continue;
+            Sheet := Doc.DM_FullPath;
+            If Not AmxSheetWanted(Sheet, Pattern) Then Continue;
+            { Open (never loaded here): read the sheet itself. The lookup is   }
+            { the counted one every project loop uses (ProjectSheet). A sheet  }
+            { that is not open is NOT skipped: it is read from the compiled    }
+            { model below, so it comes off the skipped count again.            }
+            SheetDoc := ProjectSheet(Sheet);
+            If SheetDoc = Nil Then SheetReadAnotherWay(0);
+            If SheetDoc <> Nil Then
+            Begin
+                IsLib := False;
+                Try IsLib := (SheetDoc.ObjectId = eSchLib); Except IsLib := False; End;
+                If IsLib Then SheetDoc := Nil;
+            End;
+            If SheetDoc <> Nil Then
+            Begin
+                Inc(FromSheet);
+                Iter := SheetDoc.SchIterator_Create;
+                Try
+                    Iter.SetState_IterationDepth(eIterateFirstLevel);
+                    Iter.AddFilter_ObjectSet(MkSet(eSchComponent));
+                    Gfx := Iter.FirstSchObject;
+                    While (Gfx <> Nil) And (Not Stop) Do
+                    Begin
+                        Comp := Gfx;
+                        Gfx := Iter.NextSchObject;
+                        Id := Sheet + '@' + AmxSchGet(Comp, 'x', '', Sheet) + ','
+                            + AmxSchGet(Comp, 'y', '', Sheet);
+                        Inc(Scanned);
+                        If Not AmxKeep(True, Comp, PartV, Nil, Id, Sheet, Conds, CF, CO, CV, CT) Then
+                            Continue;
+                        Inc(Matched);
+                        If Matched <= Offset Then Continue;
+                        If (Limit > 0) And (Lines.Count >= Limit) Then
+                        Begin
+                            More := True;
+                            Stop := True;
+                            Continue;
+                        End;
+                        Lines.Add(AmxLine(True, Comp, PartV, Nil, Id, Sheet, Fields, Types, CellCache));
+                    End;
+                Finally
+                    SheetDoc.SchIterator_Destroy(Iter);
+                End;
+                Continue;
+            End;
+            { Not open: the compiled model, which for it is the file. }
+            Inc(FromModel);
+            CompN := 0;
+            Try CompN := Doc.DM_ComponentCount; Except CompN := 0; End;
+            J := 0;
+            While (J < CompN) And (Not Stop) Do
+            Begin
+                DmComp := Nil;
+                Try DmComp := Doc.DM_Components(J); Except DmComp := Nil; End;
+                Inc(J);
+                If DmComp = Nil Then Continue;
+                SubN := 0;
+                Try SubN := DmComp.DM_SubPartCount; Except SubN := 0; End;
+                { A component with no sub-parts is its own (one) part. }
+                K := 0;
+                While (K < SubN) Or ((K = 0) And (SubN < 1)) Do
+                Begin
+                    If Stop Then Break;
+                    HavePart := True;
+                    If SubN < 1 Then
+                        PartV := DmComp
+                    Else
+                    Begin
+                        DmPart := Nil;
+                        Try DmPart := DmComp.DM_SubParts(K); Except DmPart := Nil; End;
+                        If DmPart = Nil Then HavePart := False Else PartV := DmPart;
+                    End;
+                    Inc(K);
+                    If Not HavePart Then Continue;
+                    Xs := AmxDmGet(PartV, DmComp, 'x', '', Sheet);
+                    Ys := AmxDmGet(PartV, DmComp, 'y', '', Sheet);
+                    If (Xs = '') Or (Ys = '') Then Continue;
+                    Id := Sheet + '@' + Xs + ',' + Ys;
+                    Inc(Scanned);
+                    If Not AmxKeep(False, Nil, PartV, DmComp, Id, Sheet, Conds, CF, CO, CV, CT) Then
+                        Continue;
+                    Inc(Matched);
+                    If Matched <= Offset Then Continue;
+                    If (Limit > 0) And (Lines.Count >= Limit) Then
+                    Begin
+                        More := True;
+                        Stop := True;
+                        Continue;
+                    End;
+                    Lines.Add(AmxLine(False, Nil, PartV, DmComp, Id, Sheet, Fields, Types, CellCache));
+                End;
+            End;
+        End;
+
+        If Compiled Then Note := 'compiled' Else Note := 'not compiled (compile=false)';
+        Result := RowsReadReply('project', 'part', Units, Fields, Lines, Offset, More,
+            Scanned, Note);
+        Result := Copy(Result, 1, Length(Result) - 1)
+            + ',"project":"' + EscapeJsonString(PrjPath) + '"'
+            + ',"sheets_open":' + IntToStr(FromSheet)
+            + ',"sheets_from_model":' + IntToStr(FromModel)
+            + ',"compiled":' + BoolToJsonStr(Compiled) + '}';
+        Result := BuildSuccessResponse(RequestId, Result);
+    Finally
+        CellCache.Free;
+        Fields.Free;
+        Types.Free;
+        If Conds <> Nil Then Conds.Free;
+        If CF <> Nil Then CF.Free;
+        If CO <> Nil Then CO.Free;
+        If CV <> Nil Then CV.Free;
+        If CT <> Nil Then CT.Free;
+        Lines.Free;
+    End;
+End;
+
+{..............................................................................}
+{ rows.write_rows doc=project kind=part / annotation_matrix.set_state         }
+{ Writable: designator, locked, part, part_locked. Every row is checked       }
+{ first (its part found, alone at its place, guards and locks); one refusal  }
+{ writes nothing. ignore_locks=true lets a row change a locked designator or  }
+{ part id without writing the lock.                                          }
+{..............................................................................}
+
+Function AmxWrite(Params : String; RequestId : String) : String;
+Var
+    RS, RE, FKeys, FVals, FTypes, Ids, Texts, Hits, Was, SheetPaths, Changed : TStringList;
+    Results : TStringList;
+    Spec, Problem, Code, Sheet, Id, Key, Value, Have, Notes, Rec, WasRec : String;
+    SheetDoc : ISch_Document;
+    Iter : ISch_Iterator;
+    Gfx : ISch_GraphicalObject;
+    Comp : ISch_Component;
+    K, S, E, F, P, Pass, Written, Unchanged, Failed, Wrote, W : Integer;
+    Ok, Same, IgnoreLocks : Boolean;
+Begin
+    Spec := AmxSpec(0);
+    IgnoreLocks := LowerCase(Trim(ExtractJsonValue(Params, 'ignore_locks'))) = 'true';
+    RS := TStringList.Create;
+    RE := TStringList.Create;
+    FKeys := TStringList.Create;
+    FVals := TStringList.Create;
+    FTypes := TStringList.Create;
+    Ids := TStringList.Create;
+    Texts := TStringList.Create;
+    Hits := TStringList.Create;
+    Was := TStringList.Create;
+    SheetPaths := TStringList.Create;
+    Changed := TStringList.Create;
+    Results := TStringList.Create;
+    Try
+        Problem := RowsTakeRows(Spec, Params, '', Ids, Texts, RS, RE, FKeys, FVals,
+            FTypes, Code);
+        If Problem <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, Code, Problem);
+            Exit;
+        End;
+        Notes := '';
+        For K := 0 To Ids.Count - 1 Do
+        Begin
+            Hits.Add('0');
+            Was.Add('-');    { a dash, then the values before the write }
+            Id := Ids.Strings[K];
+            If Not AmxIdOk(Id) Then
+                Notes := Notes + 'row ' + Id + ': an id is the sheet path, @ and the '
+                    + 'place x,y as a read gives it;'
+            Else
+            Begin
+                Sheet := AmxIdSheet(Id);
+                If SheetPaths.IndexOf(Sheet) < 0 Then SheetPaths.Add(Sheet);
+            End;
+        End;
+        If Notes <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_ROWS', Notes + ' nothing was changed');
+            Exit;
+        End;
+        { Every sheet the rows name, loaded (no tab) when it is not. }
+        For P := 0 To SheetPaths.Count - 1 Do
+            If AmxSheetDoc(SheetPaths.Strings[P]) = Nil Then
+                Notes := Notes + 'no schematic sheet ' + SheetPaths.Strings[P] + ';';
+        If Notes <> '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'ROWS_REFUSED', Notes
+                + ' nothing was changed');
+            Exit;
+        End;
+        RowsProfMark('open');
+
+        Written := 0;
+        Unchanged := 0;
+        Failed := 0;
+        For Pass := 1 To 2 Do
+        Begin
+            For P := 0 To SheetPaths.Count - 1 Do
+            Begin
+                Sheet := SheetPaths.Strings[P];
+                SheetDoc := AmxSheetDoc(Sheet);
+                If SheetDoc = Nil Then Continue;
+                Wrote := 0;
+                If Pass = 2 Then SchBeginEdit(SheetDoc, '');
+                Iter := SheetDoc.SchIterator_Create;
+                Try
+                    Iter.SetState_IterationDepth(eIterateFirstLevel);
+                    Iter.AddFilter_ObjectSet(MkSet(eSchComponent));
+                    Gfx := Iter.FirstSchObject;
+                    While Gfx <> Nil Do
+                    Begin
+                        Comp := Gfx;
+                        Id := Sheet + '@' + AmxSchGet(Comp, 'x', '', Sheet) + ','
+                            + AmxSchGet(Comp, 'y', '', Sheet);
+                        K := Ids.IndexOf(Id);
+                        If (K >= 0) And (Pass = 1) Then
+                        Begin
+                            Hits.Strings[K] := IntToStr(StrToInt(Hits.Strings[K]) + 1);
+                            S := StrToInt(RS.Strings[K]);
+                            E := StrToInt(RE.Strings[K]);
+                            WasRec := '';
+                            For F := S To E - 1 Do
+                            Begin
+                                Key := FKeys.Strings[F];
+                                If Key = 'id' Then Continue;
+                                Value := FVals.Strings[F];
+                                If Copy(Key, 1, 1) = '?' Then
+                                Begin
+                                    Key := Copy(Key, 2, Length(Key));
+                                    Have := AmxSchGet(Comp, Key, Id, Sheet);
+                                    If Not AmxSame(FTypes.Strings[F], Have, Value, False) Then
+                                        Notes := Notes + 'row ' + Id + ': ' + Key + ' is '
+                                            + Have + ', not ' + Value + ';';
+                                    Continue;
+                                End;
+                                Have := AmxSchGet(Comp, Key, Id, Sheet);
+                                If WasRec <> '' Then WasRec := WasRec + ',';
+                                WasRec := WasRec + '"' + Key + '":' + RowsCell(FTypes.Strings[F], Have);
+                            End;
+                            Was.Strings[K] := '-' + WasRec;
+                            If Not IgnoreLocks Then
+                            Begin
+                                If AmxRowWrites(FKeys, S, E, 'designator')
+                                    And (Not AmxRowWrites(FKeys, S, E, 'locked'))
+                                    And (AmxSchGet(Comp, 'locked', Id, Sheet) = 'true')
+                                    And (Not AmxSame('s', AmxSchGet(Comp, 'designator', Id, Sheet),
+                                        RowsFlatValue(FKeys, FVals, S, E, 'designator'), True)) Then
+                                    Notes := Notes + 'row ' + Id + ': the designator '
+                                        + AmxSchGet(Comp, 'designator', Id, Sheet)
+                                        + ' is locked (write locked in the same row, or ignore_locks);';
+                                If AmxRowWrites(FKeys, S, E, 'part')
+                                    And (Not AmxRowWrites(FKeys, S, E, 'part_locked'))
+                                    And (AmxSchGet(Comp, 'part_locked', Id, Sheet) = 'true')
+                                    And (AmxSchGet(Comp, 'part', Id, Sheet)
+                                        <> RowsFlatValue(FKeys, FVals, S, E, 'part')) Then
+                                    Notes := Notes + 'row ' + Id + ': the part id is locked '
+                                        + '(write part_locked in the same row, or ignore_locks);';
+                            End;
+                        End
+                        Else If (K >= 0) And (Pass = 2) Then
+                        Begin
+                            S := StrToInt(RS.Strings[K]);
+                            E := StrToInt(RE.Strings[K]);
+                            Same := True;
+                            For F := S To E - 1 Do
+                            Begin
+                                Key := FKeys.Strings[F];
+                                If (Key = 'id') Or (Copy(Key, 1, 1) = '?') Then Continue;
+                                If Not AmxSame(FTypes.Strings[F], AmxSchGet(Comp, Key, Id, Sheet),
+                                    FVals.Strings[F], True) Then Same := False;
+                            End;
+                            Ok := True;
+                            If Same Then
+                                Inc(Unchanged)
+                            Else
+                            Begin
+                                SchBeginModify(Comp);
+                                { The part shown first, then its name, then the locks }
+                                { (a row may lock what it just wrote).                }
+                                For W := 0 To 3 Do
+                                Begin
+                                    Case W Of
+                                        0: Key := 'part';
+                                        1: Key := 'designator';
+                                        2: Key := 'part_locked';
+                                    Else
+                                        Key := 'locked';
+                                    End;
+                                    If Not AmxRowWrites(FKeys, S, E, Key) Then Continue;
+                                    If Not AmxSchSet(Comp, Key,
+                                        RowsFlatValue(FKeys, FVals, S, E, Key)) Then
+                                    Begin
+                                        Ok := False;
+                                        Notes := Notes + 'row ' + Id + ': ' + Key
+                                            + ' was not written;';
+                                    End;
+                                End;
+                                SchEndModify(Comp);
+                                RefreshSchObjectRender(Comp);
+                                Inc(Written);
+                                Inc(Wrote);
+                            End;
+                            { Every written field read back. }
+                            Rec := '';
+                            For F := S To E - 1 Do
+                            Begin
+                                Key := FKeys.Strings[F];
+                                If (Key = 'id') Or (Copy(Key, 1, 1) = '?') Then Continue;
+                                Value := FVals.Strings[F];
+                                Have := AmxSchGet(Comp, Key, Id, Sheet);
+                                If Not AmxSame(FTypes.Strings[F], Have, Value, True) Then
+                                Begin
+                                    Ok := False;
+                                    Notes := Notes + 'row ' + Id + ': ' + Key + ' reads '
+                                        + Have + ' after writing ' + Value + ';';
+                                End;
+                                Rec := Rec + ',"' + Key + '":' + RowsCell(FTypes.Strings[F], Have);
+                            End;
+                            If Not Ok Then Inc(Failed);
+                            Results.Add('{"id":"' + EscapeJsonString(Id) + '","ok":'
+                                + BoolToJsonStr(Ok) + ',"unchanged":' + BoolToJsonStr(Same)
+                                + Rec + ',"was":{' + Copy(Was.Strings[K], 2, Length(Was.Strings[K])) + '}}');
+                        End;
+                        Gfx := Iter.NextSchObject;
+                    End;
+                Finally
+                    SheetDoc.SchIterator_Destroy(Iter);
+                    If Pass = 2 Then SchEndEdit(SheetDoc, 'Edit');
+                End;
+                If (Pass = 2) And (Wrote > 0) Then
+                Begin
+                    Try SheetDoc.GraphicallyInvalidate; Except End;
+                    MarkDocDirtyByPath(SchDocPath(SheetDoc));
+                    Changed.Add('"' + EscapeJsonString(Sheet) + '"');
+                End;
+            End;
+            If Pass = 1 Then
+            Begin
+                For K := 0 To Ids.Count - 1 Do
+                Begin
+                    If Hits.Strings[K] = '0' Then
+                        Notes := Notes + 'row ' + Ids.Strings[K] + ': no part at that place '
+                            + '(moved, added or removed since the read?);'
+                    Else If Hits.Strings[K] <> '1' Then
+                        Notes := Notes + 'row ' + Ids.Strings[K] + ': ' + Hits.Strings[K]
+                            + ' parts at that place;';
+                End;
+                If Notes <> '' Then
+                Begin
+                    Result := BuildErrorResponse(RequestId, 'ROWS_REFUSED',
+                        Notes + ' nothing was changed; read the parts again');
+                    Exit;
+                End;
+                RowsProfMark('find');
+            End;
+        End;
+
+        Result := RowsWriteReplySkip('project', 'part', Ids.Count, Written, Unchanged, Failed,
+            0, Results, Notes);
+        Result := Copy(Result, 1, Length(Result) - 1)
+            + ',"sheets":[' + RowsJoin(Changed) + ']}';
+        Result := BuildSuccessResponse(RequestId, Result);
+    Finally
+        RS.Free;  RE.Free;  FKeys.Free;  FVals.Free;  FTypes.Free;
+        Ids.Free;  Texts.Free;  Hits.Free;  Was.Free;  SheetPaths.Free;  Changed.Free;
+        Results.Free;
+    End;
+End;
+
+{..............................................................................}
+{ annotation_matrix.get_settings - what Altium's Annotate dialog keeps, read  }
+{ only: per sheet its DM_AnnotationOptions, per project DM_GetAnnotationOptions.}
+{ Both option interfaces are missing from the script engine's type table: they }
+{ are held in Variants (their members work). The matching parameters' NAMES   }
+{ do not come back (GetMatchParam leaves its out parameters empty), only how  }
+{ many there are. Altium's own numbers are given as they are.                }
+{..............................................................................}
+
+Function AmxSettings(Params : String; RequestId : String) : String;
+Var
+    Project : IProject;
+    Doc : IDocument;
+    Opt, Annot : Variant;
+    PrjPath, Kind, Sheet, Rec, Body : String;
+    Lines : TStringList;
+    I, N : Integer;
+Begin
+    Project := AmxProjectOf(Params, PrjPath);
+    If Project = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT',
+            'No project is focused and project_path did not name an open one');
+        Exit;
+    End;
+    Lines := TStringList.Create;
+    Try
+        N := Project.DM_LogicalDocumentCount;
+        For I := 0 To N - 1 Do
+        Begin
+            Doc := Nil;
+            Try Doc := Project.DM_LogicalDocuments(I); Except Doc := Nil; End;
+            If Doc = Nil Then Continue;
+            Kind := '';
+            Try Kind := Doc.DM_DocumentKind; Except Kind := ''; End;
+            If UpperCase(Kind) <> 'SCH' Then Continue;
+            Sheet := Doc.DM_FullPath;
+            Rec := '{"sheet":"' + EscapeJsonString(Sheet) + '"';
+            Try
+                Opt := Doc.DM_AnnotationOptions;
+                Rec := Rec + ',"enabled":' + BoolToJsonStr(Opt.AnnotationEnabled)
+                    + ',"scope":' + IntToStr(Opt.AnnotationScope)
+                    + ',"order":' + IntToStr(Opt.AnnotationOrder)
+                    + ',"index_control":' + BoolToJsonStr(Opt.AnnotationIndexControlEnabled)
+                    + ',"start":' + IntToStr(Opt.AnnotationStartValue)
+                    + ',"suffix":"' + EscapeJsonString(Opt.AnnotationSuffix) + '"';
+            Except
+                Rec := Rec + ',"error":"the sheet options could not be read"';
+            End;
+            Lines.Add(Rec + '}');
+        End;
+        Body := '{"project":"' + EscapeJsonString(PrjPath) + '"'
+            + ',"sheets":[' + RowsJoin(Lines) + ']';
+        Try
+            Annot := Project.DM_GetAnnotationOptions;
+            Body := Body + ',"options":{"sort_order":' + IntToStr(Annot.GetSortOrder)
+                + ',"process_location":' + IntToStr(Annot.GetSortLocation)
+                + ',"complete_packages":' + IntToStr(Annot.GetPackageCompletion)
+                + ',"replace_subparts":' + IntToStr(Annot.GetReplaceSubparts)
+                + ',"match_parameter_count":' + IntToStr(Annot.GetMatchParamsCount) + '}';
+        Except
+            Body := Body + ',"options":null';
+        End;
+        Result := BuildSuccessResponse(RequestId, Body + '}');
+    Finally
+        Lines.Free;
+    End;
+End;
+
+{ The rows kind project/part (Rows.pas routes to these). }
+Function RowsPrjPartRead(Params : String; RequestId : String) : String;
+Begin
+    Result := AmxRead(Params, RequestId, 5000);
+End;
+
+Function RowsPrjPartWrite(Params : String; RequestId : String) : String;
+Begin
+    Result := AmxWrite(Params, RequestId);
+End;
+
+{ annotation_matrix.get_settings / get_state / set_state. get_state has no  }
+{ row limit unless one is asked for.                                        }
+Function HandleAnnotationMatrixCommand(Action : String; Params : String;
+    RequestId : String) : String;
+Begin
+    RowsProfStart(Params);
+    If Action = 'get_settings' Then
+        Result := AmxSettings(Params, RequestId)
+    Else If Action = 'get_state' Then
+        Result := AmxRead(Params, RequestId, 0)
+    Else If Action = 'set_state' Then
+        Result := AmxWrite(Params, RequestId)
+    Else
+        Result := BuildErrorResponse(RequestId, 'UNKNOWN_ACTION',
+            'Unknown annotation_matrix action: ' + Action
+            + '. Use get_settings, get_state or set_state.');
+End;
+
+{ UnitStamp_AnnotationMatrix - which build of AnnotationMatrix.pas Altium   }
+{ compiled; 'dev' here. install-scripts writes the hash of this file into   }
+{ the deployed copy.                                                         }
+Function UnitStamp_AnnotationMatrix(Dummy : Integer) : String;
+Begin
+    Result := 'dev';
+End;
+
 {=== Rows.pas ===}
 { SPDX-License-Identifier: Apache-2.0                                   }
 { Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>       }
@@ -115978,7 +124979,8 @@ End;
 {..............................................................................}
 { Rows.pas - the rows.* commands (docs/ROWS_CONTRACT.md): which kinds exist,   }
 { and the routing of a read or a write to its kind. Compiles after every      }
-{ kind's unit. A new kind adds one line to each Case and to RowsKindsJson.    }
+{ kind's unit (project/part: AnnotationMatrix.pas). A new kind adds one line  }
+{ to each Case and to RowsKindsJson.                                          }
 {..............................................................................}
 
 { One kinds entry: doc, kind, the container guard every written row needs,  }
@@ -116005,19 +125007,42 @@ Begin
         + RowsKindJson('pcblib', 'track', 'footprint', LibScope, RowsPcbLibTrackSpec(0))
         + ',' + RowsKindJson('pcblib', 'arc', 'footprint', LibScope, RowsPcbLibArcSpec(0))
         + ',' + RowsKindJson('pcblib', 'text', 'footprint', LibScope, RowsPcbLibTextSpec(0))
+        + ',' + RowsKindJson('pcblib', 'region', 'footprint', LibScope, RowsPcbLibRegionSpec(0))
+        + ',' + RowsKindJson('pcblib', 'fill', 'footprint', LibScope, RowsPcbLibFillSpec(0))
         + ',' + RowsKindJson('pcblib', 'via', 'footprint', LibScope, RowsPcbLibViaSpec(0))
         + ',' + RowsKindJson('pcblib', 'pad', 'footprint', LibScope, RowsPcbLibPadSpec(0))
         + ',' + RowsKindJson('pcb', 'track', '', CopperScope, RowsPcbTrackSpec(0))
         + ',' + RowsKindJson('pcb', 'arc', '', CopperScope, RowsPcbArcSpec(0))
+        + ',' + RowsKindJson('pcb', 'region', '', CopperScope, RowsPcbRegionSpec(0))
         + ',' + RowsKindJson('pcb', 'via', '', BoardScope, RowsPcbViaSpec(0))
         + ',' + RowsKindJson('pcb', 'pad', '', BoardScope, RowsPcbPadSpec(0))
+        + ',' + RowsKindJson('pcb', 'text', '', BoardScope, RowsPcbTextSpec(0))
+        + ',' + RowsKindJson('pcb', 'part', '', BoardScope, RowsPcbPartSpec(0))
         + ',' + RowsKindJson('schlib', 'pin', 'symbol', '"symbol"', RowsSchLibPinSpec(0))
         + ',' + RowsKindJson('schlib', 'line', 'symbol', '"symbol"', RowsSchLibLineSpec(0))
         + ',' + RowsKindJson('schlib', 'polyline', 'symbol', '"symbol"', RowsSchLibPolylineSpec(0))
         + ',' + RowsKindJson('schlib', 'arc', 'symbol', '"symbol"', RowsSchLibArcSpec(0))
+        + ',' + RowsKindJson('schlib', 'polygon', 'symbol', '"symbol"', RowsSGSpec('schlib', 'polygon'))
+        + ',' + RowsKindJson('schlib', 'rectangle', 'symbol', '"symbol"', RowsSGSpec('schlib', 'rectangle'))
+        + ',' + RowsKindJson('schlib', 'text', 'symbol', '"symbol"', RowsSGSpec('schlib', 'text'))
+        + ',' + RowsKindJson('schlib', 'frame', 'symbol', '"symbol"', RowsSGSpec('schlib', 'frame'))
+        + ',' + RowsKindJson('schlib', 'round_rectangle', 'symbol', '"symbol"', RowsSGSpec('schlib', 'round_rectangle'))
+        + ',' + RowsKindJson('schlib', 'ellipse', 'symbol', '"symbol"', RowsSGSpec('schlib', 'ellipse'))
+        + ',' + RowsKindJson('schlib', 'elliptical_arc', 'symbol', '"symbol"', RowsSGSpec('schlib', 'elliptical_arc'))
+        + ',' + RowsKindJson('schlib', 'parameter', 'symbol', '"symbol"', RowsSGSpec('schlib', 'parameter'))
+        + ',' + RowsKindJson('schlib', 'designator', 'symbol', '"symbol"', RowsSGSpec('schlib', 'designator'))
         + ',' + RowsKindJson('sch', 'line', '', '"document_path"', RowsSchLineSpec(0))
         + ',' + RowsKindJson('sch', 'polyline', '', '"document_path"', RowsSchPolylineSpec(0))
         + ',' + RowsKindJson('sch', 'arc', '', '"document_path"', RowsSchArcSpec(0))
+        + ',' + RowsKindJson('sch', 'polygon', '', '"document_path"', RowsSGSpec('sch', 'polygon'))
+        + ',' + RowsKindJson('sch', 'rectangle', '', '"document_path"', RowsSGSpec('sch', 'rectangle'))
+        + ',' + RowsKindJson('sch', 'text', '', '"document_path"', RowsSGSpec('sch', 'text'))
+        + ',' + RowsKindJson('sch', 'frame', '', '"document_path"', RowsSGSpec('sch', 'frame'))
+        + ',' + RowsKindJson('sch', 'round_rectangle', '', '"document_path"', RowsSGSpec('sch', 'round_rectangle'))
+        + ',' + RowsKindJson('sch', 'ellipse', '', '"document_path"', RowsSGSpec('sch', 'ellipse'))
+        + ',' + RowsKindJson('sch', 'elliptical_arc', '', '"document_path"', RowsSGSpec('sch', 'elliptical_arc'))
+        + ',' + RowsKindJson('project', 'part', '', '"document_path","sheet","compile"',
+            RowsPrjPartSpec(0))
         + ']}';
 End;
 
@@ -116026,14 +125051,15 @@ Function RowsBadKind(RequestId : String; Doc : String; Kind : String) : String;
 Begin
     Result := BuildErrorResponse(RequestId, 'BAD_KIND',
         'No rows kind "' + Kind + '" for doc "' + Doc + '". Built: pcblib/track, '
-        + 'pcblib/arc, pcblib/text, pcblib/via, pcblib/pad, pcb/track, pcb/arc, '
-        + 'pcb/via, pcb/pad, schlib/pin, schlib/line, schlib/polyline, schlib/arc, '
-        + 'sch/line, sch/polyline, sch/arc. rows.list_kinds lists them with their fields.');
+        + 'pcblib/arc, pcblib/text, pcblib/region, pcblib/fill (read only), pcblib/via, pcblib/pad, pcb/track, pcb/arc, '
+        + 'pcb/region, pcb/via, pcb/pad, pcb/text, pcb/part, schlib/pin, and line, polyline, arc, polygon, rectangle, '
+        + 'text, frame, round_rectangle, ellipse, elliptical_arc for schlib and sch, schlib/parameter, '
+        + 'schlib/designator, project/part. rows.list_kinds lists them with their fields.');
 End;
 
 Function HandleRowsCommand(Action : String; Params : String; RequestId : String) : String;
 Var
-    Doc, Kind, Key, Undo : String;
+    Doc, Kind, Key, Undo, Verify : String;
 Begin
     RowsProfStart(Params);
     If Action = 'list_kinds' Then
@@ -116046,7 +125072,7 @@ Begin
     If (Doc = '') Or (Kind = '') Then
     Begin
         Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
-            'doc (pcblib, pcb, schlib, sch) and kind are required');
+            'doc (pcblib, pcb, schlib, sch, project) and kind are required');
         Exit;
     End;
     Key := Doc + '/' + Kind;
@@ -116056,15 +125082,26 @@ Begin
             'pcblib/track': Result := RowsPcbLibTrackRead(Params, RequestId);
             'pcblib/arc':   Result := RowsPcbLibArcRead(Params, RequestId);
             'pcblib/text':  Result := RowsPcbLibTextRead(Params, RequestId);
+            'pcblib/region': Result := RowsPcbLibMoreRead(Params, RequestId, 'region');
+            'pcblib/fill':  Result := RowsPcbLibMoreRead(Params, RequestId, 'fill');
+            'pcb/region':   Result := RowsPcbRead('region', Params, RequestId);
             'pcblib/via':   Result := RowsPcbLibViaRead(Params, RequestId);
             'pcblib/pad':   Result := RowsPcbLibPadRead(Params, RequestId);
             'pcb/track':    Result := RowsPcbTrackRead(Params, RequestId);
             'pcb/arc':      Result := RowsPcbArcRead(Params, RequestId);
             'pcb/via':      Result := RowsPcbViaRead(Params, RequestId);
             'pcb/pad':      Result := RowsPcbPadRead(Params, RequestId);
+            'pcb/text':     Result := RowsPcbRead('text', Params, RequestId);
+            'pcb/part':     Result := RowsPcbRead('part', Params, RequestId);
             'schlib/pin':   Result := RowsSchLibPinRead(Params, RequestId);
             'schlib/line', 'schlib/polyline', 'schlib/arc', 'sch/line', 'sch/polyline',
-            'sch/arc':      Result := RowsSGRead(Doc, Kind, Params, RequestId);
+            'sch/arc', 'schlib/polygon', 'schlib/rectangle', 'schlib/text', 'sch/polygon',
+            'sch/rectangle', 'sch/text', 'schlib/frame', 'sch/frame',
+            'schlib/round_rectangle', 'schlib/ellipse', 'schlib/elliptical_arc',
+            'sch/round_rectangle', 'sch/ellipse', 'sch/elliptical_arc',
+            'schlib/parameter', 'schlib/designator':
+                            Result := RowsSGRead(Doc, Kind, Params, RequestId);
+            'project/part': Result := RowsPrjPartRead(Params, RequestId);
         Else
             Result := RowsBadKind(RequestId, Doc, Kind);
         End;
@@ -116078,10 +125115,26 @@ Begin
                 'undo must be true or false, not ' + Undo + '; nothing was changed');
             Exit;
         End;
-        If (Undo = 'false') And (Key <> 'pcblib/pad') And (Key <> 'pcblib/via') Then
+        { undo=false and verify=false: the PCB library and board writers. A }
+        { schematic object's modify bracket is also what redraws it.        }
+        If (Undo = 'false') And (Doc <> 'pcblib') And (Doc <> 'pcb') Then
         Begin
             Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
-                'undo=false is for pcblib pad and via writes only, not ' + Key
+                'undo=false is for pcblib and pcb writes only, not ' + Key
+                + '; nothing was changed');
+            Exit;
+        End;
+        Verify := LowerCase(Trim(ExtractJsonValue(Params, 'verify')));
+        If (Verify <> '') And (Verify <> 'true') And (Verify <> 'false') Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+                'verify must be true or false, not ' + Verify + '; nothing was changed');
+            Exit;
+        End;
+        If (Verify = 'false') And (Doc <> 'pcblib') And (Doc <> 'pcb') Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'BAD_PARAM',
+                'verify=false is for pcblib and pcb writes only, not ' + Key
                 + '; nothing was changed');
             Exit;
         End;
@@ -116089,22 +125142,67 @@ Begin
             'pcblib/track': Result := RowsPcbLibTrackWrite(Params, RequestId);
             'pcblib/arc':   Result := RowsPcbLibArcWrite(Params, RequestId);
             'pcblib/text':  Result := RowsPcbLibTextWrite(Params, RequestId);
+            'pcblib/region': Result := RowsPcbLibMoreWrite(Params, RequestId, 'region');
+            'pcb/region':   Result := RowsPcbWrite('region', Params, RequestId);
             'pcblib/via':   Result := RowsPcbLibViaWrite(Params, RequestId);
             'pcblib/pad':   Result := RowsPcbLibPadWrite(Params, RequestId);
             'pcb/track':    Result := RowsPcbTrackWrite(Params, RequestId);
             'pcb/arc':      Result := RowsPcbArcWrite(Params, RequestId);
             'pcb/via':      Result := RowsPcbViaWrite(Params, RequestId);
             'pcb/pad':      Result := RowsPcbPadWrite(Params, RequestId);
+            'pcb/text':     Result := RowsPcbWrite('text', Params, RequestId);
+            'pcb/part':     Result := RowsPcbWrite('part', Params, RequestId);
             'schlib/pin':   Result := RowsSchLibPinWrite(Params, RequestId);
             'schlib/line', 'schlib/polyline', 'schlib/arc', 'sch/line', 'sch/polyline',
-            'sch/arc':      Result := RowsSGWrite(Doc, Kind, Params, RequestId);
+            'sch/arc', 'schlib/polygon', 'schlib/rectangle', 'schlib/text', 'sch/polygon',
+            'sch/rectangle', 'sch/text', 'schlib/frame', 'sch/frame',
+            'schlib/round_rectangle', 'schlib/ellipse', 'schlib/elliptical_arc',
+            'sch/round_rectangle', 'sch/ellipse', 'sch/elliptical_arc',
+            'schlib/parameter', 'schlib/designator':
+                            Result := RowsSGWrite(Doc, Kind, Params, RequestId);
+            'project/part': Result := RowsPrjPartWrite(Params, RequestId);
         Else
             Result := RowsBadKind(RequestId, Doc, Kind);
         End;
     End
+    Else If Action = 'create_rows' Then
+    Begin
+        If (Key = 'pcblib/pad') Or (Key = 'pcblib/via') Or (Key = 'pcblib/track')
+            Or (Key = 'pcblib/arc') Or (Key = 'pcblib/text') Or (Key = 'pcblib/region') Then
+            Result := RowsPcbLibCreate(Kind, Params, RequestId)
+        Else If (Key = 'pcb/track') Or (Key = 'pcb/arc') Or (Key = 'pcb/text')
+            Or (Key = 'pcb/region') Then
+            Result := RowsPcbCreate(Kind, Params, RequestId)
+        Else If Key = 'schlib/pin' Then
+            Result := RowsSchLibPinCreate(Params, RequestId)
+        Else If ((Doc = 'sch') Or (Doc = 'schlib')) And (RowsSGObjectId(Kind) <> 0) Then
+            Result := RowsSGCreate(Doc, Kind, Params, RequestId)
+        Else
+            Result := BuildErrorResponse(RequestId, 'BAD_KIND',
+                'rows.create_rows is built for pcblib pad, via, track, arc, text, region; pcb '
+                + 'track, arc, text, region; schlib/pin and the sch and schlib drawing kinds, not ' + Key
+                + '; nothing was created');
+    End
+    Else If Action = 'delete_rows' Then
+    Begin
+        If Key = 'schlib/pin' Then
+            Result := RowsSchLibPinDelete(Params, RequestId)
+        Else If (Key = 'pcblib/track') Or (Key = 'pcblib/arc') Or (Key = 'pcblib/text')
+            Or (Key = 'pcblib/region') Or (Key = 'pcblib/fill') Then
+            Result := RowsPcbLibDelete(Kind, Params, RequestId)
+        Else If (Key = 'pcb/track') Or (Key = 'pcb/arc') Or (Key = 'pcb/text')
+            Or (Key = 'pcb/region') Then
+            Result := RowsPcbDelete(Kind, Params, RequestId)
+        Else If ((Doc = 'sch') Or (Doc = 'schlib')) And (RowsSGObjectId(Kind) <> 0) Then
+            Result := RowsSGDelete(Doc, Kind, Params, RequestId)
+        Else
+            Result := BuildErrorResponse(RequestId, 'BAD_KIND',
+                'rows.delete_rows is built for pcblib and pcb track, arc, text, region; pcblib/fill; schlib/pin '
+                + 'and the sch and schlib drawing kinds, not ' + Key + '; nothing was removed');
+    End
     Else
         Result := BuildErrorResponse(RequestId, 'UNKNOWN_ACTION',
-            'Unknown rows action: ' + Action + '. Use rows.list_kinds, rows.read_rows or rows.write_rows.');
+            'Unknown rows action: ' + Action + '. Use rows.list_kinds, rows.read_rows, rows.write_rows, rows.create_rows or rows.delete_rows.');
 End;
 
 { UnitStamp_Rows - which build of Rows.pas Altium compiled; 'dev' here. }
@@ -116193,11 +125291,10 @@ Begin
                 If (Length(PName) >= PLen)
                    And (Copy(PName, 1, PLen) = NamePrefix)
                    And (Not Param.IsHidden) Then
-                Begin
                     Result := True;
-                    Break;
-                End;
             Except End;
+            { A Break inside the Try would not leave the loop. }
+            If Result Then Break;
             Obj := Iter.NextSchObject;
         End;
     Finally
@@ -116232,11 +125329,10 @@ Begin
                 Try PText := Param.Text; Except End;
                 If (ParamLooksLikeUnit(PText, UnitSuffix))
                    And (Not Param.IsHidden) Then
-                Begin
                     Result := True;
-                    Break;
-                End;
             Except End;
+            { A Break inside the Try would not leave the loop. }
+            If Result Then Break;
             Obj := Iter.NextSchObject;
         End;
     Finally
@@ -116885,23 +125981,18 @@ Begin
         While Prim1 <> Nil Do
         Begin
             Try
+            { One pass: Break skips the rest of this object. A Continue   }
+            { inside a Try does not leave the loop in DelphiScript.       }
+            Repeat
                 { Skip teardrops (intentionally not endpoint-aligned), pads  }
                 { inside components (already shouldered onto the pad shape), }
                 { primitives without a net (decorative silkscreen on a sig   }
                 { layer), and full-circle arcs (no endpoint to anchor on).   }
-                If Prim1.TearDrop Or Prim1.InComponent Or (Not Prim1.InNet) Then
-                Begin
-                    Prim1 := BIter.NextPCBObject;
-                    Continue;
-                End;
+                If Prim1.TearDrop Or Prim1.InComponent Or (Not Prim1.InNet) Then Break;
                 If Prim1.ObjectId = eArcObject Then
                 Begin
                     ArcObj := Prim1;
-                    If (ArcObj.StartAngle = 0) And (ArcObj.EndAngle = 360) Then
-                    Begin
-                        Prim1 := BIter.NextPCBObject;
-                        Continue;
-                    End;
+                    If (ArcObj.StartAngle = 0) And (ArcObj.EndAngle = 360) Then Break;
                 End;
 
                 Inc(Checked);
@@ -116996,6 +126087,7 @@ Begin
                         ItemsJson := ItemsJson + JsonObj(EntryJson);
                     End;
                 End;
+            Until True;
             Except End;
             Prim1 := BIter.NextPCBObject;
         End;
@@ -119889,7 +128981,10 @@ Begin
                         V1X := (Track.X1 - PX) / 10000.0; V1Y := (Track.Y1 - PY) / 10000.0;
                     End;
                     L1 := Sqrt(V1X * V1X + V1Y * V1Y);
-                    If L1 < 0.01 Then Continue;
+                    { One pass: Break skips this endpoint. A Continue     }
+                    { inside a Try does not leave the loop in DelphiScript. }
+                    Repeat
+                    If L1 < 0.01 Then Break;
 
                     SpatIter := Board.SpatialIterator_Create;
                     Try
@@ -119898,9 +128993,10 @@ Begin
                         SpatIter.AddFilter_Area(
                             PX - Tol, PY - Tol, PX + Tol, PY + Tol);
                         Obj := SpatIter.FirstPCBObject;
-                        While Obj <> Nil Do
+                        While (Obj <> Nil) And (Bad < 100) Do
                         Begin
                             Try
+                            Repeat  { one pass; Break skips this neighbour }
                                 Other := Obj;
                                 { Each join is seen from both of its tracks: }
                                 { reported from the lower address only. The   }
@@ -119925,17 +129021,9 @@ Begin
                                         V2X := (Other.X1 - PX) / 10000.0;
                                         V2Y := (Other.Y1 - PY) / 10000.0;
                                     End
-                                    Else
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    Else Break;
                                     L2 := Sqrt(V2X * V2X + V2Y * V2Y);
-                                    If L2 < 0.01 Then
-                                    Begin
-                                        Obj := SpatIter.NextPCBObject;
-                                        Continue;
-                                    End;
+                                    If L2 < 0.01 Then Break;
                                     Dot := V1X * V2X + V1Y * V2Y;
                                     { Positive dot product -> vectors within 90 deg    }
                                     { of each other -> interior angle < 90 deg.        }
@@ -119958,15 +129046,16 @@ Begin
                                             JsonFloat('y_mils', CoordToMilsF(PY)) + ',' +
                                             JsonFloat('angle_deg', ThetaDeg);
                                         ItemsJson := ItemsJson + JsonObj(EntryJson);
-                                        If Bad >= 100 Then Break;
                                     End;
                                 End;
+                            Until True;
                             Except End;
                             Obj := SpatIter.NextPCBObject;
                         End;
                     Finally
                         Board.SpatialIterator_Destroy(SpatIter);
                     End;
+                    Until True;
                 Except End;
                 If Bad >= 100 Then Break;
             End;
@@ -120202,21 +129291,16 @@ Begin
         While Obj <> Nil Do
         Begin
             Try
+            { One pass: Break skips the rest of this pad. A Continue      }
+            { inside a Try does not leave the loop in DelphiScript.       }
+            Repeat
                 Pad := Obj;
                 Inc(Checked);
                 { Skip pads without a net -- there is nothing to verify.    }
-                If Not Pad.InNet Then
-                Begin
-                    Obj := BIter.NextPCBObject;
-                    Continue;
-                End;
+                If Not Pad.InNet Then Break;
                 PadNetName := '';
                 Try PadNetName := Pad.Net.Name; Except End;
-                If PadNetName = '' Then
-                Begin
-                    Obj := BIter.NextPCBObject;
-                    Continue;
-                End;
+                If PadNetName = '' Then Break;
 
                 Try PadX := Pad.x; Except PadX := 0; End;
                 Try PadY := Pad.y; Except PadY := 0; End;
@@ -120365,6 +129449,7 @@ Begin
                         ItemsJson := ItemsJson + JsonObj(EntryJson);
                     End;
                 End;
+            Until True;
             Except End;
             Obj := BIter.NextPCBObject;
         End;
@@ -122979,6 +132064,8 @@ Begin
         + ',"RowsPadVia":"' + UnitStamp_RowsPadVia(0) + '"'
         + ',"RowsSchLib":"' + UnitStamp_RowsSchLib(0) + '"'
         + ',"RowsSchGraph":"' + UnitStamp_RowsSchGraph(0) + '"'
+        + ',"RowsCreate":"' + UnitStamp_RowsCreate(0) + '"'
+        + ',"AnnotationMatrix":"' + UnitStamp_AnnotationMatrix(0) + '"'
         + ',"Rows":"' + UnitStamp_Rows(0) + '"'
         + ',"Audit":"' + UnitStamp_Audit(0) + '"'
         + ',"StatusForm":"' + UnitStamp_StatusForm(0) + '"}');
@@ -123189,6 +132276,7 @@ Begin
         'pcb':         Result := HandlePCBCommand(Action, Params, RequestId);
         'audit':       Result := HandleAuditCommand(Action, Params, RequestId);
         'rows':        Result := HandleRowsCommand(Action, Params, RequestId);
+        'annotation_matrix': Result := HandleAnnotationMatrixCommand(Action, Params, RequestId);
     Else
         Result := BuildErrorResponse(RequestId, 'UNKNOWN_COMMAND',
             'Unknown command category: ' + Category +
@@ -123384,6 +132472,8 @@ Begin
         Or ActionHasPrefix(Verb, 'diff_')
         Or ActionHasPrefix(Verb, 'compare_')
         Or (Verb = 'ping')
+        Or (Verb = 'layer_info')
+        Or (Verb = 'pick')
         Or (Verb = 'format_value');
 End;
 

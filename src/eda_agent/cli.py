@@ -194,10 +194,15 @@ def get_default_scripts_dest() -> Path:
     ``.eda-local\\scripts`` when it holds the project; else
     %USERPROFILE%\\EDA Agent\\scripts\\.
 
-    With several installs registering different folders the first is
-    returned; `install-scripts` itself deploys to all of them.
+    With several installs registering different folders the first that
+    holds the script project is returned, or the first when none does;
+    `install-scripts` itself deploys to all of them.
     """
-    return get_install_targets()[0]
+    targets = get_install_targets()
+    for folder in targets:
+        if (folder / "Altium_API.PrjScr").is_file():
+            return folder
+    return targets[0]
 
 
 # --------------------------------------------------------------------------
@@ -746,6 +751,16 @@ def cmd_update_apply(check_only: bool = False, assume_yes: bool = False,
         return _apply_scripts_only(check_only=check_only,
                                    assume_yes=assume_yes,
                                    relaunch=relaunch)
+    if info.get("kind") == "package":
+        if info.get("latest") == info.get("installed"):
+            print(f"eda-agent {info.get('installed')} has newer commits on "
+                  f"{updates.BRANCH} than the one this copy was installed from.")
+        else:
+            print(f"eda-agent {info.get('latest')} is out (installed: "
+                  f"{info.get('installed')}).")
+        if info.get("how"):
+            print(info["how"])
+        return 0
     print(f"{info['behind']} new commit(s) on {updates.REMOTE}/{updates.BRANCH}:")
     for title in info.get("new_commits", []):
         print(f"  - {title}")
