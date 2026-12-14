@@ -208,6 +208,14 @@ offline, and `altium365_library_report` reports gaps and, given your
 design folders, placements of an older revision. Apart from this copy,
 which you ask for, nothing Altium 365 returns is written to disk.
 
+**Pinouts without reading the PDF.** `part_get_pinout` returns a part's
+full pin list (number or ball, name, type, alternate functions) from a
+machine-readable source: STM32 MPNs from ST's open pin data (the
+STM32CubeMX database on GitHub, fetched once and cached under the parts
+cache), or a file you have: an AMD/Xilinx package pinout file, a BSDL file,
+a CubeMX XML or a CSV with a pin number and a name column. Its `pin_table`
+goes straight into `lib_verify_item` to check a symbol pin by pin.
+
 **Company policies** are your files in `EDA_AGENT_POLICY_DIR`: a
 `naming.json` (a `template` and `pattern` per footprint, symbol and
 component) for `lib_check_naming` and `lib_make_name`, and rules files in

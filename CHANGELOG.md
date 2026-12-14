@@ -16,6 +16,10 @@ maturity classification for every tool.
 
 ### Added
 
+- **Pinouts from machine-readable sources.** `part_get_pinout` gives a
+  part's pin list from ST's open pin data for STM32 MPNs (cached), or from
+  an AMD/Xilinx package file, a BSDL file, a CubeMX XML or a CSV, instead
+  of a datasheet table.
 - **Calculators tab redesign.** Full-width layout, searchable
   navigator with group icons, grouped inputs with unit controls, large
   primary results, and engineering drawings with dimension lines tied

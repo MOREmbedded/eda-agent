@@ -67,6 +67,7 @@ from .profile import register_profile_tools
 from .footprint import register_footprint_tools
 from .conventions import register_convention_tools
 from .altium365 import register_altium365_tools
+from .pinouts import register_pinout_tools
 from .altium_mcp import register_altium_mcp_tools
 from .requests import register_mode_prompts, register_request_prompts
 
@@ -437,6 +438,8 @@ def _register_surface(mcp, backend: str = DEFAULT_BACKEND) -> str:
     # Part sourcing is EDA-agnostic: the providers answer about parts, not
     # about Altium or KiCad, so both backends get them.
     register_parts_tools(mcp)
+    # Pinouts come from files and maker data, not from an editor.
+    register_pinout_tools(mcp)
     # The live layout view draws the engine's board model and the decision
     # log, neither of which belongs to one EDA tool, so every backend gets it.
     register_live_tools(mcp)
@@ -479,6 +482,7 @@ __all__ = [
     "register_footprint_tools",
     "register_convention_tools",
     "register_altium365_tools",
+    "register_pinout_tools",
     "register_altium_mcp_tools",
     "register_request_prompts",
     "register_mode_prompts",
