@@ -105,6 +105,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 | `EDA_AGENT_KICAD_SYMBOL_DIR` | `KICAD_SYMBOL_DIR`, then the KiCad install | KiCad symbol libraries for the `kicad_local` provider. |
 | `EDA_AGENT_KICAD_FOOTPRINT_DIR` | `KICAD_FOOTPRINT_DIR`, then the KiCad install | KiCad footprint libraries for the `kicad_local` provider. |
 | `EDA_AGENT_KICAD_3DMODEL_DIR` | `KICAD_3DMODEL_DIR`, then the KiCad install | KiCad 3D models for the `kicad_local` provider. |
+| `EDA_AGENT_DBLIB_DIRECT` | 1 | `0` sends every DbLib search and record lookup to Altium instead of reading the database directly from Python over ADO (Windows). |
 | `KICAD_SYMBOL_DIR` | KiCad's own | KiCad's standard variable, used when the `EDA_AGENT_` one is unset. |
 | `KICAD_FOOTPRINT_DIR` | KiCad's own | KiCad's standard variable, used when the `EDA_AGENT_` one is unset. |
 | `KICAD_3DMODEL_DIR` | KiCad's own | KiCad's standard variable, used when the `EDA_AGENT_` one is unset. |
@@ -151,6 +152,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 
 | Variable | Default | What it does |
 |---|---|---|
+| `EDA_AGENT_SCRIPTS_DIR` | the folder Altium loads the scripts from | The one folder `install-scripts` and `update` deploy the Altium scripts to, in place of every folder Altium registers. |
 | `EDA_AGENT_UPDATE_CHECK` | 1 | `0` stops the hourly background check for new commits from reaching the network. |
 | `EDA_AGENT_ASSUME_YES` | off | `1` answers yes to overwrite prompts in the CLI, like `--force`. |
 | `EDA_AGENT_RELOAD` | off | `1` runs the server behind a reloading proxy, so Python edits take effect without reconnecting the client. |

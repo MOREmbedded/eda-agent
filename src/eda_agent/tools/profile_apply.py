@@ -159,7 +159,7 @@ def register_profile_apply_tools(mcp):
             erc_set: A named set in the profile's ``erc_levels/``.
             dry_run: True (the default) reports what would change and
                 writes nothing. Pass False to write.
-            project_path: The .PrjPcb whose ERC matrix to write. REQUIRED
+            project_path: The .PrjPcb whose ERC matrix to write. Required
                 to write it: the ERC section never writes to whichever
                 project happens to have focus. A preview may leave it
                 empty and reads the focused project, named in the

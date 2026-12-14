@@ -257,7 +257,7 @@ def register_parts_tools(mcp):
         and what is in stock. Candidates are ordered by fewest blocking
         findings; that is a mechanical order, not a ranking.
 
-        THIS DOES NOT APPROVE A SUBSTITUTION, and no wording in the
+        This does not approve a substitution, and no wording in the
         result will suggest it does. Four things are NOT checked and
         every result repeats them:
 
@@ -437,7 +437,7 @@ def register_parts_tools(mcp):
         it. Fetching reuses the providers' hardened path: HTTPS only, a
         host allowlist, a byte cap and a timeout.
 
-        The allowlist is DENY BY DEFAULT and comes from
+        The allowlist denies by default and comes from
         ``EDA_AGENT_DATASHEET_HOSTS`` (comma-separated). A datasheet URL
         usually comes from a model or a web page, so there is no built-in
         list of vendor domains to trust on your behalf; the refusal names
@@ -467,10 +467,10 @@ def register_parts_tools(mcp):
         the workspace's own (a workspace rule replaces a generic one with
         the same id), each with id, severity, text, why and params.
 
-        CALL THIS BEFORE creating or editing a symbol, footprint, 3D model
+        Call this before creating or editing a symbol, footprint, 3D model
         or managed item. Edit tools refuse their first call until the rules
         for that object kind are loaded, and the load expires after two
-        hours. Before handing an item over, answer every MUST rule with
+        hours. Before handing an item over, answer every severity "must" rule with
         ``lib_check_rules``.
 
         Args:
@@ -499,9 +499,9 @@ def register_parts_tools(mcp):
         """Record a rule-by-rule check of one library item before it is
         handed over.
 
-        ``results`` maps EVERY MUST rule id for ``applies_to`` (from
+        ``results`` maps every severity "must" rule id for ``applies_to`` (from
         ``lib_get_rules``) to "pass", "fail: <why>" or "n/a: <why>"; SHOULD
-        rules may be answered too. A missing MUST rule or any fail leaves
+        rules may be answered too. A missing "must" rule or any fail leaves
         the item unverified, and the session's Stop hook keeps reminding
         until it is clear. Check each rule against the item itself (read
         back, screenshot, measurement), not from memory of the edit.

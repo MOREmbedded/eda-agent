@@ -42,6 +42,8 @@ _NO_HINT_NEEDED = {
     "NO_DOCUMENT": "nothing is open at all, so there is no sibling",
     "NOT_A_WIRING_DIAGRAM": "the message names the document found and says a "
                             ".WirDoc is needed; no other open document is one",
+    "NOT_A_LAYOUT_DRAWING": "the message names the document found and says a "
+                            ".LdrDoc is needed; no other open document is one",
     "NO_LIBRARY": "the message already says to supply library_path",
     "NOT_A_LIBRARY": "lib_reload_library was given a board or sheet; the message says "
                      "only a .PcbLib or .SchLib is reloaded",

@@ -879,7 +879,10 @@ def test_board_grids_send_mils_and_refuse_zero(monkeypatch):
     assert sent == [("pcb.set_grids", {"snap_x": "5.0", "track": "25.4",
                                        "dot_grid": "true"})]
     _, sent = _sent(pcb, "register_pcb_tools", monkeypatch, "pcb_set_grids")
-    assert sent == [("pcb.set_grids", {})]
+    # A read says so, or the bridge records the board as edited by it.
+    assert sent == [("pcb.set_grids", {"action": "read"})]
+    from eda_agent.safety import command_leaves_documents
+    assert command_leaves_documents(*sent[0])
     for kwargs in ({"track": 0}, {"via": -5}):
         result, sent = _sent(pcb, "register_pcb_tools", monkeypatch,
                              "pcb_set_grids", **kwargs)
@@ -888,7 +891,7 @@ def test_board_grids_send_mils_and_refuse_zero(monkeypatch):
     # The component grid follows the snap grid; it is read, never written.
     assert "ComponentGridSizeX :=" not in body
     # Every value is read back against what was asked.
-    assert "If Abs(Got - V) > 0.001 Then" in body
+    assert "If Abs(Got - V) > 0.000001 Then" in body
     assert body.index("Board.DrawDotGrid := (DotStr = 'true');") < body.index(
         "If Board.DrawDotGrid <> (DotStr = 'true') Then")
 
@@ -1001,7 +1004,8 @@ def test_board_view_and_edit_options_map_names_both_ways(monkeypatch):
     command, params = bridge.sent[0]
     assert command == "pcb.editor_options"
     assert params["set"] == "ShowPadNets=true|SingleLayerMode=false"
-    assert params["names"].split(",") == list(pcb._PCB_VIEW_OPTIONS.values())
+    assert params["names"].split(",") == list(pcb._PCB_VIEW_OPTIONS.values()) + [
+        "DrawMode." + kind for kind in pcb._PCB_DRAW_MODE_KINDS]
     assert result["options"] == {"show_pad_nets": True, "single_layer_mode": False}
     assert result["not_applied"] == ["single_layer_mode"]
     bridge.sent.clear()
@@ -1023,8 +1027,8 @@ def test_board_options_reach_only_names_the_script_knows():
             continue
         assert f"Opts.{altium} := " in _body("PCB.pas", "PcbOptionSet"), altium
     handler = _body("PCB.pas", "PCB_EditorOptions")
-    # The PCB server holds these and loads with the first board.
-    assert handler.index("GetPCBBoardAnywhere(0) = Nil") < handler.index(
+    # The PCB server holds these and loads with the first board or library.
+    assert handler.index("Board := OptionsBoard(0);") < handler.index(
         "Opts := PCBServer.SystemOptions")
 
 
@@ -1164,6 +1168,20 @@ def test_schematic_display_options_are_wired():
                    "DefaultTemplateFileName", "AlwaysDrag"):
         assert altium in generic._SCH_EDITOR_OPTIONS.values()
         assert f"Prefs.{altium} := " in _body("Generic.pas", "SchOptionSet"), altium
+
+
+def test_the_dot_grid_is_set_by_altiums_own_enum_names():
+    """dot_grid is ISch_Preferences.VisibleGridStyle (TVisibleGrid), a
+    switch here: read as "is it eDotGrid", written as eDotGrid or
+    eLineGrid by name, never as a guessed ordinal."""
+    assert generic._SCH_EDITOR_OPTIONS["dot_grid"] == "VisibleGridStyle"
+    assert "(Name = 'VisibleGridStyle') Then Result := 'b'" in re.sub(
+        r"\s+", " ", _body("Generic.pas", "SchOptionKind"))
+    assert ("Else If Name = 'VisibleGridStyle' Then Result := "
+            "BoolToJsonStr(Prefs.VisibleGridStyle = eDotGrid)") in _body("Generic.pas",
+                                                                       "SchOptionGet")
+    assert ("If B Then Prefs.VisibleGridStyle := eDotGrid Else Prefs.VisibleGridStyle "
+            ":= eLineGrid;") in _body("Generic.pas", "SchOptionSet")
 
 
 def test_undo_and_violation_clearing_stay_out():
@@ -1584,11 +1602,11 @@ def test_footprint_bodies_go_by_identifier_prefix(monkeypatch):
     assert "Copy(Ident, 1, Length(Prefix)) = Prefix" in match
     assert "Prim.ObjectId <> eComponentBodyObject" in match
     delete = _body("Library.pas", "Lib_DeleteFootprintPrimitives")
-    assert delete.count("FootprintPrimPicked(Prim, IdentStr, PadName)") == 1
+    assert delete.count("FootprintPrimPicked(Prim, IdentStr, PadName, TextStr)") == 1
     assert "If IdentStr <> '' Then Result := BodyIdentifierMatches(Prim, IdentStr);" in _body(
         "Library.pas", "FootprintPrimPicked")
     assert delete.count(
-        "CountFootprintMatches(Target, ObjFilter, WantLayer, IncludePads, IdentStr, PadName)") == 2
+        "CountFootprintMatches(Target, ObjFilter, WantLayer, IncludePads, IdentStr, PadName, TextStr)") == 2
     # The footprint is fetched by name once the walk is over, and footprints
     # are compared and messaged without reading their I_ObjectAddress: both
     # faulted on AD 26.11.
@@ -1602,3 +1620,119 @@ def test_an_unreadable_via_middle_is_null_not_zero():
     body = _body("Library.pas", "LibViaDetailJson")
     assert "If (MidSize = 0) And (ModeName = 'top-middle-bottom') Then" in body
     assert "MidJson := 'null,\"mid_unreadable\":true'" in body
+
+
+def test_harness_objects_send_and_refuse(monkeypatch):
+    _, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                    "sch_place_harness_objects", document_path="C:/h/W.WirDoc",
+                    twists=[{"x1": 100, "y1": 200, "x2": 300, "y2": 400}],
+                    cables=[{"x1": 0, "y1": 0, "x2": 50, "y2": 60, "name": "CBL1"}],
+                    no_connects=[{"x": 10, "y": 20}],
+                    wire_breaks=[{"x": 5, "y": 6}],
+                    wire_labels=[{"x": 7, "y": 8, "text": "CAN_H"}], connect=False)
+    assert sent == [("generic.place_harness_objects", {
+        "path": "C:/h/W.WirDoc",
+        "twists": "x1=100;y1=200;x2=300;y2=400",
+        "cables": "x1=0;y1=0;x2=50;y2=60;name=CBL1",
+        "no_connects": "x=10;y=20",
+        "wire_breaks": "x=5;y=6",
+        "wire_labels": "x=7;y=8;text=CAN_H"})]
+    for kwargs in ({"document_path": "C:/h/L.LdrDoc", "wire_breaks": [{"x": 1, "y": 1}]},
+                   {"document_path": "C:/h/W.WirDoc"},
+                   {"document_path": "C:/h/W.WirDoc", "twists": [{"x1": "a"}]},
+                   {"document_path": "C:/h/W.WirDoc",
+                    "wire_labels": [{"x": 1, "y": 1, "text": "A;B"}]}):
+        result, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                             "sch_place_harness_objects", **kwargs)
+        assert sent == [] and result["ok"] is False, kwargs
+
+
+def test_harness_layout_read_sends_and_refuses(monkeypatch):
+    _, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                    "sch_get_harness_layout", document_path="C:/h/L.LdrDoc", limit=20)
+    assert sent == [("generic.get_harness_layout", {"limit": "20", "path": "C:/h/L.LdrDoc"})]
+    result, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                         "sch_get_harness_layout", limit=0)
+    assert sent == [] and result["ok"] is False
+
+
+def test_harness_layout_place_sends_and_refuses(monkeypatch):
+    _, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                    "sch_place_harness_layout", document_path="C:/h/L.LdrDoc",
+                    connection_points=[{"x": 0, "y": 0, "text": "CP1"}],
+                    bundles=[{"points": [[0, 0], [1000, 0]], "name": "B1", "length": 12000}],
+                    labels=[{"x": 5, "y": 5, "text": "NOTE"}], connect=False)
+    assert sent == [("generic.place_harness_layout", {
+        "path": "C:/h/L.LdrDoc",
+        "connection_points": "x=0;y=0;text=CP1",
+        "labels": "x=5;y=5;text=NOTE",
+        "bundles": "points=0,0,1000,0;name=B1;length=12000"})]
+    for kwargs in ({"document_path": "C:/h/W.WirDoc", "labels": [{"x": 1, "y": 1}]},
+                   {"document_path": "C:/h/L.LdrDoc"},
+                   {"document_path": "C:/h/L.LdrDoc", "bundles": [{"points": [[1, 2]]}]},
+                   {"document_path": "C:/h/L.LdrDoc",
+                    "bundles": [{"points": [[1, 2], [3, 4]], "length": 0}]}):
+        result, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                             "sch_place_harness_layout", **kwargs)
+        assert sent == [] and result["ok"] is False, kwargs
+
+
+def test_harness_bundle_lengths_send_and_refuse(monkeypatch):
+    _, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                    "sch_set_harness_bundle_lengths", document_path="C:/h/L.LdrDoc",
+                    bundles=[{"name": "B1", "length": 2500.5},
+                             {"name": "B2", "manual": False}])
+    assert sent == [("generic.set_harness_bundle_lengths", {
+        "path": "C:/h/L.LdrDoc", "bundles": "name=B1;length=2500.5~~name=B2;manual=false"})]
+    for bundles in ([], [{"length": 5}], [{"name": "B1"}], [{"name": "B1", "length": -1}],
+                    [{"name": "B;1", "length": 5}]):
+        result, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                             "sch_set_harness_bundle_lengths",
+                             document_path="C:/h/L.LdrDoc", bundles=bundles)
+        assert sent == [] and result["ok"] is False, bundles
+
+
+def test_harness_layout_tools_check_the_document_kind_in_pascal():
+    where = _body("Generic.pas", "HarnessDocOfKind")
+    assert "UpperCase(SrvDoc.Kind) <> Kind" in where
+    for fn, kind in (("Gen_GetHarnessLayout", "HARNESSLAYOUTDRAWING"),
+                     ("Gen_PlaceHarnessLayout", "HARNESSLAYOUTDRAWING"),
+                     ("Gen_SetHarnessBundleLengths", "HARNESSLAYOUTDRAWING"),
+                     ("Gen_PlaceHarnessObjects", "HARNESSWIRINGDIAGRAM")):
+        assert f"'{kind}'" in _body("Generic.pas", fn), fn
+    # A manual length is set together with its flag.
+    body = _body("Generic.pas", "Gen_SetHarnessBundleLengths")
+    assert body.index("SetState_Length(MilsToCoordF(Len))") < body.index(
+        "SetState_IsLengthSetManually(True)")
+
+
+def test_harness_wire_rename_sends_and_refuses(monkeypatch):
+    _, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                    "sch_rename_harness_wires", document_path="C:/h/W.WirDoc",
+                    wires=[{"name": "CAN+", "new_name": "F-CAN+"}], save=False)
+    assert sent == [("generic.rename_harness_wires", {
+        "path": "C:/h/W.WirDoc", "wires": "name=CAN+;new_name=F-CAN+"})]
+    for kwargs in ({"document_path": "C:/h/L.LdrDoc", "wires": [{"name": "a", "new_name": "b"}]},
+                   {"document_path": "C:/h/W.WirDoc", "wires": []},
+                   {"document_path": "C:/h/W.WirDoc", "wires": [{"name": "a"}]},
+                   {"document_path": "C:/h/W.WirDoc", "wires": [{"name": "a", "new_name": "b;c"}]}):
+        result, sent = _sent(generic, "register_generic_tools", monkeypatch,
+                             "sch_rename_harness_wires", **kwargs)
+        assert sent == [] and result["ok"] is False, kwargs
+
+
+def test_harness_wire_rename_renames_the_breaks_too():
+    body = _body("Generic.pas", "Gen_RenameHarnessWires")
+    # The wire's name follows its breaks on save, so both are written.
+    assert "Obj.GetState_SchDesignator.Text := NewName;" in body
+    assert "Brk.Text := NewName;" in body
+    assert "GetState_ConnectedWireUniqueId = WireUid" in body
+    assert "'HARNESSWIRINGDIAGRAM'" in body
+
+
+def test_a_modify_failure_always_says_why():
+    body = _body("Generic.pas", "ModifyFailReason")
+    assert "'the handler gave no reason'" in body
+    # Another unit's globals stop the polling loop when named here.
+    assert "_PropertyDiagStr" not in body.split("{")[0] or "RenderPropertyDiagJson(0)" in body
+    assert "RenderPropertyDiagJson(0)" in body

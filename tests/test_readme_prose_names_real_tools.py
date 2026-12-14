@@ -63,6 +63,8 @@ NOT_TOOLS: dict[str, str] = {
     "pcb_only": "a reply field of the schematic/PCB comparison",
     "pcb_units": "a key of a profile's document_settings.json (docs/OPTIONS.md)",
     "sch_only": "a reply field of the schematic/PCB comparison",
+    "lib_ref": "a field of the rows kind project/part (ROWS_CONTRACT.md)",
+    "part_locked": "a field of the rows kind project/part (ROWS_CONTRACT.md)",
     # The namespace PREFIXES, which the readme names when explaining
     # that a tool's prefix tells you which document it acts on. They
     # end in an underscore precisely because they are not whole names.

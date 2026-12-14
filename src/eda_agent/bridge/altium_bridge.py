@@ -611,15 +611,22 @@ def _queue_is_alive(workspace_dir: Path) -> bool:
     Only ANOTHER session's marker counts: this session has one call in
     flight at a time, so a marker of its own is a leftover, and treating
     it as a queue would hide a dead loop from a session working alone.
+    A marker older than the longest call is a halted handler's leftover
+    too: nothing removes it while the loop is dead, and counting it kept
+    every ping waiting, ``relaunch``'s check for a live bridge included.
     """
+    from .script_crash import CALL_CEILING_S
+
+    now = time.time()
     try:
-        if time.time() - (workspace_dir / "queue.json").stat().st_mtime < _QUEUE_FRESH_S:
+        if now - (workspace_dir / "queue.json").stat().st_mtime < _QUEUE_FRESH_S:
             return True
     except OSError:
         pass
     own = f"progress_{_SESSION_TAG}-"
     try:
         return any(not p.name.lower().startswith(own)
+                   and now - p.stat().st_mtime < CALL_CEILING_S
                    for p in Path(workspace_dir).glob("progress_*.json"))
     except OSError:
         return False
@@ -1122,6 +1129,12 @@ class AltiumBridge:
         self._last_answer_at = 0.0
         #: When _loop_script_version was last read off a ping.
         self._loop_version_at = 0.0
+
+    @property
+    def session_document(self) -> str:
+        """The document this session's commands are run on, '' when none."""
+        self._load_session_doc()
+        return self._session_doc
 
     def _load_session_doc(self) -> None:
         """Take the session's document from its file when the file has
@@ -2293,6 +2306,9 @@ class AltiumBridge:
             if command == "application.ping" and isinstance(data, dict):
                 self._loop_script_version = str(data.get("script_version") or "")
                 self._loop_version_at = time.monotonic()
+                from . import script_crash
+
+                script_crash.note_script_projects(data.get("script_projects"))
             data = self._with_outdated_note(command, data)
             if shown and isinstance(data, dict):
                 data = dict(data)
@@ -2504,6 +2520,35 @@ class AltiumBridge:
             "application.set_active_document", {"file_path": path})
         return await self.send_command_direct(command, params, timeout,
                                               **extra)
+
+    async def ensure_target_async(self, target_document: str = "",
+                                  target_project: str = "",
+                                  timeout: Optional[float] = None) -> dict:
+        """Put the document a tool call names in front before the tool runs (#491).
+
+        Altium's Ensure (EnsureTarget in StatusForm.pas, #428) opens the
+        project, opens the document inside it and brings it to the front,
+        or refuses with nothing run; it raises the refusal here. The
+        document in front then becomes the session's, so every command of
+        the call, and of later calls until the session moves on, is run on
+        it (SessionFocus). A project alone makes the project focused, and
+        its document in front the session's.
+        """
+        params: dict[str, Any] = {}
+        if target_document:
+            params["target_document"] = target_document
+        if target_project:
+            params["target_project"] = target_project
+        if not params:
+            return {}
+        data = await self.send_command_direct(
+            "application.get_active_document", params, timeout)
+        front = str((data or {}).get("file_path") or "") if isinstance(data, dict) else ""
+        doc = front or target_document
+        if doc and "://" not in doc:
+            self._session_doc = doc
+            self._session_doc_at = keep_session_doc(self.config.workspace_dir, doc)
+        return data if isinstance(data, dict) else {}
 
     async def _library_to_focus(self, command: str, exc: Exception) -> str:
         """The only open library of the kind a refused ``library.*``

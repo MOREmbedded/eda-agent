@@ -9,9 +9,11 @@ side picture; other views need the tracer and say so.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
@@ -65,7 +67,7 @@ def view_for(name: str, azimuth: Optional[float], elevation: Optional[float],
 
 #: The empty band kept on each side of the frame at zoom 1, as a fraction
 #: of the frame's width or height.
-MARGIN = 0.06
+MARGIN = 0.07
 
 
 def camera(scene: BoardScene, view: View, width: int, height: int,
@@ -134,7 +136,7 @@ def camera(scene: BoardScene, view: View, width: int, height: int,
     # as a macro shot's does.
     aperture = 0.0
     if view.depth_of_field > 0:
-        aperture = view.depth_of_field * 0.004 * radius * min(4.0, view.zoom) ** 1.5
+        aperture = view.depth_of_field * 0.004 * radius * view.zoom ** 1.5
     return {"position": pos, "target": centre, "up": up, "fov_deg": fov,
             "aperture": aperture, "focus": dist}
 
@@ -144,11 +146,49 @@ def camera(scene: BoardScene, view: View, width: int, height: int,
 #: on the left, a broad overhead scrim whose reflection the gloss of the
 #: mask shows, a fill on the right and a rim light from behind.
 STUDIO = [
-    ((-0.55, 0.35, 1.0), (1.9, 1.88, 1.82), 13.0),
-    ((0.0, 0.1, 1.0), (0.55, 0.55, 0.56), 32.0),
-    ((0.75, 0.45, 0.45), (0.32, 0.33, 0.35), 22.0),
-    ((0.7, -1.0, 1.0), (0.4, 0.4, 0.42), 9.0),
+    ((-0.55, 0.35, 1.0), (1.88, 1.88, 1.88), 13.0),
+    ((0.0, 0.1, 1.0), (0.55, 0.55, 0.55), 32.0),
+    ((0.75, 0.45, 0.45), (0.33, 0.33, 0.33), 22.0),
+    ((0.7, -1.0, 1.0), (0.4, 0.4, 0.4), 9.0),
 ]
+#: Exposure of the traced picture: the studio set is bright, and a board
+#: photographed under it at 1.0 burns its highlights.
+EXPOSURE = 0.8
+#: The first tracer that reads a texture's wrap_u and fine relief.
+FINE_TRACER = (0, 2)
+
+
+def _tracer_version(core) -> tuple[int, ...]:
+    try:
+        return tuple(int(x) for x in str(getattr(core, "__version__", "0")).split(".")[:2])
+    except ValueError:
+        return (0,)
+
+
+def _for_tracer(core, materials: list, textures: list) -> tuple[list, list]:
+    """Textures and materials an older tracer can take: (w, h, rgba,
+    params) only. A tiled texture it would stretch instead of repeating
+    is dropped, so its surfaces take their plain colour."""
+    if _tracer_version(core) >= FINE_TRACER:
+        return materials, textures
+    keep, index, out = [], {}, []
+    for i, t in enumerate(textures):
+        if len(t) >= 5 and t[4]:
+            continue
+        index[i] = len(keep)
+        keep.append(tuple(t[:4]))
+    for m in materials:
+        m = dict(m)
+        m.pop("fine_bump", None)
+        tex = m.get("texture", -1)
+        if tex is not None and tex >= 0:
+            if tex in index:
+                m["texture"] = index[tex]
+            else:
+                m["texture"] = -1
+                m["bump"] = 0.0
+        out.append(m)
+    return out, keep
 
 
 def lights(view: View) -> list:
@@ -244,10 +284,45 @@ def background_settings(background: str, backdrop_width_mm: float = 300.0
                      "#202428, or the path of a photo of a surface")
 
 
+def _save_scene(path, scene, arrays, materials, textures):
+    """Write numeric arrays and JSON only. See docs/render-scene.md."""
+    from tempfile import NamedTemporaryFile
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    data = dict(arrays)
+    descriptions = []
+    for i, tex in enumerate(textures):
+        width, height, rgba, params, *extra = tex
+        descriptions.append({"width": width, "height": height,
+                             "wrap_u": bool(extra and extra[0])})
+        prefix = f"texture_{i}_"
+        data[prefix + "rgba"] = np.frombuffer(rgba, dtype=np.uint8)
+        data[prefix + "params"] = np.frombuffer(params, dtype=np.uint8)
+        if len(extra) > 1:
+            data[prefix + "fine"] = np.frombuffer(extra[1], dtype=np.uint8)
+    data["metadata"] = json.dumps({
+        "version": 1, "size_mm": scene.size_mm, "thickness_mm": scene.thickness_mm,
+        "materials": materials, "textures": descriptions,
+    }, allow_nan=False, default=lambda value: value.tolist())
+    # Replace the destination only once compression and close succeed.
+    tmp = NamedTemporaryFile(dir=target.parent, delete=False)
+    try:
+        with tmp:
+            np.savez_compressed(tmp, **data)
+        from ..atomicfile import replace_with_retry
+        replace_with_retry(tmp.name, target)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
 def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
            background: str, seed: int = 1, denoise: bool = True,
-           backdrop_width_mm: float = 300.0) -> tuple[Image.Image, dict[str, Any]]:
+           backdrop_width_mm: float = 300.0,
+           scene_out: str = "") -> tuple[Image.Image, dict[str, Any]]:
     """The picture, and how it was made."""
+    if scene_out and Path(scene_out).suffix.lower() != ".npz":
+        raise ValueError("scene_out must end in .npz")
     if quality not in QUALITY:
         raise ValueError(f"quality is one of {', '.join(QUALITY)}")
     bg, floor = background_settings(background, backdrop_width_mm)
@@ -260,8 +335,10 @@ def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
             raise RuntimeError(
                 f"an angled view needs the path tracer: {TRACER_HINT}. "
                 "Top and bottom views work without it.")
-        return _flat(scene, view, width, height, background), {
+        flat = _flat(scene, view, width, height, background), {
             "renderer": "flat", "note": f"flat shading; {TRACER_HINT} for a raytraced picture"}
+        if not scene_out:
+            return flat
     spp, bounces = QUALITY[quality]
     arrays = scene.mesh.arrays()
     materials = [dict(m) for m in scene.materials]
@@ -277,15 +354,20 @@ def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
         # over (half a turn about x, not a mirror) and laid on the surface.
         arrays, view = _turned_over(arrays, scene.thickness_mm), View(
             180.0 - view.azimuth, -view.elevation, view.zoom, view.ortho, view.depth_of_field)
+    if scene_out:
+        _save_scene(scene_out, scene, arrays, materials, textures)
+    if core is None:
+        return flat
     # The board and its parts are framed, not the surface they lie on.
     framed = arrays["positions"]
     if floor is not None and view.elevation > 0 and not (view.ortho and floor.name == "studio"):
         arrays = _floor(scene, materials, textures, arrays, floor)
     settings = {
         "width": int(width), "height": int(height), "spp": spp, "max_bounces": bounces,
-        "exposure": 1.0, "seed": int(seed), "lights": lights(view), "denoise": bool(denoise),
+        "exposure": EXPOSURE, "seed": int(seed), "lights": lights(view), "denoise": bool(denoise),
         **bg,
     }
+    materials, textures = _for_tracer(core, materials, textures)
     img, w, h = core.render(
         arrays["positions"].tobytes(), arrays["indices"].tobytes(),
         arrays["material_ids"].tobytes(), materials, textures,
@@ -303,7 +385,7 @@ def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
 def _flat(scene: BoardScene, view: View, width: int, height: int, background: str) -> Image.Image:
     """A top or bottom view straight from the side picture, lit flat."""
     side = 0 if view.elevation > 0 else 1
-    tw, th, rgba, _ = scene.textures[side]
+    tw, th, rgba = scene.textures[side][:3]
     pic = np.frombuffer(rgba, np.uint8).reshape(th, tw, 4)[::-1]
     if side == 1:
         pic = pic[:, ::-1]

@@ -116,46 +116,49 @@ _CATEGORY_BY_PREFIX = (
 # because one unanswered call ends the run just as surely.
 _SIMULATOR_TOOLS = frozenset({
     "app_checkpoint", "app_context", "app_detach",
-    "app_get_active_document", "app_get_version", "app_list_documents",
-    "app_restart_altium_bridge", "app_set_active_document",
-    "app_visual_context", "audit_find_missing_decoupling",
+    "app_get_active_document", "app_get_version",
+    "app_list_documents", "app_restart_altium_bridge",
+    "app_set_active_document", "app_visual_context",
+    "audit_find_missing_decoupling",
     "audit_find_pin_net_name_mismatches",
     "audit_find_unconnected_ic_pins", "design_lint_report",
     "eng_compare_live_ipc_footprint", "eng_eco_preview_live",
     "lib_add_footprint_arc", "lib_add_footprint_pad",
     "lib_add_footprint_pads", "lib_add_footprint_track",
-    "lib_add_footprint_tracks", "lib_add_pins", "lib_add_symbol_polygon",
-    "lib_add_symbol_rectangle", "lib_add_symbol_text",
-    "lib_audit_footprint_vs_datasheet", "lib_batch_rename",
-    "lib_batch_set_params", "lib_create_3d_model", "lib_create_footprint",
-    "lib_create_ic_symbol",
-    "lib_create_symbol", "lib_create_symbol_in_parts",
+    "lib_add_footprint_tracks", "lib_add_pins",
+    "lib_add_symbol_polygon", "lib_add_symbol_rectangle",
+    "lib_add_symbol_text", "lib_audit_footprint_vs_datasheet",
+    "lib_batch_rename", "lib_batch_set_params",
+    "lib_create_footprint", "lib_create_symbol",
     "lib_delete_footprint_primitives", "lib_diff_libraries",
-    "lib_export_kicad_symbol",
-    "lib_get_component_details", "lib_get_components",
-    "lib_get_pad_geometry", "lib_get_pin_list", "lib_link_3d_model",
-    "lib_link_footprint", "lib_set_current_component", "obj_batch_delete",
-    "obj_batch_modify", "obj_create", "obj_delete", "obj_deselect_all",
-    "obj_get_font_id", "obj_get_font_spec", "obj_modify", "obj_query",
-    "obj_run_process", "obj_select", "obj_zoom", "obj_zoom_to_xy",
-    "pcb_bind_pad_nets", "pcb_check_fab_output",
-    "pcb_build_from_project", "pcb_create_nets_from_list",
-    "pcb_get_board_outline", "pcb_get_board_statistics",
-    "pcb_get_components", "pcb_get_nets", "pcb_get_pad_properties",
+    "lib_export_kicad_symbol", "lib_get_component_details",
+    "lib_get_components", "lib_get_pad_geometry",
+    "lib_get_pin_list", "lib_link_3d_model", "lib_link_footprint",
+    "lib_set_current_component", "obj_batch_delete",
+    "obj_batch_modify", "obj_create", "obj_delete",
+    "obj_deselect_all", "obj_get_font_id", "obj_get_font_spec",
+    "obj_modify", "obj_query", "obj_run_process", "obj_select",
+    "obj_zoom", "obj_zoom_to_xy", "pcb_bind_pad_nets",
+    "pcb_build_from_project", "pcb_check_fab_output",
+    "pcb_create_nets_from_list", "pcb_get_board_outline",
+    "pcb_get_board_statistics", "pcb_get_components",
+    "pcb_get_nets", "pcb_get_pad_properties",
     "pcb_get_unrouted_nets", "pcb_get_vias", "pcb_move_components",
     "pcb_place_diff_pair_vias", "pcb_place_tracks", "pcb_place_via",
     "pcb_plan_bga_fanout", "pcb_plan_return_vias",
-    "pcb_rebuild_connectivity", "pcb_route_diff_pair", "pcb_run_drc",
-    "proj_add_document", "proj_annotate", "proj_close", "proj_compile",
+    "pcb_rebuild_connectivity", "pcb_route_diff_pair",
+    "pcb_run_drc", "proj_add_document", "proj_annotate",
+    "proj_close", "proj_compare_netlist", "proj_compile",
     "proj_create", "proj_cross_probe", "proj_export_bom_html",
     "proj_export_netlist", "proj_export_pdf", "proj_get_board_info",
     "proj_get_bom", "proj_get_component_info", "proj_get_focused",
     "proj_get_nets", "proj_get_parameters", "proj_get_stats",
-    "proj_import_from_kicad", "proj_list_documents", "proj_list_open", "proj_list_variants", "proj_open",
+    "proj_import_from_kicad", "proj_list_documents",
+    "proj_list_open", "proj_list_variants", "proj_open",
     "proj_remove_document", "proj_run_output", "proj_save",
     "proj_set_parameter", "proj_update_from_libraries",
-    "proj_visual_cross_probe",
-    "sch_place_comment", "sch_tidy_port_references",
+    "proj_visual_cross_probe", "sch_place_comment",
+    "sch_place_group_box", "sch_tidy_port_references",
 })
 # "parts" queries part providers (registries, local KiCad libraries)
 # and never touches the Altium bridge, so it works with no Altium
@@ -342,10 +345,16 @@ INTERACTION_OVERRIDES = {
     # Measures two objects and asks the clearance rule on the pair; writes
     # nothing. The pcb_ prefix alone would call it mutating.
     "pcb_measure_clearance": READONLY,
+    # Waits for the person at Altium to click a point or an object and
+    # reads what it was; nothing is written, so it claims no document.
+    "pcb_pick": READONLY,
     # Reads the Layer Stack Manager's own data for the board (layers with
     # their properties, drill pairs, spans, profiles, optionally its model)
     # and writes nothing; the pcb_ prefix alone would call it silent.
     "pcb_layer_stack_manager": READONLY,
+    # Reads the layer counts, the electrical layers, names looked up and
+    # which layers hold anything; writes nothing.
+    "pcb_layer_info": READONLY,
     # Reads a database library's declared tables and fields. The lib_ prefix
     # does not make that clear to the classifier; it writes nothing.
     "lib_dblib_info": READONLY,

@@ -139,7 +139,7 @@ def test_the_board_writer_reindexes_a_via_after_a_mask_write():
     assert apply < body.index("Held := EnsureIndexed(Board, Prim, Before);")
     assert body.count("BoardIndexState(") == 1
     # board pads never move: MayMove False
-    assert "False, Addr, Notes, True);" in body
+    assert "False, Addr, Notes, Robots);" in body
 
 
 def test_pads_are_written_as_integers_in_main_set_pad_geometry_order():
@@ -233,14 +233,16 @@ def test_the_read_back_reads_one_dispatch_deep():
     assert "If (Key = 'id') Or (Copy(Key, 1, 1) = '?') Then Continue;" in body
 
 
-def test_testpoints_and_the_ipc4761_type_are_read_only():
+def test_testpoints_are_read_only_and_the_ipc4761_type_is_written():
     code = _code(UNIT)
     for field in ("testpoint_top", "testpoint_bottom", "assy_testpoint_top",
-                  "assy_testpoint_bottom", "structure_type"):
+                  "assy_testpoint_bottom"):
         assert f"|{field}:b:w" not in code and f"|{field}:n:w" not in code
-    # read by the members main already compiles (PCB.pas ViaStructureJson)
-    assert "VS := Via.ViaStructure;" in _routine(UNIT, "RowsPVViaStructure")
-    assert "SetState_ViaStructure" not in code and "IsTestpoint_Top :=" not in code
+    assert "IsTestpoint_Top :=" not in code
+    # the type: written as its number, its name read only; both read
+    # through the shared Utils.pas helpers (test_via_structure_type.py)
+    assert "|structure_type:i:w|structure:s:r|" in code
+    assert "ViaStructureOf(Via)" in _routine(UNIT, "RowsPVViaStructure")
 
 
 # --- the pure routines under Free Pascal --------------------------------------
@@ -253,7 +255,7 @@ _LIFTED = [
     ("Utils.pas", "FilterWildMatch"), ("Utils.pas", "FilterOpHolds"),
     ("RowsCore.pas", "RowsIntStr"), ("RowsCore.pas", "RowsIntOf"),
     ("RowsCore.pas", "RowsAngleDeg"),
-    ("RowsCore.pas", "RowsPointListOk"), ("RowsCore.pas", "RowsTypeWord"), ("RowsCore.pas", "RowsLen"),
+    ("RowsCore.pas", "RowsPointListOk"), ("RowsCore.pas", "RowsOutlineOk"), ("RowsCore.pas", "RowsTypeWord"), ("RowsCore.pas", "RowsLen"),
     ("RowsCore.pas", "RowsCoord"), ("RowsCore.pas", "RowsFieldAt"),
     ("RowsCore.pas", "RowsFieldType"), ("RowsCore.pas", "RowsFieldWritable"),
     ("RowsCore.pas", "RowsSpecNames"), ("RowsCore.pas", "RowsSpecNameList"),
@@ -288,7 +290,8 @@ CHECKS = [
     "RowsFieldWritable(PCBVIA, 'tenting_bottom') and RowsFieldWritable(LIBVIA, 'size_mid')",
     "not RowsFieldWritable(LIBVIA, 'testpoint_top')",
     "not RowsFieldWritable(PCBVIA, 'assy_testpoint_bottom')",
-    "not RowsFieldWritable(PCBVIA, 'structure_type')",
+    "RowsFieldWritable(PCBVIA, 'structure_type') and RowsFieldWritable(LIBVIA, 'structure_type')",
+    "not RowsFieldWritable(PCBVIA, 'structure') and (RowsFieldType(LIBVIA, 'structure') = 's')",
     "not RowsFieldWritable(PCBVIA, 'net') and not RowsFieldWritable(PCBVIA, 'x')",
     "RowsFieldWritable(LIBPAD, 'name') and RowsFieldWritable(LIBPAD, 'x')",
     "not RowsFieldWritable(PCBPAD, 'name') and not RowsFieldWritable(PCBPAD, 'y')",
@@ -509,11 +512,11 @@ def test_the_library_writer_writes_only_what_would_change():
 
 
 def test_undo_false_drops_only_the_per_object_undo_record():
-    """undo=false (library writer only) leaves out the per-object
-    BeginModify / EndModify messages and nothing else: the edit bracket,
-    the redraw and the read-back stay; the board writer always sends them;
-    the dispatcher refuses undo=false for any other kind and a value that
-    is neither true nor false."""
+    """undo=false leaves out the per-object BeginModify / EndModify
+    messages and nothing else: the edit bracket and the redraw stay (the
+    read-back has its own switch, verify=false); the dispatcher refuses
+    either switch for a schematic document and a value that is neither
+    true nor false."""
     for name in ("RowsPVPadApply", "RowsPVViaApply"):
         body = _routine(UNIT, name)
         assert body.count("PCBServer.SendMessageToRobots(") == 2
@@ -524,11 +527,18 @@ def test_undo_false_drops_only_the_per_object_undo_record():
     assert "IgnoreChanges" not in lib.replace("BeginIgnoreChanges gained", "")
     assert "PcbBeginEdit(0);" in lib and "PcbEndEdit(0);" in lib
     pcb = _routine(UNIT, "RowsPVPcbWrite")
-    assert "RowsUndoOff" not in pcb
-    assert re.search(r"Addr, Notes, True\);", pcb)
+    assert "Robots := Not RowsUndoOff(Params);" in pcb
+    assert re.search(r"Addr, Notes, Robots\);", pcb)
+    for body in (lib, pcb):
+        assert "Verify := Not RowsVerifyOff(Params);" in body
+        flat = re.sub(r"\s+", " ", body)
+        assert "If Verify Then If Not RowsPVCheck(" in flat
+        assert flat.count("RowsPVCheck(") == 1
     off = _routine("RowsCore.pas", "RowsUndoOff")
     assert "ExtractJsonValue(Params, 'undo'))) = 'false'" in off
     rows = _code("Rows.pas")
-    assert "(Undo = 'false') And (Key <> 'pcblib/pad') And (Key <> 'pcblib/via')" in rows
+    assert "(Undo = 'false') And (Doc <> 'pcblib') And (Doc <> 'pcb')" in rows
+    assert "(Verify = 'false') And (Doc <> 'pcblib') And (Doc <> 'pcb')" in rows
+    assert "(Verify <> '') And (Verify <> 'true') And (Verify <> 'false')" in rows
     assert "(Undo <> '') And (Undo <> 'true') And (Undo <> 'false')" in rows
     assert rows.index("(Undo = 'false') And") < rows.index("'pcblib/track': Result := RowsPcbLibTrackWrite")

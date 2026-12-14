@@ -31,7 +31,8 @@ _PAS = Path(__file__).resolve().parents[1] / "scripts" / "altium" / "Generic.pas
 #: Not a handler: a helper called by handlers that mark for themselves.
 #: Build an object for a caller that registers and marks it on the sheet;
 #: they never touch a document themselves.
-_HELPERS = {"SetCompParamText", "NewParamSet", "NewParamSetFrom"}
+_HELPERS = {"SetCompParamText", "NewParamSet", "NewParamSetFrom",
+            "PlaceHarnessMark"}
 
 
 @pytest.fixture(scope="module")
