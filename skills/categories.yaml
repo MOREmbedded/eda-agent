@@ -1,0 +1,54 @@
+# Shared vocabulary for skills and their rules.
+# Every SKILL.md metadata.category and every rule's category must be a key
+# under `categories`; every applies_to value must be a key under `applies_to`.
+# A client workspace may add entries in <workspace>/.eda-agent/skills/categories.yaml
+# (never remove or redefine these).
+schema: eda-agent/skill-categories/v1
+
+categories:
+  schematic:
+    title: Schematic design
+    covers: Circuit capture, sheet structure, net naming, ERC, reference circuits.
+  pcb:
+    title: PCB layout
+    covers: Stackup, placement, routing, planes and pours, DRC, outputs from the board.
+  library:
+    title: Library parts
+    covers: Symbols, footprints, 3D models and how they are drawn and checked.
+  a365:
+    title: Altium 365 workspace
+    covers: Managed items, lifecycle, revisions, Explorer, the server save and release flow.
+  components-search:
+    title: Component search and selection
+    covers: Finding parts, parametric search, availability, lifecycle, duplicates in the library.
+  components-replacement:
+    title: Component replacement
+    covers: Alternates, second sources, drop-in and pin-compatible replacements, EOL handling.
+  review:
+    title: Design review
+    covers: Checklists and audits of schematics, layouts, libraries and BOMs.
+  research:
+    title: Research and documents
+    covers: Datasheets, package drawings, app notes, standards, citing sources.
+  simulation:
+    title: Simulation and analysis
+    covers: SPICE, signal and power integrity, thermal, EMC.
+  manufacturing:
+    title: Manufacturing
+    covers: DFM, fab capabilities, assembly, BOM and fabrication outputs.
+  workflow:
+    title: Working discipline
+    covers: How the agent works with the user and the tools - verification, safety, file handling.
+
+applies_to:
+  any: Anything in the category.
+  symbol: Schematic library symbol.
+  footprint: PCB library footprint.
+  model3d: 3D body or STEP model.
+  component: Library component that links symbol, footprint, model and parameters.
+  a365-item: Any managed item on an Altium 365 server.
+  schematic: Schematic documents.
+  pcb: PCB documents.
+  bom: Bill of materials and part data.
+  datasheet: Datasheets and other source documents.
+  project: Whole project or workspace.
