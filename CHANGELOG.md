@@ -16,6 +16,11 @@ maturity classification for every tool.
 
 ### Added
 
+- **Plan a new library part from the library's patterns.** New tools
+  `lib_plan_part` and `lib_learn_patterns` read a scanned library offline:
+  exists-check by MPN (packaging suffix ignored), closest MPN siblings,
+  and a proposal for type, folder, symbol and footprint to reuse, Comment,
+  Description and the type's parameter set, each with its evidence.
 - **Calculators tab redesign.** Full-width layout, searchable
   navigator with group icons, grouped inputs with unit controls, large
   primary results, and engineering drawings with dimension lines tied
