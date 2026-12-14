@@ -32,6 +32,8 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from .atomicfile import replace_with_retry
+
 TTL_S = 2 * 60 * 60
 _ENV_OFF = "EDA_AGENT_RULE_GATE"
 
@@ -135,7 +137,7 @@ def _write_state(data: dict, ws: Optional[Path]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        replace_with_retry(tmp, path)
     except OSError:
         pass  # the gate never breaks a tool over a state file
 

@@ -25,24 +25,21 @@ async def _apply_footprint(bridge, name: str, library_path: str,
     for act in actions:
         op = act["op"]
         if op == "delete_text":
-            params = {"footprint_name": name, "text": act["text"], "confirm": "true"}
-            if library_path:
-                params["library_path"] = library_path
-            reply = await bridge.send_command_async("library.delete_footprint_primitives", params)
+            delete = {"footprint_name": name, "text": act["text"], "confirm": "true",
+                      "library_path": library_path}
+            reply = await bridge.send_command_async("library.delete_footprint_primitives",
+                                                    delete)
         elif op == "add_text":
-            params = {"text": act["text"], "x": _mm(act["x"]), "y": _mm(act["y"]),
-                      "size": _mm(act["size"]), "width": _mm(act.get("width") or act["size"] / 10),
-                      "rotation": 0, "layer": act["layer"], "units": "mm",
-                      "justification": act.get("justification", "center"),
-                      "component_name": name}
-            if act.get("single_line"):
-                params["single_line"] = "true"
-            if act.get("font_name"):
-                params["font_name"] = act["font_name"]
-                params["use_ttfont"] = "true"
-            if library_path:
-                params["library_path"] = library_path
-            reply = await bridge.send_command_async("library.add_footprint_text", params)
+            text = {"text": act["text"], "x": _mm(act["x"]), "y": _mm(act["y"]),
+                    "size": _mm(act["size"]),
+                    "width": _mm(act.get("width") or act["size"] / 10),
+                    "rotation": 0, "layer": act["layer"], "units": "mm",
+                    "justification": act.get("justification", "center"),
+                    "component_name": name, "library_path": library_path,
+                    "single_line": "true" if act.get("single_line") else "",
+                    "font_name": act.get("font_name") or "",
+                    "use_ttfont": "true" if act.get("font_name") else ""}
+            reply = await bridge.send_command_async("library.add_footprint_text", text)
         elif op == "add_region":
             payload, problems = _regions_payload([{"layer": act["layer"],
                                                    "points": act["points"]}])
