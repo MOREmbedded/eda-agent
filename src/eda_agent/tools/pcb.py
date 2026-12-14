@@ -1202,6 +1202,59 @@ _PCB_VIEW_OPTIONS = {
     "sheet_line_color": "SheetLineColor",
 }
 
+#: Object kinds pcb_view_options draws full, draft or hidden: the script
+#: takes each as the option ``DrawMode.<kind>``. Altium keeps one draw
+#: mode per kind for the whole editor, not per board.
+_PCB_DRAW_MODE_KINDS = ("arc", "fill", "pad", "polygon", "dimension", "text",
+                        "track", "via", "coordinate", "region", "body")
+_PCB_DRAW_MODES = ("full", "draft", "hidden")
+_DRAW_MODE_ARG = "draw_mode_"
+
+
+def _draw_mode_values(draw_modes: Any) -> tuple[dict[str, str], Optional[dict[str, Any]]]:
+    """``draw_modes`` as run_options values (``draw_mode_<kind>``), or a
+    refusal when it is not a dict of offered kinds to offered modes.
+    Nothing is sent when a refusal comes back."""
+    if draw_modes is None:
+        return {}, None
+    if not isinstance(draw_modes, dict):
+        return {}, {"ok": False, "reason": "draw_modes is {kind: full, draft or hidden}"}
+    values: dict[str, str] = {}
+    for kind, mode in draw_modes.items():
+        key = kind.strip().lower() if isinstance(kind, str) else kind
+        if key not in _PCB_DRAW_MODE_KINDS:
+            return {}, {"ok": False, "reason": (
+                f"draw_modes: {kind!r} is not a kind offered; the kinds are "
+                + ", ".join(_PCB_DRAW_MODE_KINDS))}
+        word = mode.strip().lower() if isinstance(mode, str) else mode
+        if word not in _PCB_DRAW_MODES:
+            return {}, {"ok": False, "reason": (
+                f"draw_modes: {kind} is full, draft or hidden, not {mode!r}")}
+        values[_DRAW_MODE_ARG + key] = word
+    return values, None
+
+
+def _draw_modes_out(reply: Any) -> Any:
+    """Move the draw modes out of ``options`` into ``draw_modes`` (one per
+    kind), and name them ``draw_modes.<kind>`` in ``not_applied`` and
+    ``refused``."""
+    if not isinstance(reply, dict):
+        return reply
+    options = reply.get("options")
+    if isinstance(options, dict):
+        reply["draw_modes"] = {kind: options.pop(_DRAW_MODE_ARG + kind, None)
+                               for kind in _PCB_DRAW_MODE_KINDS}
+    for key in ("not_applied", "refused"):
+        if isinstance(reply.get(key), list):
+            reply[key] = ["draw_modes." + k[len(_DRAW_MODE_ARG):]
+                          if isinstance(k, str) and k.startswith(_DRAW_MODE_ARG) else k
+                          for k in reply[key]]
+    return reply
+
+
+#: The board display units pcb_board_options takes.
+_DISPLAY_UNITS = ("mil", "mm", "toggle")
+
 #: Board editor editing preferences: argument name to Altium's.
 _PCB_EDIT_OPTIONS = {
     "rotation_step": "RotationStep",
@@ -1667,7 +1720,8 @@ def register_pcb_tools(mcp):
         """Assign component pads to existing board nets, batch in ONE call.
 
         Part of the scripted netlist transfer (see pcb_build_from_project).
-        Each binding sets the net of a placed part's pad, matched by name.
+        Each binding sets the net of a placed part's pads of that name (all
+        of them: a shield or tab is often several pads with one number).
         The net must already exist; a binding to a missing net fails.
 
         Keep rows for the same designator adjacent; it is faster.
@@ -1677,7 +1731,7 @@ def register_pcb_tools(mcp):
                 ``pin`` (pad name, e.g. "3" or "A1"), ``net``.
 
         Returns:
-            Dict with ``bound`` / ``failed`` counts plus
+            Dict with ``bound`` (pads) / ``failed`` (bindings) counts plus
             ``missing_components`` / ``missing_pads`` / ``missing_nets``
             name lists. Each list stops at 50 entries and carries its
             own ``*_total`` and ``*_truncated`` fields -- read those
@@ -2208,6 +2262,7 @@ def register_pcb_tools(mcp):
         coarse_color: Optional[str] = None,
         fine_style: Optional[str] = None,
         coarse_style: Optional[str] = None,
+        display_unit: Optional[str] = None,
     ) -> dict[str, Any]:
         """Read, or set, the active board's grids, in mils, and their look.
 
@@ -2234,6 +2289,8 @@ def register_pcb_tools(mcp):
                 and the coarse visible grid.
             fine_style / coarse_style: "lines", "dots" or "none" (not
                 drawn). dot_grid sets the fine style too: give one.
+            display_unit: "mm" or "mil", the grid's own unit (the grid
+                editor's Units), which snap_unit does not set.
 
         Returns:
             ``snap_x``, ``snap_y``, ``component_x``, ``component_y``,
@@ -2241,7 +2298,8 @@ def register_pcb_tools(mcp):
             ``visible_factor``, ``visible_big_factor``, ``snap_unit``,
             ``visible_unit``, ``visible_big_unit``, ``dot_grid``,
             ``fine_color``, ``coarse_color``, ``fine_style``,
-            ``coarse_style``, ``document`` and ``not_applied``.
+            ``coarse_style``, ``display_unit`` (with Altium's number,
+            ``display_unit_raw``), ``document`` and ``not_applied``.
         """
         params: dict[str, Any] = {}
         for key, value in (("snap_x", snap_x), ("snap_y", snap_y),
@@ -2259,7 +2317,8 @@ def register_pcb_tools(mcp):
                 return {"ok": False, "reason": "visible_big_factor is more than 0"}
             params["visible_big_factor"] = repr(float(visible_big_factor))
         for key, value in (("snap_unit", snap_unit), ("visible_unit", visible_unit),
-                           ("visible_big_unit", visible_big_unit)):
+                           ("visible_big_unit", visible_big_unit),
+                           ("display_unit", display_unit)):
             if value is None:
                 continue
             if value.strip().lower() not in ("mm", "mil"):
@@ -2280,6 +2339,10 @@ def register_pcb_tools(mcp):
             params[key] = value.strip().lower()
         if dot_grid is not None and fine_style is not None:
             return {"ok": False, "reason": "dot_grid sets the fine style: give fine_style or dot_grid"}
+        if not params:
+            # A read: said as one, so the bridge does not record the board
+            # as edited by it.
+            params["action"] = "read"
         return await get_bridge().send_command_async("pcb.set_grids", params)
 
     @mcp.tool()
@@ -2313,14 +2376,15 @@ def register_pcb_tools(mcp):
         board_line_color: Optional[int] = None,
         sheet_area_color: Optional[int] = None,
         sheet_line_color: Optional[int] = None,
+        draw_modes: Optional[dict[str, str]] = None,
     ) -> dict[str, Any]:
         """Read, or set, how the board editor draws a board: net names
         and numbers on pads and vias, test points, single layer mode,
         special strings shown as their values, and net highlighting.
 
         These are Altium's own preferences and apply to every board. A
-        board must be open. Call with nothing to read; every option set
-        is read back.
+        board or .PcbLib must be open. Call with nothing to read; every
+        option set is read back.
 
         Args:
             show_pad_nets: Net names on pads.
@@ -2359,11 +2423,19 @@ def register_pcb_tools(mcp):
                 and of the sheet area and border.
                 Colours are Altium's numbers: red + 256 * green +
                 65536 * blue, 0 to 16777215.
+            draw_modes: {kind: "full" | "draft" | "hidden"}; kinds arc,
+                fill, pad, polygon, dimension, text, track, via,
+                coordinate, region, body. Editor-wide (every open board
+                and library, not saved): read it first, put it back.
 
         Returns:
-            ``options`` (each option by these names), ``changed``,
-            ``not_applied``, ``refused`` and ``unknown``.
+            ``options`` (each option by these names), ``draw_modes``
+            (every kind), ``changed``, ``not_applied``, ``refused`` and
+            ``unknown``.
         """
+        draw_values, refusal = _draw_mode_values(draw_modes)
+        if refusal:
+            return refusal
         refusal = _option_number_refusal({
             "text_as_box_below": text_as_box_below,
             "pad_net_min_font_size": pad_net_min_font_size}, {
@@ -2373,7 +2445,10 @@ def register_pcb_tools(mcp):
             "sheet_area_color": sheet_area_color, "sheet_line_color": sheet_line_color})
         if refusal:
             return refusal
-        return await run_options("pcb.editor_options", _PCB_VIEW_OPTIONS, {
+        names = dict(_PCB_VIEW_OPTIONS)
+        names.update({_DRAW_MODE_ARG + kind: "DrawMode." + kind
+                      for kind in _PCB_DRAW_MODE_KINDS})
+        reply = await run_options("pcb.editor_options", names, {
             "show_pad_nets": show_pad_nets, "show_pad_numbers": show_pad_numbers,
             "show_via_nets": show_via_nets, "show_test_points": show_test_points,
             "single_layer_mode": single_layer_mode,
@@ -2397,7 +2472,9 @@ def register_pcb_tools(mcp):
             "pad_net_font_background": pad_net_font_background,
             "default_truetype_font": default_truetype_font,
             "board_area_color": board_area_color, "board_line_color": board_line_color,
-            "sheet_area_color": sheet_area_color, "sheet_line_color": sheet_line_color})
+            "sheet_area_color": sheet_area_color, "sheet_line_color": sheet_line_color,
+            **draw_values})
+        return _draw_modes_out(reply)
 
     @mcp.tool()
     async def pcb_edit_options(
@@ -2908,6 +2985,12 @@ def register_pcb_tools(mcp):
             in mils, ``radius_mils``, ``angle``, ``fold_index``),
             ``split_lines`` (by index) and ``layer_stacks``. A region is
             named in the other tools by its name or by "#<index>".
+            ``rigid_flex_advanced`` is true on a board in Advanced
+            rigid-flex mode: there the board keeps all bend lines in one
+            list, each region lists the ones whose middle lies in it
+            (``outline_index`` is the place in the board's list), and
+            ``unplaced_bend_lines`` holds those whose middle is in no
+            region, named "#unplaced" in the bend line tools.
         """
         return await _board_regions({"action": "read"})
 
@@ -2924,14 +3007,17 @@ def register_pcb_tools(mcp):
 
         Returns:
             The rigid-flex setup afterwards, with ``changed`` true when a
-            split line was added.
+            split line was added. Rebuilding the regions empties an
+            Advanced-mode board's bend lines; they are put back, and
+            ``bend_lines_not_restored`` counts any that could not be.
         """
         return await _board_regions({"action": "split", **_points(x1, y1, x2, y2)})
 
     @mcp.tool()
     async def pcb_remove_split_line(index: int) -> dict[str, Any]:
         """Remove a split line (its index from pcb_get_board_regions); the
-        regions on either side join again.
+        regions on either side join again. Bend lines are kept as in
+        pcb_split_board.
         """
         if index < 0:
             return {"ok": False, "reason": "index is 0 or more"}
@@ -2948,7 +3034,9 @@ def register_pcb_tools(mcp):
         angle in degrees and fold order (the order bends are folded in 3D).
         The region is named as pcb_get_board_regions lists it, or
         "#<index>". Altium stretches the line to the region's edges; a
-        line that does not cross the region is refused.
+        line that does not cross the region is refused. In Advanced
+        rigid-flex mode the line is kept as drawn and is refused when its
+        middle is not in the region.
 
         Returns:
             The rigid-flex setup afterwards, the new line in
@@ -2977,7 +3065,8 @@ def register_pcb_tools(mcp):
     ) -> dict[str, Any]:
         """Change a bend line's radius, angle or fold order: the region it
         belongs to and its index there, as pcb_get_board_regions lists
-        them. Read back in the region's ``bend_lines``.
+        them ("#unplaced" for a line in ``unplaced_bend_lines``). Read
+        back in the region's ``bend_lines``.
         """
         if index < 0:
             return {"ok": False, "reason": "index is 0 or more"}
@@ -3004,7 +3093,8 @@ def register_pcb_tools(mcp):
     @mcp.tool()
     async def pcb_delete_bend_line(region: str, index: int) -> dict[str, Any]:
         """Delete a bend line: the region it belongs to and its index there,
-        as pcb_get_board_regions lists them."""
+        as pcb_get_board_regions lists them ("#unplaced" for a line in
+        ``unplaced_bend_lines``)."""
         if index < 0:
             return {"ok": False, "reason": "index is 0 or more"}
         if not region.strip():
@@ -3189,7 +3279,8 @@ def register_pcb_tools(mcp):
             (name, sections: name, parent, stacks), ``stack`` (name, id,
             symmetric, flex),
             ``stacks_count``, ``stackup_type``, ``roughness_model``,
-            ``via_spans`` (name, type, start_layer, stop_layer),
+            ``via_spans`` (name, type, start_layer, stop_layer; before
+            Altium 25 ``layers_read`` false instead of the two layers),
             ``drill_spans``, ``impedance_profiles`` (name, impedance_ohm)
             and, when asked, ``model``; with compare, ``out_of_step``
             (layer, field, board, stack_manager) and ``in_step``.
@@ -3684,18 +3775,19 @@ def register_pcb_tools(mcp):
     @mcp.tool()
     async def pcb_via_structures(limit: int = 200) -> dict[str, Any]:
         """How the board's vias are protected and drilled: each via's
-        structure type and its features (the IPC-4761 tenting, plugging,
-        filling and capping, each with side and material; Altium's numbers)
-        and its back drilling (stub lengths and hole oversize). Vias that
-        agree are counted together.
+        IPC-4761 type (0 = none .. 12, named as in lib_set_via_properties)
+        and its features (tenting, plugging, filling and capping, each with
+        side and material; Altium's numbers) and its back drilling (stub
+        lengths and hole oversize). Vias that agree are counted together.
 
         Args:
             limit: The most distinct kinds listed.
 
         Returns:
             ``vias`` and ``structures`` (``vias``, ``structure_type``,
-            ``features``, ``back_drilled``, ``top_stub_mils``,
-            ``bottom_stub_mils``, ``oversize_mils``).
+            ``structure``, ``structure_label``, ``features``,
+            ``back_drilled``, ``top_stub_mils``, ``bottom_stub_mils``,
+            ``oversize_mils``).
         """
         if limit < 1:
             return {"ok": False, "reason": "limit is 1 or more"}
@@ -3726,25 +3818,38 @@ def register_pcb_tools(mcp):
     @mcp.tool()
     async def pcb_board_options(
         polygon_name_template: Optional[int] = None,
+        display_unit: Optional[str] = None,
     ) -> dict[str, Any]:
         """Read, or set, settings saved in the active board: the template
-        new pours are named from, and (read only) whether split planes
-        are made automatically.
+        new pours are named from, (read only) whether split planes are
+        made automatically, and the unit Altium shows coordinates in.
+
+        Also acts on a .PcbLib in front (its own board, never another):
+        there only the display unit, the pour settings read null.
 
         Args:
             polygon_name_template: Altium's number for the naming
                 template (read the current one first). A pour with
                 AutoGenerateName set takes its name from it.
+            display_unit: "mil", "mm" or "toggle" (the other one, as
+                Ctrl+Q): the unit of the status bar and dialogs. Not the
+                session's length unit, which length_units sets.
 
         Returns:
             ``polygon_name_template``, ``automatic_split_planes``,
-            ``changed`` and ``not_applied``.
+            ``display_unit`` ("mil" or "mm"), ``display_unit_raw``
+            (Altium's number: 0 mm, 1 mil), ``changed`` and ``not_applied``.
         """
         params: dict[str, Any] = {}
         if polygon_name_template is not None:
             if polygon_name_template < 0:
                 return {"ok": False, "reason": "polygon_name_template is 0 or more"}
             params["polygon_name_template"] = str(polygon_name_template)
+        if display_unit is not None:
+            unit = display_unit.strip().lower() if isinstance(display_unit, str) else ""
+            if unit not in _DISPLAY_UNITS:
+                return {"ok": False, "reason": "display_unit is mil, mm or toggle"}
+            params["display_unit"] = unit
         return await get_bridge().send_command_async("pcb.board_options", params)
 
     @mcp.tool()
@@ -4374,7 +4479,7 @@ def register_pcb_tools(mcp):
         asymmetric part). A part given only a side or a rotation keeps its
         origin. Every part is read back.
 
-        A FLIP MIRRORS THE PART LEFT-RIGHT (seen from the top) about its
+        A flip mirrors the part left-right (seen from the top) about its
         origin, and Altium changes the rotation it reports: a part facing
         +Y in its library faces +Y on either side at the same rotation,
         one facing +X faces -X on the bottom. For a connector, read the
@@ -6472,7 +6577,7 @@ def register_pcb_tools(mcp):
         sets its pour index (``pour_order_off`` counts any that did not
         take). Copper fills that are rotated or not rectangular are best
         sent as regions. A created region takes, with ``teardrop``,
-        Altium's teardrop flag. THIS IS THE BULK COPPER CREATE: one file,
+        Altium's teardrop flag. This is the bulk copper create: one file,
         one transaction. A value past +/-214,748 mil (an arc's
         centre plus radius included) stops the whole apply before anything
         is sent, since Altium's coordinates cannot hold it; ``out_of_range``
@@ -6687,11 +6792,20 @@ def register_pcb_tools(mcp):
                                "added": len(added)}
         if not removed:
             return {**out, "dry_run": dry_run}
+        from ..layout.staircase import landed_stubs
+        stubs = landed_stubs(added, board.pads, board.vias)
+        create_rows = []
+        for idx, t in enumerate(added):
+            row: dict[str, Any] = {
+                "kind": "track", "layer": t.layer, "width": t.width,
+                "geom": [t.x1, t.y1, t.x2, t.y2], "net": t.net}
+            if idx in stubs:
+                row["stub"] = True
+            create_rows.append(row)
         geometry_map = {
             "delete": [{"kind": "track", "layer": t.layer, "width": t.width,
                         "key": [t.x1, t.y1, t.x2, t.y2]} for t in removed],
-            "create": [{"kind": "track", "layer": t.layer, "width": t.width,
-                        "geom": [t.x1, t.y1, t.x2, t.y2], "net": t.net} for t in added]}
+            "create": create_rows}
         map_path = get_config().workspace_dir / "tidy_tracks_map.json"
         map_path.write_text(json.dumps(geometry_map), encoding="utf-8")
         out["map"] = _map_summary(await pcb_apply_geometry_map(
@@ -6863,7 +6977,7 @@ def register_pcb_tools(mcp):
         of minus its larger size; through-hole pads are skipped.
 
         Apply with no ``designators`` uses the current variant's
-        Not-Fitted list. RESTORE THE SAME LIST YOU APPLIED: restore
+        Not-Fitted list. Restore the same list you applied: restore
         refuses without ``designators``, because restoring from a
         different variant would silently leave a fitted part without
         paste. Pass back the ``items`` the apply returned.
@@ -8028,7 +8142,7 @@ def register_pcb_tools(mcp):
         ``below`` (a layer already in the stack) it goes in at that place;
         otherwise Altium chooses.
 
-        THIS SAVES THE BOARD, with every change made to it so far. A via
+        This saves the board, with every change made to it so far. A via
         placed since the board was opened does not count on a layer added
         after it was opened until the board is loaded again, and a pour
         there that removes dead copper stays empty. ``reopen=False`` adds
@@ -8460,11 +8574,13 @@ def register_pcb_tools(mcp):
         timeout: float = 60.0,
         clean_first: bool = False,
         empty_only: bool = False,
+        restore_shelved: bool = False,
     ) -> dict[str, Any]:
         """Repour poured polygons on the open PCB, in pour order.
 
         Each polygon is rebuilt through the API, so a changed clearance
-        or board-edge rule takes effect. Shelved polygons stay shelved.
+        or board-edge rule takes effect. Shelved polygons stay shelved
+        unless ``restore_shelved=True``.
         ``repoured`` is true only when at least one polygon was rebuilt
         and none failed; each item reports its copper pieces and poured
         area before and after, so a repour that changed nothing shows.
@@ -8494,12 +8610,14 @@ def register_pcb_tools(mcp):
                 none, leaving them with no copper until the next repour.
                 For a command that avoids pour copper, such as
                 Teardrops, so that the pours are poured around its result.
+            restore_shelved: Restore shelved polygons on the board before
+                repouring (Altium restores all shelved polygons at once).
 
         Returns:
             ``repoured``, counts of ``polygons`` (selected), ``skipped``,
-            ``rebuilt``, ``shelved`` and ``failed``, ``clean``, ``empty``
-            and ``cleared_primitives``, per-polygon ``items``, and
-            ``not_found``: requested names no polygon has.
+            ``rebuilt``, ``shelved``, ``restored_shelved`` and ``failed``,
+            ``clean``, ``empty`` and ``cleared_primitives``, per-polygon
+            ``items``, and ``not_found``: requested names no polygon has.
         """
         for name in (names or []) + (exclude or []):
             if "|" in str(name):
@@ -8519,6 +8637,8 @@ def register_pcb_tools(mcp):
             params["clean"] = "true"
         if empty_only:
             params["empty"] = "true"
+        if restore_shelved:
+            params["restore_shelved"] = "true"
         bridge = get_bridge()
         result = await bridge.send_command_async("pcb.repour_polygons", params,
                                                  timeout=timeout)
@@ -10281,6 +10401,42 @@ def register_pcb_tools(mcp):
         return await bridge.send_command_async("pcb.layer_view", params)
 
     @mcp.tool()
+    async def pcb_layer_info(
+        names: Optional[Any] = None,
+        used_layers: bool = False,
+    ) -> dict[str, Any]:
+        """Plain facts about the board's layers. Reads only.
+
+        Always gives ``signal_layer_count`` (the layer stack's own count)
+        and ``electrical_layers``, the copper and plane layers in stack
+        order. Each layer has ``id`` (Altium's layer number), ``token``
+        (Altium's name for it, as "Top Layer"), ``layer`` (the name the
+        other pcb_ tools take, as "TopLayer"), ``name`` (the user's name),
+        ``plane``, and ``used``: whether any primitive sits on it.
+
+        With a PcbLib in front it reads the library's own board, the
+        footprint being edited, never another open board.
+
+        Args:
+            names: Layer names to look up (a list, or text with commas),
+                converted the way Altium's scripts convert one. Each comes
+                back under ``names`` with ``asked`` and the fields above,
+                or ``unknown`` true when Altium knows no layer by it.
+                ``matches`` is false when Altium took the name for a layer
+                whose token, name and user name all differ from it.
+            used_layers: True to add ``used_layers``: every layer anything
+                sits on, Mechanical17 and up included, enabled or not.
+        """
+        params: dict[str, str] = {}
+        asked = _layer_names("", names)
+        if asked:
+            params["names"] = ",".join(asked)
+        if used_layers:
+            params["used_layers"] = "true"
+        bridge = get_bridge()
+        return await bridge.send_command_async("pcb.layer_info", params)
+
+    @mcp.tool()
     async def pcb_view(
         action: str = "get",
         left: Optional[float] = None,
@@ -10331,6 +10487,78 @@ def register_pcb_tools(mcp):
         params = {"action": "set"}
         params.update({k: f"{float(v):.4f}" for k, v in sides.items()})
         return await get_bridge().send_command_async("pcb.view", params)
+
+    @mcp.tool()
+    async def pcb_pick(
+        action: str = "object",
+        prompt: str = "",
+        x: Optional[float] = None,
+        y: Optional[float] = None,
+        kinds: Optional[Any] = None,
+        timeout_s: float = 120.0,
+    ) -> dict[str, Any]:
+        """Let the user pick a point or an object in Altium, and read what it is.
+
+        "location" and "object" wait for the user to click in Altium: tell
+        them what to click before the call. The board or PCB library must
+        be the document in front (a PcbLib: the footprint being edited).
+        The bridge answers nothing else until the click; Esc in Altium
+        cancels. Nothing is changed.
+
+        Args:
+            action: "location" waits for a click on a point; "object" (the
+                default) for a click on an object; "object_at" gives the
+                object at x, y at once, asking the user only when several
+                objects are there.
+            prompt: the status bar text Altium shows while it waits.
+            x, y: the point for "object_at", in absolute board coordinates
+                (the frame of obj_query's X and Y, not from the origin).
+            kinds: the kinds a pick may return, a list or text with commas:
+                track, arc, via, pad, fill, region, text, polygon,
+                component, body, dimension, connection, split_plane.
+                Default: all but the last two; then a click inside a
+                placed part can answer the part: ask for pad for pads.
+            timeout_s: how long each wait for the reply lasts, in seconds.
+
+        Returns:
+            For "location": ``cancelled`` (Esc), ``x``, ``y``,
+            ``from_origin`` (from the board origin, the editor origin in a
+            library) and ``origin``. For an object: ``found`` (false when
+            the click hit no object of those kinds, or on Esc), ``kind``,
+            ``object_type``, ``layer``, ``net`` (copper kinds), ``name``
+            or ``text``, ``x`` / ``y`` where the kind has a position (a
+            track gives ``x1``..``y2``), ``bounds``, ``component`` (its
+            owner), ``in_component``, ``in_polygon``,
+            ``is_free_primitive``, and ``filter``:
+            ``BoundsLeft=..|BoundsBottom=..`` in mils, which obj_query and
+            obj_modify take with ``object_type`` to reach that object.
+            Lengths are in the session unit. Layers past Mechanical16 may
+            not be pickable.
+        """
+        act = (action or "object").strip().lower()
+        if act not in ("location", "object", "object_at"):
+            return {"success": False, "error": "BAD_ACTION",
+                    "reason": 'action is "location", "object" or "object_at"'}
+        params: dict[str, str] = {"action": act}
+        if prompt:
+            params["prompt"] = prompt
+        if act == "object_at":
+            if x is None or y is None:
+                return {"success": False, "error": "MISSING_PARAM",
+                        "reason": "object_at needs x and y"}
+            params["x"] = f"{float(x):.4f}"
+            params["y"] = f"{float(y):.4f}"
+        if isinstance(kinds, str):
+            names = kinds.strip().strip("[]").replace('"', "").split(",")
+        else:
+            names = [str(k) for k in (kinds or [])]
+        names = [k.strip() for k in names if k.strip()]
+        if names:
+            params["kinds"] = ",".join(names)
+        # A person has to click: each wait is far longer than a read's.
+        wait = max(1.0, float(timeout_s or 120.0))
+        return await get_bridge().send_command_async("pcb.pick", params,
+                                                     timeout=wait)
 
     @mcp.tool()
     async def pcb_set_layer_color(layer: str, color: str) -> dict[str, Any]:
@@ -11315,8 +11543,8 @@ def register_pcb_tools(mcp):
 
         Both nets must exist on the board.
 
-        A PAIR MADE ONLY ON THE BOARD IS REMOVED BY THE NEXT SCHEMATIC
-        SYNC. To keep it, define it in the schematic too: net names ending
+        A pair made only on the board is removed by the next schematic
+        sync. To keep it, define it in the schematic too: net names ending
         _P/_N with a DifferentialPair directive (sch_add_directive).
 
         Args:
@@ -11861,7 +12089,7 @@ def register_pcb_tools(mcp):
         A dimension with ends bound to board objects (pcb_dimension_bindings)
         is refused for geometry changes while keep_bindings is true. With
         keep_bindings=false its ends are unbound first: it is then drawn as
-        before but NO LONGER FOLLOWS the pad or arc it was bound to (fine
+        before but no longer follows the pad or arc it was bound to (fine
         when the drawing is redone by a tool anyway; rebind by dragging an
         end onto the object in Altium). keep_bindings=false alone just
         unbinds. A radial or diameter keeps its arc: only style changes.
@@ -12515,6 +12743,7 @@ def register_pcb_tools(mcp):
         col_spacing_mils: float = 0,
         mirror: bool = False,
         layer: str = "TopLayer",
+        rotation: Optional[int] = None,
     ) -> dict[str, Any]:
         """Place an embedded-board array (panel) referencing a child PCB.
 
@@ -12525,28 +12754,35 @@ def register_pcb_tools(mcp):
             child_path: Full path to the child .PcbDoc file.
             x, y: Bottom-left corner of the array in mils.
             rows, cols: Grid size (default 1x1).
-            row_spacing_mils, col_spacing_mils: Gap between array cells.
+            row_spacing_mils, col_spacing_mils: Pitch, cell to cell
+                (board size plus the gap); 0 keeps Altium's default.
             mirror: Flip the child board over when True.
             layer: Placement layer for the embedded-board primitive.
+            rotation: Turn the array 0, 90, 180 or 270 degrees.
 
         Returns:
-            Dict with success, child_path, rows, cols, x, y.
+            Dict with success, child_path, rows, cols, x, y, and the
+            rotation read back when one was given. obj_query
+            "eEmbeddedBoardObject" reads an array back.
         """
+        params = {
+            "child_path": child_path,
+            "x": str(x),
+            "y": str(y),
+            "rows": str(rows),
+            "cols": str(cols),
+            "row_spacing_mils": str(row_spacing_mils),
+            "col_spacing_mils": str(col_spacing_mils),
+            "mirror": "true" if mirror else "false",
+            "layer": layer,
+        }
+        if rotation is not None:
+            if rotation not in (0, 90, 180, 270):
+                return {"success": False, "error":
+                        f"rotation must be 0, 90, 180 or 270, not {rotation!r}"}
+            params["rotation"] = str(int(rotation))
         bridge = get_bridge()
-        return await bridge.send_command_async(
-            "pcb.place_embedded_board",
-            {
-                "child_path": child_path,
-                "x": str(x),
-                "y": str(y),
-                "rows": str(rows),
-                "cols": str(cols),
-                "row_spacing_mils": str(row_spacing_mils),
-                "col_spacing_mils": str(col_spacing_mils),
-                "mirror": "true" if mirror else "false",
-                "layer": layer,
-            },
-        )
+        return await bridge.send_command_async("pcb.place_embedded_board", params)
 
     @mcp.tool()
     async def pcb_check_fab_output(

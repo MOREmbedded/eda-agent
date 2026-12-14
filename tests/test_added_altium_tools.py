@@ -879,7 +879,10 @@ def test_board_grids_send_mils_and_refuse_zero(monkeypatch):
     assert sent == [("pcb.set_grids", {"snap_x": "5.0", "track": "25.4",
                                        "dot_grid": "true"})]
     _, sent = _sent(pcb, "register_pcb_tools", monkeypatch, "pcb_set_grids")
-    assert sent == [("pcb.set_grids", {})]
+    # A read says so, or the bridge records the board as edited by it.
+    assert sent == [("pcb.set_grids", {"action": "read"})]
+    from eda_agent.safety import command_leaves_documents
+    assert command_leaves_documents(*sent[0])
     for kwargs in ({"track": 0}, {"via": -5}):
         result, sent = _sent(pcb, "register_pcb_tools", monkeypatch,
                              "pcb_set_grids", **kwargs)
@@ -888,7 +891,7 @@ def test_board_grids_send_mils_and_refuse_zero(monkeypatch):
     # The component grid follows the snap grid; it is read, never written.
     assert "ComponentGridSizeX :=" not in body
     # Every value is read back against what was asked.
-    assert "If Abs(Got - V) > 0.001 Then" in body
+    assert "If Abs(Got - V) > 0.000001 Then" in body
     assert body.index("Board.DrawDotGrid := (DotStr = 'true');") < body.index(
         "If Board.DrawDotGrid <> (DotStr = 'true') Then")
 
@@ -1001,7 +1004,8 @@ def test_board_view_and_edit_options_map_names_both_ways(monkeypatch):
     command, params = bridge.sent[0]
     assert command == "pcb.editor_options"
     assert params["set"] == "ShowPadNets=true|SingleLayerMode=false"
-    assert params["names"].split(",") == list(pcb._PCB_VIEW_OPTIONS.values())
+    assert params["names"].split(",") == list(pcb._PCB_VIEW_OPTIONS.values()) + [
+        "DrawMode." + kind for kind in pcb._PCB_DRAW_MODE_KINDS]
     assert result["options"] == {"show_pad_nets": True, "single_layer_mode": False}
     assert result["not_applied"] == ["single_layer_mode"]
     bridge.sent.clear()
@@ -1023,8 +1027,8 @@ def test_board_options_reach_only_names_the_script_knows():
             continue
         assert f"Opts.{altium} := " in _body("PCB.pas", "PcbOptionSet"), altium
     handler = _body("PCB.pas", "PCB_EditorOptions")
-    # The PCB server holds these and loads with the first board.
-    assert handler.index("GetPCBBoardAnywhere(0) = Nil") < handler.index(
+    # The PCB server holds these and loads with the first board or library.
+    assert handler.index("Board := OptionsBoard(0);") < handler.index(
         "Opts := PCBServer.SystemOptions")
 
 
@@ -1164,6 +1168,20 @@ def test_schematic_display_options_are_wired():
                    "DefaultTemplateFileName", "AlwaysDrag"):
         assert altium in generic._SCH_EDITOR_OPTIONS.values()
         assert f"Prefs.{altium} := " in _body("Generic.pas", "SchOptionSet"), altium
+
+
+def test_the_dot_grid_is_set_by_altiums_own_enum_names():
+    """dot_grid is ISch_Preferences.VisibleGridStyle (TVisibleGrid), a
+    switch here: read as "is it eDotGrid", written as eDotGrid or
+    eLineGrid by name, never as a guessed ordinal."""
+    assert generic._SCH_EDITOR_OPTIONS["dot_grid"] == "VisibleGridStyle"
+    assert "(Name = 'VisibleGridStyle') Then Result := 'b'" in re.sub(
+        r"\s+", " ", _body("Generic.pas", "SchOptionKind"))
+    assert ("Else If Name = 'VisibleGridStyle' Then Result := "
+            "BoolToJsonStr(Prefs.VisibleGridStyle = eDotGrid)") in _body("Generic.pas",
+                                                                       "SchOptionGet")
+    assert ("If B Then Prefs.VisibleGridStyle := eDotGrid Else Prefs.VisibleGridStyle "
+            ":= eLineGrid;") in _body("Generic.pas", "SchOptionSet")
 
 
 def test_undo_and_violation_clearing_stay_out():

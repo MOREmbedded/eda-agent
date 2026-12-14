@@ -1067,6 +1067,148 @@ Begin
     Else Result := 0;
 End;
 
+{ 0, 90, 180 or 270, a whole number of degrees: the turns an embedded     }
+{ board array takes (#503). The text is checked as a number first.        }
+Function IsQuarterTurn(S : String) : Boolean;
+Var
+    F : Double;
+Begin
+    Result := False;
+    If Not IsFloatStr(S) Then Exit;
+    F := StrToFloatDef(Trim(S), -1);
+    Result := (F = 0) Or (F = 90) Or (F = 180) Or (F = 270);
+End;
+
+{..............................................................................}
+{ IPC-4761 via structure types (#511): the "Via Features" type of a via in  }
+{ Altium's Properties panel. The number is the position in Altium's own     }
+{ list: 0 None, 1 Type1a, 2 Type1b, 3 Type2a, 4 Type2b, 5 Type3a, 6 Type3b,  }
+{ 7 Type4a, 8 Type4b, 9 Type5, 10 Type6a, 11 Type6b, 12 Type7 (checked on   }
+{ AD 26.12 against vias set by hand in the panel). A via never given a     }
+{ type, and one set to None, has no structure object at all: both are 0.   }
+{ Altium builds a typed via's feature list (tenting, covering, plugging,   }
+{ filling, capping) from the number itself.                                }
+{..............................................................................}
+
+{ The short name of a type number ('none', 'type1a' .. 'type7'), '' outside }
+{ 0 .. 12.                                                                  }
+Function ViaStructureName(N : Integer) : String;
+Begin
+    Result := '';
+    If N = 0 Then Result := 'none'
+    Else If N = 1 Then Result := 'type1a'
+    Else If N = 2 Then Result := 'type1b'
+    Else If N = 3 Then Result := 'type2a'
+    Else If N = 4 Then Result := 'type2b'
+    Else If N = 5 Then Result := 'type3a'
+    Else If N = 6 Then Result := 'type3b'
+    Else If N = 7 Then Result := 'type4a'
+    Else If N = 8 Then Result := 'type4b'
+    Else If N = 9 Then Result := 'type5'
+    Else If N = 10 Then Result := 'type6a'
+    Else If N = 11 Then Result := 'type6b'
+    Else If N = 12 Then Result := 'type7';
+End;
+
+{ What a type number does, in the words of Altium's list. }
+Function ViaStructureLabel(N : Integer) : String;
+Begin
+    Result := '';
+    If N = 0 Then Result := 'None'
+    Else If (N = 1) Or (N = 2) Then Result := 'Tenting'
+    Else If (N = 3) Or (N = 4) Then Result := 'Tenting & Covering'
+    Else If (N = 5) Or (N = 6) Then Result := 'Plugging'
+    Else If (N = 7) Or (N = 8) Then Result := 'Plugging & Covering'
+    Else If N = 9 Then Result := 'Filling'
+    Else If (N = 10) Or (N = 11) Then Result := 'Filling & Covering'
+    Else If N = 12 Then Result := 'Filling & Capping';
+End;
+
+{ A type as a caller writes it: the number (0 .. 12) or a name, case,      }
+{ spaces, '-' and '_' ignored, the 'type' prefix optional ('Type3a',        }
+{ 'type 3a', '3a', 'none'). A bare number is always the NUMBER, so '5' is   }
+{ Type3a and 'type5' is 9. -1 for anything else.                           }
+Function ViaStructureCode(S : String) : Integer;
+Var
+    T, Ch : String;
+    I, N : Integer;
+    AllDigits : Boolean;
+Begin
+    Result := -1;
+    T := LowerCase(Trim(S));
+    T := StringReplace(T, ' ', '', -1);
+    T := StringReplace(T, '-', '', -1);
+    T := StringReplace(T, '_', '', -1);
+    If T = '' Then Exit;
+    AllDigits := True;
+    For I := 1 To Length(T) Do
+    Begin
+        Ch := Copy(T, I, 1);
+        If (Ch < '0') Or (Ch > '9') Then AllDigits := False;
+    End;
+    If AllDigits Then
+    Begin
+        { At most two digits before StrToInt, which raises past 32 bits. }
+        If Length(T) > 2 Then Exit;
+        N := StrToInt(T);
+        If N <= 12 Then Result := N;
+        Exit;
+    End;
+    If T = 'none' Then
+    Begin
+        Result := 0;
+        Exit;
+    End;
+    If Copy(T, 1, 4) = 'type' Then T := Copy(T, 5, Length(T));
+    For N := 1 To 12 Do
+        If Copy(ViaStructureName(N), 5, 2) = T Then Result := N;
+End;
+
+{ A via's type number, 0 when it has no structure object, -1 when this     }
+{ build cannot read it. Read through the structure object, the members     }
+{ pcb.via_structures has always used.                                     }
+Function ViaStructureOf(Via : IPCB_Via) : Integer;
+Var
+    VS : IPCB_ViaStructure;
+    Code : Integer;
+Begin
+    Result := -1;
+    { Library via reads ask this on any Altium. Where a version lacks the  }
+    { member, asking stops the script, so an older one answers unreadable. }
+    Code := AltiumVersionCode(0);
+    If (Code > 0) And (Code < 2500) Then Exit;
+    VS := Nil;
+    Try VS := Via.ViaStructure; Except Exit; End;
+    If VS = Nil Then
+        Result := 0
+    Else
+        Try Result := VS.StructureType; Except Result := -1; End;
+End;
+
+{ Writes a type number (0 .. 12) to a via and reads it back; True when it   }
+{ holds. The caller brackets it in BeginModify / EndModify.               }
+Function ViaStructureSet(Via : IPCB_Via; N : Integer) : Boolean;
+Begin
+    Result := False;
+    { The write has run on AD 26 only. An undeclared member stops the      }
+    { script past any Try, so an older Altium is not asked.                }
+    If AltiumVersionCode(0) < 2600 Then Exit;
+    Try Via.ViaStructureType := N; Except Exit; End;
+    Result := ViaStructureOf(Via) = N;
+End;
+
+{ The JSON fields of a type number: structure_type, structure (the short   }
+{ name) and structure_label (Altium's words); null for an unreadable type.  }
+Function ViaStructureFields(N : Integer) : String;
+Begin
+    If (N < 0) Or (N > 12) Then
+        Result := '"structure_type":null,"structure":null,"structure_label":null'
+    Else
+        Result := '"structure_type":' + IntToStr(N)
+            + ',"structure":"' + ViaStructureName(N) + '"'
+            + ',"structure_label":"' + ViaStructureLabel(N) + '"';
+End;
+
 Function IsIntStr(S : String) : Boolean;
 Var
     I, StartPos : Integer;
@@ -1789,7 +1931,15 @@ Begin
     { A plane's net lives on its split-plane regions as well as on the   }
     { layer; nothing could read them to see which net a plane carries.   }
     Else If N = 'splitplaneobject' Then Result := eSplitPlaneObject
-    Else If N = 'splitplane'     Then Result := eSplitPlaneObject;
+    Else If N = 'splitplane'     Then Result := eSplitPlaneObject
+    { An embedded board array (pcb_place_embedded_board): read, change and }
+    { remove it like any other board object (#503). The name starts with  }
+    { an e of its own, which NormalizeTypeName drops like the Altium e: the }
+    { bare spellings arrive as mbeddedboard (the ellipse trap, #76).       }
+    Else If N = 'embeddedboardobject' Then Result := eEmbeddedBoardObject
+    Else If N = 'embeddedboard'  Then Result := eEmbeddedBoardObject
+    Else If N = 'mbeddedboardobject' Then Result := eEmbeddedBoardObject
+    Else If N = 'mbeddedboard'   Then Result := eEmbeddedBoardObject;
 End;
 
 { What the refusal should have said. Listed from the resolver above so the
@@ -1800,7 +1950,8 @@ Begin
     Result := 'eTrackObject, ePadObject, eViaObject, eComponentObject, '
             + 'eArcObject, eFillObject, eTextObject, ePolyObject, '
             + 'eRegionObject, eRuleObject, eDimensionObject, '
-            + 'eComponentBodyObject, eConnectionObject, eSplitPlaneObject';
+            + 'eComponentBodyObject, eConnectionObject, eSplitPlaneObject, '
+            + 'eEmbeddedBoardObject';
 End;
 
 { Inverse of ObjectTypeFromStringPCB. Written here, next to it, so the
@@ -1834,6 +1985,7 @@ Begin
     Else If Id = eDimensionObject    Then Result := 'dimension'
     Else If Id = eConnectionObject   Then Result := 'connection'
     Else If Id = eSplitPlaneObject   Then Result := 'split_plane'
+    Else If Id = eEmbeddedBoardObject Then Result := 'embedded_board'
     Else Result := 'objectid_' + IntToStr(Id);
 End;
 
@@ -3674,6 +3826,36 @@ Begin
     End;
     Result := 'OK' + Chr(9) + VfField(TextRec, 1) + Chr(9) + VfField(Rec, 1) + Chr(9)
               + VfField(Rec, 2) + Chr(9) + VfField(Rec, 3) + Chr(9) + VfField(Rec, 4);
+End;
+
+{ A schematic or board component's Component Type by the name obj_modify }
+{ takes, '' if unknown. Here, ahead of the PCB and schematic units.        }
+Function ComponentKindName(Kind : Integer) : String;
+Begin
+    Result := '';
+    If Kind = eComponentKind_Standard Then Result := 'standard'
+    Else If Kind = eComponentKind_Mechanical Then Result := 'mechanical'
+    Else If Kind = eComponentKind_Graphical Then Result := 'graphical'
+    Else If Kind = eComponentKind_NetTie_BOM Then Result := 'net_tie_bom'
+    Else If Kind = eComponentKind_NetTie_NoBOM Then Result := 'net_tie_no_bom'
+    Else If Kind = eComponentKind_Standard_NoBOM Then Result := 'standard_no_bom'
+    Else If Kind = eComponentKind_Jumper Then Result := 'jumper';
+End;
+
+{ The Component Type a name stands for, -1 for a name that is none. }
+Function ComponentKindOf(Name : String) : Integer;
+Var
+    N : String;
+Begin
+    N := LowerCase(Trim(Name));
+    Result := -1;
+    If N = 'standard' Then Result := eComponentKind_Standard
+    Else If N = 'mechanical' Then Result := eComponentKind_Mechanical
+    Else If N = 'graphical' Then Result := eComponentKind_Graphical
+    Else If N = 'net_tie_bom' Then Result := eComponentKind_NetTie_BOM
+    Else If N = 'net_tie_no_bom' Then Result := eComponentKind_NetTie_NoBOM
+    Else If N = 'standard_no_bom' Then Result := eComponentKind_Standard_NoBOM
+    Else If N = 'jumper' Then Result := eComponentKind_Jumper;
 End;
 
 { install-scripts writes the hash of this file into the deployed copy. }

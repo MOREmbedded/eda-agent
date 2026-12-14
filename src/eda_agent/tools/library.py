@@ -24,6 +24,7 @@ from .bulk_hints import BulkHintTracker
 from .datasheet_hints import tag_response
 from ..config import get_config
 from ..units import MILS_PER_MM, format_length, length_in, normalise_units
+from ..via_structures import via_structure_number
 from ..atomicfile import replace_with_retry
 from .. import profile as _profile_module
 
@@ -1498,9 +1499,10 @@ _VIA_MASK_LENGTHS = ("mask_expansion", "mask_bottom_expansion")
 
 
 def _via_mask_fields(via: dict[str, Any]) -> str | None:
-    """The ``;key=value`` tail of a via's optional mask fields, or None
-    when one of them is not what it may hold (a flag must be a bool, an
-    expansion a number)."""
+    """The ``;key=value`` tail of a via's optional mask fields and its
+    IPC-4761 ``structure_type`` (sent as its number), or None when one of
+    them is not what it may hold (a flag must be a bool, an expansion a
+    number, the type 0 to 12 or a type name)."""
     tail = ""
     for key in _VIA_MASK_FLAGS:
         if key in via:
@@ -1513,6 +1515,11 @@ def _via_mask_fields(via: dict[str, Any]) -> str | None:
                 tail += f";{key}={format_length(float(via[key]))}"
             except (TypeError, ValueError):
                 return None
+    if "structure_type" in via:
+        try:
+            tail += f";structure_type={via_structure_number(via['structure_type'])}"
+        except ValueError:
+            return None
     return tail
 
 
@@ -1547,7 +1554,8 @@ def _vias_payload(vias: list[dict[str, Any]], size: float,
         if mask is None:
             problems.append(f"via {i}: tenting_* / mask_from_hole_edge / "
                             "mask_separate take true or false, the "
-                            "expansions a number")
+                            "expansions a number, structure_type 0 to 12 "
+                            "or a type name")
             continue
         ops.append(f"x={format_length(x)};y={format_length(y)};"
                    f"size={format_length(d)};hole_size={format_length(h)}"
@@ -3326,7 +3334,7 @@ def register_library_tools(mcp):
     ) -> dict[str, Any]:
         """Add a rectangle to the current symbol body.
 
-        ADD THE BODY BEFORE THE PINS: drawing order is insertion order,
+        Add the body before the pins: drawing order is insertion order,
         and a filled rectangle added after the pins paints over their
         names (the only fix is rebuilding the symbol).
 
@@ -4357,7 +4365,9 @@ def register_library_tools(mcp):
                 ``mask_from_hole_edge`` / ``mask_separate`` (bool),
                 ``mask_expansion`` / ``mask_bottom_expansion`` (length;
                 the bottom follows the top unless given). Any of them
-                makes the mask manual.
+                makes the mask manual. ``structure_type``: the IPC-4761
+                type, as in lib_set_via_properties, written before the
+                mask.
             size: Via diameter for vias that give none (default 40 mil).
             hole_size: Drill for vias that give none (default 20 mil).
             footprint_name: footprint to write into; empty uses the
@@ -4369,7 +4379,8 @@ def register_library_tools(mcp):
         Returns:
             Dict with added, failed, bad_size (hole not inside the
             diameter), bad_number, masked (vias whose mask fields all
-            read back), property_failures, total; a via refused here
+            read back), typed (vias that took their structure_type),
+            property_failures, total; a via refused here
             before sending is listed in ``refused`` with the reason.
         """
         refusal = _units_refusal(units)
@@ -4537,7 +4548,7 @@ def register_library_tools(mcp):
     ) -> dict[str, Any]:
         """Add extruded 3D bodies to a PcbLib footprint in ONE call.
 
-        THE FALLBACK BODY. A part's 3D body should be its STEP model:
+        The fallback body. A part's 3D body should be its STEP model:
         the vendor's, linked with lib_link_3d_model, or one generated from
         the package description (lib_create_footprint_from_package does
         that first). Use this for a part with neither, or for a clearance
@@ -4608,6 +4619,7 @@ def register_library_tools(mcp):
         mask_separate: Optional[bool] = None,
         mask_manual: Optional[bool] = None,
         mask_from_hole_edge: Optional[bool] = None,
+        structure_type: Optional[int | str] = None,
     ) -> dict[str, Any]:
         """Modify one via inside a footprint of an open PCB library.
 
@@ -4644,14 +4656,19 @@ def register_library_tools(mcp):
             mask_manual: True keeps the mask as written; False hands it
                 back to the design rule (not with a mask value).
             mask_from_hole_edge: Measure the mask from the drill edge.
+            structure_type: The IPC-4761 type (Altium's "Via Features"):
+                its place in Altium's list, 0 (none) to 12, or its name,
+                none, type1a, type1b ... type5, type6a, type6b, type7.
+                Written before tenting and the mask, which are kept.
 
         Returns:
             Dictionary with ``all_writes_ran``, the via's drill and size,
             its tenting and mask expansions read back, ``mask_source``
             (manual or rule), ``mask_from_hole_edge``, ``stack_mode``,
             ``mid_unverified`` (a middle diameter that reads back 0 on
-            this build, so the write could not be checked) and
-            ``mask_made_manual``. A field this build cannot read comes back
+            this build, so the write could not be checked),
+            ``mask_made_manual`` and ``structure_type`` / ``structure`` /
+            ``structure_label``. A field this build cannot read comes back
             null.
         """
         if stack_mode is not None and stack_mode not in ("simple",
@@ -4675,6 +4692,11 @@ def register_library_tools(mcp):
             "x": format_length(x),
             "y": format_length(y),
         }
+        if structure_type is not None:
+            try:
+                params["structure_type"] = str(via_structure_number(structure_type))
+            except ValueError as exc:
+                return {"success": False, "error": str(exc)}
         if library_path:
             params["library_path"] = library_path
         if footprint_name:
@@ -4699,6 +4721,81 @@ def register_library_tools(mcp):
         bridge = get_bridge()
         return await bridge.send_command_async(
             "library.set_via_properties", _with_units(params, units))
+
+    @mcp.tool()
+    async def lib_set_footprint_mask(
+        footprint_name: str = "",
+        library_path: str = "",
+        kind: str = "both",
+        layer: str = "",
+        selected: bool = False,
+        solder_mode: Optional[str] = None,
+        solder_expansion: Optional[float] = None,
+        paste_mode: Optional[str] = None,
+        paste_expansion: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Set the solder and paste mask of the fills and regions in a
+        footprint of an open PCB library (Altium's Solder / Paste Mask
+        Expansion on a fill or region).
+
+        Every matching fill or region takes the fields given. Values are
+        checked before anything is written. Modes go in before values, and
+        a value switches its mask to manual (a value only counts there), so
+        a value beside a ``none`` or ``rule`` mode for the same mask is
+        refused. Every write is read back.
+
+        Args:
+            footprint_name: The footprint; empty uses the one on screen.
+                A named one is made current.
+            library_path: Full path to the open .PcbLib; it must be the
+                focused library. Empty: the focused library.
+            kind: "fill", "region" or "both".
+            layer: Only objects on this layer (e.g. "TopLayer").
+            selected: Only the objects selected in the editor.
+            solder_mode, paste_mode: "none", "rule" or "manual".
+            solder_expansion, paste_expansion: Expansion, negative allowed.
+
+        Returns:
+            ``matched``, ``changed``, ``all_writes_ran``, ``objects``
+            [{kind, layer, x1, y1, x2, y2 (box from the footprint origin),
+            solder_mode, solder_expansion, paste_mode, paste_expansion}] as
+            read after the writes, and ``failed``: those objects with
+            ``not_written``. ``lib_get_footprint_primitives(mask=True)``
+            reads the same fields.
+        """
+        modes = {"none": "0", "rule": "1", "manual": "2"}
+        params: dict[str, Any] = {}
+        for key, value in (("solder_mode", solder_mode), ("paste_mode", paste_mode)):
+            if value is None:
+                continue
+            word = str(value).strip().lower()
+            if word not in modes:
+                return {"success": False,
+                        "error": f"{key} is none, rule or manual; nothing was changed"}
+            params[key] = modes[word]
+        for key, value in (("solder_expansion_mils", solder_expansion),
+                           ("paste_expansion_mils", paste_expansion)):
+            if value is not None:
+                params[key] = format_length(value)
+        if not params:
+            return {"success": False,
+                    "error": "give solder_mode, solder_expansion, paste_mode or "
+                             "paste_expansion; nothing was changed"}
+        kind_word = (kind or "both").strip().lower()
+        if kind_word not in ("fill", "region", "both"):
+            return {"success": False,
+                    "error": "kind is fill, region or both; nothing was changed"}
+        params["kind"] = kind_word
+        if footprint_name:
+            params["footprint_name"] = footprint_name
+        if library_path:
+            params["library_path"] = library_path
+        if layer:
+            params["layer"] = layer
+        if selected:
+            params["selected"] = "true"
+        bridge = get_bridge()
+        return await bridge.send_command_async("library.set_footprint_mask", params)
 
     @mcp.tool()
     async def lib_count_layer_objects(library_path: str = "") -> dict[str, Any]:
@@ -4972,7 +5069,7 @@ def register_library_tools(mcp):
         Args:
             regions: list of ``{"layer": ..., "points": [[x, y], ...]}``,
                 three or more points each, relative to the footprint
-                origin. The layer is REQUIRED: there is no default,
+                origin. The layer is required: there is no default,
                 because a solid shape defaulted onto copper is a short.
                 A point ``[x, y, sweep]`` makes the edge to the next point
                 a true arc of ``sweep`` degrees, counterclockwise when
@@ -5031,7 +5128,7 @@ def register_library_tools(mcp):
             fills: list of ``{"layer": ..., "x1": .., "y1": .., "x2": ..,
                 "y2": ..}``, opposite corners relative to the footprint
                 origin, with an optional ``"rotation"`` in degrees about
-                the fill's centre. The layer is REQUIRED: there is no
+                the fill's centre. The layer is required: there is no
                 default, because a solid shape defaulted onto copper is a
                 short. A fill with no area is refused. ``keepout`` and
                 ``keepout_for`` as in lib_add_footprint_regions.
@@ -8139,6 +8236,14 @@ def register_library_tools(mcp):
             shared = {k: v for k, v in (("new_name", new_name),
                                         ("component_name", component_name),
                                         ("library_path", library_path)) if v}
+            takes = {"new_name", "component_name", "library_path",
+                     "component_index"}
+            for n, item in enumerate(items):
+                unknown = sorted(k for k in item if k not in takes)
+                if unknown:
+                    return {"ok": False, "reason": f"items[{n}] takes no "
+                            f"argument {', '.join(unknown)}; nothing was sent",
+                            "takes": sorted(takes)}
             merged = [{**shared, **i} for i in items]
             libraries = {m.get("library_path", "") for m in merged}
             by_name = all(m.get("component_name") and m.get("new_name")
@@ -8320,7 +8425,7 @@ def register_library_tools(mcp):
         Uses the library editor's own Add Part / Remove Part and Add /
         Remove Display Mode, one step at a time, each read back. Parts
         and modes are added and removed at the end: a part count going
-        from 4 to 2 removes parts 4 and 3 WITH THEIR PINS and graphics
+        from 4 to 2 removes parts 4 and 3 with their pins and graphics
         (``pins_removed`` says how many). A new part or mode is empty;
         draw it with lib_add_pins and the lib_add_symbol_* tools.
 
@@ -8891,7 +8996,7 @@ def register_library_tools(mcp):
         (the Properties panel's Standoff Height). Call with only
         ``footprint_name`` to read every body.
 
-        ON A STEP BODY THE STANDOFF IS THE MODEL'S Z OFFSET. Writing it
+        On a STEP body the standoff is the model's Z offset. Writing it
         also writes the model's rotations, read from Altium's export of
         the footprint as it is now, unsaved edits included. A STEP body
         the export does not hold is ``skipped``.
@@ -9334,7 +9439,7 @@ def register_library_tools(mcp):
              name, id, x_mm, y_mm, copper_x_mm, copper_y_mm, w_mm, h_mm,
              shape, corner_pct, rotation, hole_rotation, hole_mm,
              hole_w_mm, hole_type, slot_aligned (slots only), plated,
-             layer, selected, mode, paste_expansion_mm,
+             smd, layer, selected, mode, paste_expansion_mm,
              paste_expansion_source, paste_expansion_state,
              mask_expansion_mm, mask_bottom_expansion_mm, mask_separate,
              mask_expansion_source, mask_expansion_state}]}.
@@ -9680,6 +9785,7 @@ def register_library_tools(mcp):
         footprint_name: str,
         library_path: str = "",
         kinds: str = "",
+        mask: bool = False,
     ) -> dict[str, Any]:
         """Every non-pad primitive of one PcbLib footprint, with where it is.
 
@@ -9696,6 +9802,9 @@ def register_library_tools(mcp):
                 region, fill, text, via and body (``"via|body"``); empty
                 reads all. Each kind is its own filtered walk. A comma
                 and a plural are read as meant; any other word is refused.
+            mask: Add each fill's and region's solder_mode, paste_mode
+                (none, rule or manual), paste_enabled (the paste tick)
+                and solder / paste expansion.
 
         Every primitive carries ``selected``. Each via also carries its
         mask (top, bottom, separate, ``mask_expansion_source`` manual or
@@ -9739,6 +9848,8 @@ def register_library_tools(mcp):
                     "for all). Nothing was read: an unknown kind would have "
                     "come back as an empty list")}
             params["kinds"] = wanted
+        if mask:
+            params["mask"] = "true"
         bridge = get_bridge()
         result = await bridge.send_command_async(
             "library.get_footprint_primitives", params)
@@ -10216,7 +10327,7 @@ def register_library_tools(mcp):
         aligned out; a mirrored pattern is reported, not compensated.
 
         The spec (JSON object or string):
-          source: {datasheet_url, reference, part_number}   REQUIRED
+          source: {datasheet_url, reference, part_number}   required
           pads: [{name, x, y, w, h, shape?, hole?}]         explicit, mm
           dual_row: {count, pitch, span, pad_w, pad_h, shape?}
           quad: {count, pitch, span_x, span_y, pad_w, pad_h, shape?}
@@ -10408,7 +10519,7 @@ def register_library_tools(mcp):
     async def lib_easyeda_search(query: str, limit: int = 20) -> dict[str, Any]:
         """Search LCSC / EasyEDA for parts by MPN or description.
 
-        EXPECT THIS TO FAIL: the service's search routes do not answer.
+        Expect this to fail: the service's search routes do not answer.
         Search LCSC in a browser and import by id instead
         (lib_easyeda_import(lcsc_id="C1234", ...)). EASYEDA_API_BASE
         overrides the endpoint.

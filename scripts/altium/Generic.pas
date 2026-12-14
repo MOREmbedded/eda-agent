@@ -811,6 +811,17 @@ Begin
         Or (Id = ePowerObject) Or (Id = eCrossSheetConnector) Then
             Result := 1;
     End
+    Else If (PropName = 'IsMirrored') Then
+    Begin
+        Result := 0;
+        If Obj = Nil Then Exit;
+        Id := Obj.ObjectId;
+        If (Id = eSchComponent) Or (Id = eHarnessComponent) Or (Id = eLabel)
+        Or (Id = eNetLabel) Or (Id = ePowerObject)
+        Or (Id = eCrossSheetConnector) Or (Id = eParameter)
+        Or (Id = eDesignator) Or (Id = eSymbol) Then
+            Result := 1;
+    End
     Else If (PropName = 'Width') Then
     Begin
         Result := 0;
@@ -1020,8 +1031,8 @@ Begin
     Result := (Obj.ObjectId = ePin) Or (Obj.ObjectId = ePort) Or (Obj.ObjectId = eSheetEntry)
         Or (Obj.ObjectId = eHarnessEntry)
         Or (Obj.ObjectId = eParameter) Or (Obj.ObjectId = eDesignator)
-        Or (Obj.ObjectId = eHarnessEntry)
-        Or (Obj.ObjectId = eSheetName) Or (Obj.ObjectId = eSheetFileName);
+        Or (Obj.ObjectId = eSheetName) Or (Obj.ObjectId = eSheetFileName)
+        Or (Obj.ObjectId = eParameterSet) Or (Obj.ObjectId = eProbe);
 End;
 
 { SCHEMATIC PROPERTIES OF ONE OBJECT TYPE.                                    }
@@ -2727,34 +2738,6 @@ Begin
     Try Result := Impl.MapAsString; Except Result := ''; End;
 End;
 
-{ A component's Component Type by the name obj_modify takes, '' if unknown. }
-Function ComponentKindName(Kind : Integer) : String;
-Begin
-    Result := '';
-    If Kind = eComponentKind_Standard Then Result := 'standard'
-    Else If Kind = eComponentKind_Mechanical Then Result := 'mechanical'
-    Else If Kind = eComponentKind_Graphical Then Result := 'graphical'
-    Else If Kind = eComponentKind_NetTie_BOM Then Result := 'net_tie_bom'
-    Else If Kind = eComponentKind_NetTie_NoBOM Then Result := 'net_tie_no_bom'
-    Else If Kind = eComponentKind_Standard_NoBOM Then Result := 'standard_no_bom'
-    Else If Kind = eComponentKind_Jumper Then Result := 'jumper';
-End;
-
-{ The Component Type a name stands for, -1 for a name that is none. }
-Function ComponentKindOf(Name : String) : Integer;
-Var
-    N : String;
-Begin
-    N := LowerCase(Trim(Name));
-    Result := -1;
-    If N = 'standard' Then Result := eComponentKind_Standard
-    Else If N = 'mechanical' Then Result := eComponentKind_Mechanical
-    Else If N = 'graphical' Then Result := eComponentKind_Graphical
-    Else If N = 'net_tie_bom' Then Result := eComponentKind_NetTie_BOM
-    Else If N = 'net_tie_no_bom' Then Result := eComponentKind_NetTie_NoBOM
-    Else If N = 'standard_no_bom' Then Result := eComponentKind_Standard_NoBOM
-    Else If N = 'jumper' Then Result := eComponentKind_Jumper;
-End;
 
 { BEGIN GENERATED - SDK property probe. Produced by `eda-agent sdk-generate`. }
 {..............................................................................}
@@ -5650,8 +5633,9 @@ Begin
                             Sym.RemoveSchObject(FoundObj);
                             Removed := True;
                             SchRegisterObject(Sym, FoundObj);
-                            Break;
                         Except { not this symbol's entry; try the next } End;
+                        { A Break inside the Try would not leave the loop. }
+                        If Removed Then Break;
                         Sym := SymIter.NextSchObject;
                     End;
                 Finally
@@ -6798,6 +6782,89 @@ Begin
 End;
 
 {..............................................................................}
+{ PRIMITIVE 5b: launch_command                                                }
+{ Params: command (Server:Process), parameters (Key=Value|Key=Value)          }
+{                                                                              }
+{ The same process run_process sends, through the client command launcher    }
+{ instead: Client.CommandLauncher.LaunchCommand(name, parameters, size, view) }
+{ with the editor view in front as the context, the call Altium documents    }
+{ for a redraw (PCB:Zoom Action=Redraw). The parameters go as one text, as   }
+{ written, rather than through the global parameter buffer. MaxParameterSize  }
+{ is 255, or the text and one more when it is longer.                        }
+{                                                                              }
+{ DISPATCHED, NOT EXECUTED, as with run_process: Altium accepts an unknown    }
+{ name without error. The reply names the document of the view the command   }
+{ was launched in; read the design back to see what it did. The process     }
+{ policy (no scripting system, the autorouter only when allowed) is applied  }
+{ by obj_run_process before either primitive is sent.                        }
+{..............................................................................}
+
+{ The MaxParameterSize handed to LaunchCommand for a parameter text: 255, }
+{ the size scripts pass, or the text and its terminator when longer.      }
+Function LaunchParamSize(CommandParams : String) : Integer;
+Begin
+    Result := 255;
+    If Length(CommandParams) + 1 > Result Then Result := Length(CommandParams) + 1;
+End;
+
+Function Gen_LaunchCommand(Params : String; RequestId : String) : String;
+Var
+    Launcher : ICommandLauncher;
+    View : IServerDocumentView;
+    ServerDoc : IServerDocument;
+    CommandName, CommandParams, ViewPath : String;
+    MaxSize : Integer;
+Begin
+    CommandName := Trim(ExtractJsonValue(Params, 'command'));
+    CommandParams := ExtractJsonValue(Params, 'parameters');
+    If CommandName = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS',
+            'command parameter is required');
+        Exit;
+    End;
+
+    Launcher := Nil;
+    Try Launcher := Client.CommandLauncher; Except Launcher := Nil; End;
+    If Launcher = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_LAUNCHER',
+            'The client command launcher could not be had; obj_run_process '
+            + 'without launcher sends the same process through RunProcess.');
+        Exit;
+    End;
+
+    { The view in front is the context; no view at all is passed as such. }
+    View := Nil;
+    Try View := Client.CurrentView; Except View := Nil; End;
+    ViewPath := '';
+    If View <> Nil Then
+    Begin
+        ServerDoc := Nil;
+        Try ServerDoc := View.OwnerDocument; Except ServerDoc := Nil; End;
+        If ServerDoc <> Nil Then
+            Try ViewPath := ServerDoc.FileName; Except ViewPath := ''; End;
+    End;
+
+    MaxSize := LaunchParamSize(CommandParams);
+
+    Try
+        Launcher.LaunchCommand(CommandName, CommandParams, MaxSize, View);
+    Except
+        Result := BuildErrorResponse(RequestId, 'LAUNCH_FAILED',
+            'The command launcher raised an error for ' + CommandName);
+        Exit;
+    End;
+
+    Result := BuildSuccessResponse(RequestId,
+        '{"dispatched":true,"command":"' + EscapeJsonString(CommandName) + '"'
+        + ',"view_document":"' + EscapeJsonString(ViewPath) + '"'
+        + ',"note":"Altium accepts an unknown command name without error, so '
+        + 'this reports that the command was SENT, not that it ran. Verify by '
+        + 'reading the design."}');
+End;
+
+{..............................................................................}
 { PRIMITIVE 6: get_font_spec                                                 }
 { Params: font_id                                                            }
 {..............................................................................}
@@ -7252,6 +7319,56 @@ Begin
     Result := True;
 End;
 
+{ Read-only PCB properties (such as Poured) cannot be written. Check keyed
+  batch items before earlier items mutate the board. }
+Function BatchModifyPreflight(Operations : String; RequestId : String) : String;
+Var
+    Remaining, Op, RawTyp, Sets, Rows, Row, BadProp, FailReason : String;
+    ItemIndex, FailedAt, Total : Integer;
+Begin
+    Result := '';
+    If Copy(Operations, 1, 6) <> 'scope=' Then Exit;
+    Remaining := Operations;
+    FailedAt := -1;
+    FailReason := '';
+    Total := 0;
+    While Remaining <> '' Do
+    Begin
+        Op := NextBatchOp(Remaining);
+        RawTyp := GetBatchField(Op, 'object_type');
+        Sets := GetBatchTail(Op, 'set');
+        If (FailedAt < 0) And (ObjectTypeFromString(RawTyp) = -1)
+            And (ObjectTypeFromStringPCB(RawTyp) <> -1) Then
+        Begin
+            BadProp := ReadOnlyPCBPropertyInSet(Sets);
+            If BadProp <> '' Then
+            Begin
+                FailedAt := Total;
+                If BadProp = 'Poured' Then
+                    FailReason := 'Poured is read-only on polygons; use pcb_repour_polygons instead'
+                Else
+                    FailReason := BadProp + ' is read-only on PCB objects and cannot be modified';
+            End;
+        End;
+        Inc(Total);
+    End;
+    If FailedAt < 0 Then Exit;
+    Rows := '';
+    For ItemIndex := 0 To Total - 1 Do
+    Begin
+        If Rows <> '' Then Rows := Rows + ',';
+        If ItemIndex = FailedAt Then Row := 'failed' Else Row := 'skipped';
+        Rows := Rows + '{"index":' + IntToStr(ItemIndex) + ',"status":"' + Row
+            + '","committed":false,"matched":0,"note":"batch_preflight_failed"}';
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"success":false,"stage":"preflight","error":"UNSUPPORTED_PROPERTY",'
+        + '"reason":"' + EscapeJsonString(FailReason) + '",'
+        + '"partial":false,"rollback_performed":false,"operations_processed":0,'
+        + '"operations_failed":1,"operations_skipped":' + IntToStr(Total - 1)
+        + ',"total_matched":0,"results":[' + Rows + ']}');
+End;
+
 Function Gen_BatchModify(Params : String; RequestId : String) : String;
 Var
     Operations, OpStr, Remaining, OpResult, Note : String;
@@ -7261,7 +7378,6 @@ Var
     TotalMatched, OpCount, OpSkipped, OpMatched : Integer;
     ResultJson, ResultsJson : String;
     UseTilde, IsPcb : Boolean;
-    Keyed : Boolean;
 Begin
     Operations := ExtractJsonValue(Params, 'operations');
     If Operations = '' Then
@@ -7270,11 +7386,8 @@ Begin
         Exit;
     End;
 
-    { Detect the wire format. The keyed '~~' encoding always starts with a  }
-    { 'scope=' field (the Python helper defaults it to active_doc), and a   }
-    { legacy payload starts with the scope VALUE instead, so the prefix     }
-    { test is unambiguous. A multi-op keyed payload also carries '~~'.      }
-    Keyed := (Copy(Operations, 1, 6) = 'scope=') Or (Pos('~~', Operations) > 0);
+    Result := BatchModifyPreflight(Operations, RequestId);
+    If Result <> '' Then Exit;
 
     TotalMatched := 0;
     OpCount := 0;
@@ -10989,13 +11102,19 @@ End;
 { MEASURED (AD 25.8.1): all four write between SchBeginEdit and SchEndEdit,   }
 { read back, draw, and are kept over save and reopen. A font id that names   }
 { no font is refused before anything is written.                             }
+{ A SCHEMATIC LIBRARY has a sheet colour and a border colour too (its        }
+{ Library Options; the file header's AreaColor and Color): with a library   }
+{ in front only sheet_color and border_color are taken, any other parameter }
+{ is refused before anything is written, and only the two colours are       }
+{ read back, so no sheet-only member is asked of a library.                 }
 {..............................................................................}
 Function Gen_SheetOptions(Params : String; RequestId : String) : String;
 Var
     SchDoc : ISch_Document;
     ZX, ZY, CZX, CZY, Margin, CMargin, Border, RefZones, Graphics : String;
     TitleBlock, SheetBorder, ZoneOrigin, DocFont, SheetColour, BorderColour : String;
-    Wrote : Boolean;
+    Wrote, IsLib : Boolean;
+    LibColour, LibBorder : Integer;
 Begin
     ZX := ExtractJsonValue(Params, 'zones_x');
     ZY := ExtractJsonValue(Params, 'zones_y');
@@ -11013,9 +11132,21 @@ Begin
     SheetColour := Trim(ExtractJsonValue(Params, 'sheet_color'));
     BorderColour := Trim(ExtractJsonValue(Params, 'border_color'));
     SchDoc := SchServer.GetCurrentSchDocument;
-    If (SchDoc = Nil) Or (SchDoc.ObjectId = eSchLib) Then
+    If SchDoc = Nil Then
     Begin
-        Result := BuildErrorResponse(RequestId, 'NO_SCHEMATIC', 'No schematic sheet is active');
+        Result := BuildErrorResponse(RequestId, 'NO_SCHEMATIC',
+            'No schematic sheet or schematic library is active');
+        Exit;
+    End;
+    IsLib := SchDoc.ObjectId = eSchLib;
+    If IsLib And ((ZX <> '') Or (ZY <> '') Or (CZX <> '') Or (CZY <> '') Or (Margin <> '')
+        Or (CMargin <> '') Or (Border <> '') Or (RefZones <> '') Or (Graphics <> '')
+        Or (TitleBlock <> '') Or (SheetBorder <> '') Or (ZoneOrigin <> '')
+        Or (DocFont <> '')) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'LIBRARY_COLOURS_ONLY',
+            'A schematic library is in front: it takes only sheet_color and border_color; '
+            + 'nothing was changed');
         Exit;
     End;
     If (ZoneOrigin <> '') And (SheetZoneStyleOf(ZoneOrigin) < 0) Then
@@ -11080,9 +11211,23 @@ Begin
         Finally
             SchEndEdit(SchDoc, 'Edit');
         End;
-        SchDoc.UpdateDocumentProperties;
+        If Not IsLib Then SchDoc.UpdateDocumentProperties;
         SchDoc.GraphicallyInvalidate;
         MarkDocDirtyByPath(SchDoc.DocumentName);
+    End;
+    If IsLib Then
+    Begin
+        LibColour := -1;
+        LibBorder := -1;
+        Try LibColour := SchDoc.AreaColor; Except End;
+        Try LibBorder := SchDoc.Color; Except End;
+        Result := BuildSuccessResponse(RequestId, JsonObj(
+            JsonStr('sheet', SchDoc.DocumentName) + ','
+            + JsonBool('library', True) + ','
+            + JsonBool('changed', Wrote) + ','
+            + JsonRaw('options', JsonObj(JsonInt('sheet_color', LibColour) + ','
+                + JsonInt('border_color', LibBorder)))));
+        Exit;
     End;
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonStr('sheet', SchDoc.DocumentName) + ','
@@ -11931,6 +12076,11 @@ Begin
             Begin
                 Param.Name := PName;
                 Param.Text := PValue;
+                { A new parameter sits at the sheet origin, so a shown one     }
+                { printed there. Beside the directive instead: right of its    }
+                { symbol (250 mil) and clear of the wire or blanket edge it    }
+                { stands on (50 mil up), the next ones a row above each.       }
+                Param.Location := Point(MilsToCoordF(X + 250), MilsToCoordF(Y + 50 + 100 * Added));
                 PSet.AddSchObject(Param);
                 SchRegisterObject(PSet, Param);
                 If Added = 0 Then
@@ -11957,10 +12107,11 @@ Var
     PSet : ISch_ParameterSet;
     Param : ISch_Parameter;
     CountStr, PName, PValue, SetName : String;
-    I, N : Integer;
+    I, N, Shown : Integer;
 Begin
     Result := Nil;
     Problem := '';
+    Shown := 0;
     CountStr := ExtractJsonValue(Params, 'param_count');
     SetName := ExtractJsonValue(Params, 'set_name');
     If CountStr = '' Then
@@ -12012,10 +12163,15 @@ Begin
             End;
             Param.Name := PName;
             Param.Text := PValue;
+            { Beside the directive, as in NewParamSet; each shown one a row }
+            { above the last, a hidden one where the next shown one goes.   }
+            Param.Location := Point(MilsToCoordF(X + 250), MilsToCoordF(Y + 50 + 100 * Shown));
             If LowerCase(ExtractJsonValue(Params, 'param_hidden_' + IntToStr(I))) = 'true' Then
             Begin
                 Try Param.IsHidden := True; Except NoteWriteFailed('directive parameter IsHidden'); End;
-            End;
+            End
+            Else
+                Shown := Shown + 1;
             PSet.AddSchObject(Param);
             SchRegisterObject(PSet, Param);
             If I = 0 Then
@@ -14219,13 +14375,15 @@ Begin
 End;
 
 {..............................................................................}
-{ Copy matching objects to clipboard via Sch:CopyToClipboard                  }
+{ Copy matching objects to the clipboard with Sch:Copy, as Ctrl+C does.       }
+{ RunProcess raises nothing for a name Altium lacks, so the reply says what   }
+{ was selected and which process ran.                                        }
 { Params: object_type, filter                                                 }
 {..............................................................................}
 
 Function Gen_CopyObjects(Params : String; RequestId : String) : String;
 Var
-    ObjTypeStr, FilterStr : String;
+    ObjTypeStr, FilterStr, ProcessRun : String;
     ObjTypeInt : Integer;
     SchDoc : ISch_Document;
     Iterator : ISch_Iterator;
@@ -14273,15 +14431,23 @@ Begin
     SchEndEdit(SchDoc, 'Edit');
 
     // Copy selected to clipboard
+    ProcessRun := '';
     If MatchCount > 0 Then
-        RunProcess('Sch:CopyToClipboard');
+    Begin
+        ResetParameters;
+        AddStringParameter('ClipboardMode', 'ClipboardRing');
+        ProcessRun := 'Sch:Copy';
+        RunProcess(ProcessRun);
+    End;
 
     // Clear selection after copy
     SchDeselectAllObjects(SchDoc);
     SchDoc.GraphicallyInvalidate;
 
     Result := BuildSuccessResponse(RequestId,
-        '{"success":true,"copied":' + IntToStr(MatchCount) + '}');
+        '{"success":true,"copied":' + IntToStr(MatchCount)
+        + ',"selected":' + IntToStr(MatchCount)
+        + ',"process":"' + ProcessRun + '"}');
 End;
 
 { PCB count without a filter, from the board's own primitive counter.      }
@@ -15051,7 +15217,10 @@ End;
 
 { SCHEMATIC EDITOR PREFERENCES (Preferences > Schematic), Altium's own, kept  }
 { for every sheet. 'b' a switch, 'i' a whole number of 0 or more, 't' text,   }
-{ '' not one of these.                                                        }
+{ '' not one of these. VisibleGridStyle is the visible grid's look, a switch  }
+{ here: True = dots (eDotGrid), False = lines (eLineGrid), set by the enum's  }
+{ own names (Preferences > Schematic > Grids). VisibleGridColor is its       }
+{ colour, blue-green-red, at most $FFFFFF.                                    }
 Function SchOptionKind(Name : String) : String;
 Begin
     Result := '';
@@ -15066,11 +15235,13 @@ Begin
        (Name = 'WatermarkReadOnlySheet') Or (Name = 'AlwaysDrag') Or
        (Name = 'DisplayPrinterFonts') Or (Name = 'StringIncRemoveLeadingZero') Or
        (Name = 'CtrlDbleClickGoesDown') Or (Name = 'ConfirmSelectionMemoryClear') Or
-       (Name = 'AllowDeviceSheetEditing') Or (Name = 'WatermarkDeviceSheet') Then Result := 'b'
+       (Name = 'AllowDeviceSheetEditing') Or (Name = 'WatermarkDeviceSheet') Or
+       (Name = 'VisibleGridStyle') Then Result := 'b'
     Else If (Name = 'HotSpotGridDistance') Or (Name = 'UndoRedoStackSize') Or
        (Name = 'PinNameMargin') Or (Name = 'PinNumberMargin') Or
        (Name = 'MultiPartNamingMethod') Or (Name = 'CutterGridSizeMultiple') Or
-       (Name = 'CutterFixedLength') Or (Name = 'PhysicalViewDimLevel') Then Result := 'i'
+       (Name = 'CutterFixedLength') Or (Name = 'PhysicalViewDimLevel') Or
+       (Name = 'VisibleGridColor') Then Result := 'i'
     Else If (Name = 'StringIncA') Or (Name = 'StringIncB') Or
        (Name = 'DefaultPowerGndName') Or (Name = 'DefaultSignalGndName') Or
        (Name = 'DefaultEarthName') Or (Name = 'DefaultTemplateFileName') Then Result := 't';
@@ -15104,9 +15275,11 @@ Begin
     Else If Name = 'ConfirmSelectionMemoryClear' Then Result := BoolToJsonStr(Prefs.ConfirmSelectionMemoryClear)
     Else If Name = 'AllowDeviceSheetEditing' Then Result := BoolToJsonStr(Prefs.AllowDeviceSheetEditing)
     Else If Name = 'WatermarkDeviceSheet' Then Result := BoolToJsonStr(Prefs.WatermarkDeviceSheet)
+    Else If Name = 'VisibleGridStyle' Then Result := BoolToJsonStr(Prefs.VisibleGridStyle = eDotGrid)
     Else If Name = 'CutterGridSizeMultiple' Then Result := IntToStr(Prefs.CutterGridSizeMultiple)
     Else If Name = 'CutterFixedLength' Then Result := IntToStr(Prefs.CutterFixedLength)
     Else If Name = 'PhysicalViewDimLevel' Then Result := IntToStr(Prefs.PhysicalViewDimLevel)
+    Else If Name = 'VisibleGridColor' Then Result := IntToStr(Prefs.VisibleGridColor)
     Else If Name = 'HotSpotGridDistance' Then Result := IntToStr(Prefs.HotSpotGridDistance)
     Else If Name = 'UndoRedoStackSize' Then Result := IntToStr(Prefs.UndoRedoStackSize)
     Else If Name = 'PinNameMargin' Then Result := IntToStr(Prefs.PinNameMargin)
@@ -15141,6 +15314,7 @@ Begin
         If Not IsIntStr(Value) Then Exit;
         N := StrToInt(Value);
         If N < 0 Then Exit;
+        If (Name = 'VisibleGridColor') And (N > 16777215) Then Exit;
     End
     Else If Kind <> 't' Then Exit;
     If Name = 'SnapToHotSpot' Then Prefs.SnapToHotSpot := B
@@ -15167,9 +15341,14 @@ Begin
     Else If Name = 'ConfirmSelectionMemoryClear' Then Prefs.ConfirmSelectionMemoryClear := B
     Else If Name = 'AllowDeviceSheetEditing' Then Prefs.AllowDeviceSheetEditing := B
     Else If Name = 'WatermarkDeviceSheet' Then Prefs.WatermarkDeviceSheet := B
+    Else If Name = 'VisibleGridStyle' Then
+    Begin
+        If B Then Prefs.VisibleGridStyle := eDotGrid Else Prefs.VisibleGridStyle := eLineGrid;
+    End
     Else If Name = 'CutterGridSizeMultiple' Then Prefs.CutterGridSizeMultiple := N
     Else If Name = 'CutterFixedLength' Then Prefs.CutterFixedLength := N
     Else If Name = 'PhysicalViewDimLevel' Then Prefs.PhysicalViewDimLevel := N
+    Else If Name = 'VisibleGridColor' Then Prefs.VisibleGridColor := N
     Else If Name = 'HotSpotGridDistance' Then Prefs.HotSpotGridDistance := N
     Else If Name = 'UndoRedoStackSize' Then Prefs.UndoRedoStackSize := N
     Else If Name = 'PinNameMargin' Then Prefs.PinNameMargin := N
@@ -15189,13 +15368,17 @@ End;
 { Params: names (comma-separated, to read), set ('Name=Value|Name=Value').    }
 { Every option set is read back: one that reads otherwise is in not_applied, }
 { a value of the wrong kind in refused, a name not offered in unknown.       }
+{ After a write the schematic document in front is redrawn (redrawn): an     }
+{ open sheet does not repaint itself when a preference that changes its look }
+{ is written (measured, the grid colour and style, AD 26.12).                 }
 {..............................................................................}
 Function Gen_SchEditorOptions(Params : String; RequestId : String) : String;
 Var
     Prefs : ISch_Preferences;
+    SchDoc : ISch_Document;
     Names, SetStr, Item, Name, Value, Items, NotApplied, Refused, Unknown, Got, Wanted : String;
     CommaPos, PipePos, EqPos : Integer;
-    Changed : Boolean;
+    Changed, Redrawn : Boolean;
 Begin
     Names := ExtractJsonValue(Params, 'names');
     SetStr := ExtractJsonValue(Params, 'set');
@@ -15245,6 +15428,20 @@ Begin
             Names := Names + Name;
         End;
     End;
+    Redrawn := False;
+    If Changed Then
+    Begin
+        SchDoc := Nil;
+        Try SchDoc := SchServer.GetCurrentSchDocument; Except SchDoc := Nil; End;
+        If SchDoc <> Nil Then
+        Begin
+            Try
+                SchDoc.GraphicallyInvalidate;
+                Redrawn := True;
+            Except
+            End;
+        End;
+    End;
     While Names <> '' Do
     Begin
         CommaPos := Pos(',', Names);
@@ -15267,6 +15464,7 @@ Begin
     Result := BuildSuccessResponse(RequestId, JsonObj(
         JsonRaw('options', '{' + Items + '}') + ','
         + JsonBool('changed', Changed) + ','
+        + JsonBool('redrawn', Redrawn) + ','
         + JsonRaw('not_applied', '[' + NotApplied + ']') + ','
         + JsonRaw('refused', '[' + Refused + ']') + ','
         + JsonRaw('unknown', '[' + Unknown + ']')));
@@ -16064,9 +16262,8 @@ Begin
             Begin
                 Target := Comp;
                 Found := True;
-                Break;
-            End;
-            If Comp.Designator.Text = Designator Then
+            End
+            Else If Comp.Designator.Text = Designator Then
             Begin
                 SchBeginEdit(SchDoc, '');
                 Comp.LibReference := NewLibRef;
@@ -16080,11 +16277,12 @@ Begin
                     Comp.SourceLibraryName := NewLibrary;
                 SchEndEdit(SchDoc, 'Edit');
                 Found := True;
-                Break;
             End;
         Except
             { An object that is not a component has no Designator: skip it. }
         End;
+        { A Break inside the Try would not leave the loop. }
+        If Found Then Break;
         Obj := Iterator.NextSchObject;
     End;
     SchDoc.SchIterator_Destroy(Iterator);
@@ -20664,6 +20862,7 @@ Var
     DmComp : IComponent;
     DmLogical, DmPhysical : String;
     DI, DJ, MapIdx : Integer;
+    DocMatches : Boolean;
 Begin
     SchDoc := SchServer.GetCurrentSchDocument;
     If SchDoc = Nil Then
@@ -20692,26 +20891,32 @@ Begin
             Try
                 For DI := 0 To Project.DM_LogicalDocumentCount - 1 Do
                 Begin
+                    { No Continue inside these Trys: DelphiScript does not   }
+                    { leave the loop from inside a Try.                      }
                     Try
                         DmDoc := Project.DM_LogicalDocuments(DI);
-                        If DmDoc = Nil Then Continue;
                         { Match by file name -- the DM doc and the open sch doc both }
                         { resolve to the same .SchDoc file. Only walk components of  }
                         { the doc that matches the active SchDoc so we don't pull in }
                         { other sheets' designators (multi-channel sheets share a   }
                         { logical doc but have distinct physical designators per     }
                         { channel; we want THIS sheet's mapping).                    }
-                        If (DmDoc.DM_FullPath <> SchDocName)
-                           And (DmDoc.DM_FileName <> SchDocName) Then Continue;
+                        DocMatches := False;
+                        If DmDoc <> Nil Then
+                            DocMatches := (DmDoc.DM_FullPath = SchDocName)
+                                Or (DmDoc.DM_FileName = SchDocName);
+                        If DocMatches Then
                         For DJ := 0 To DmDoc.DM_ComponentCount - 1 Do
                         Begin
                             Try
                                 DmComp := DmDoc.DM_Components(DJ);
-                                If DmComp = Nil Then Continue;
                                 DmLogical := '';
                                 DmPhysical := '';
-                                Try DmLogical := DmComp.DM_LogicalDesignator; Except End;
-                                Try DmPhysical := DmComp.DM_PhysicalDesignator; Except End;
+                                If DmComp <> Nil Then
+                                Begin
+                                    Try DmLogical := DmComp.DM_LogicalDesignator; Except End;
+                                    Try DmPhysical := DmComp.DM_PhysicalDesignator; Except End;
+                                End;
                                 If (DmLogical <> '') And (DmPhysical <> '')
                                    And (DmLogical <> DmPhysical) Then
                                     PhysMap.Add(DmLogical + '|' + DmPhysical);
@@ -21283,9 +21488,9 @@ Begin
     Outline := Board.BoardOutline;
     If Outline <> Nil Then
     Begin
-        AppendLog(FormatLogStamp(0) + ',0,_pcb_geometry,outline_rebuild,' + RequestId);
-        Try Outline.Invalidate; Outline.Rebuild; Outline.Validate; Except End;
-        AppendLog(FormatLogStamp(0) + ',0,_pcb_geometry,outline_ready,' + RequestId);
+        { A read never rebuilds the outline: on a rigid-flex board the rebuild  }
+        { remade the board regions from the outline alone, one region with no  }
+        { split or bend lines, and a save kept the loss (#544).                 }
         For I := 0 To Outline.PointCount - 1 Do
         Begin
             Seg := Outline.Segments[I];
@@ -23521,6 +23726,7 @@ Begin
         'delete_objects':   Result := Gen_DeleteObjects(Params, RequestId);
         'batch_modify':     Result := Gen_BatchModify(Params, RequestId);
         'run_process':      Result := Gen_RunProcess(Params, RequestId);
+        'launch_command':   Result := Gen_LaunchCommand(Params, RequestId);
         'get_font_spec':    Result := Gen_GetFontSpec(Params, RequestId);
         'get_font_id':      Result := Gen_GetFontId(Params, RequestId);
         'select_objects':   Result := Gen_SelectObjects(Params, RequestId);

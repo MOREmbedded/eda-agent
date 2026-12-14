@@ -3,7 +3,7 @@
 { Copyright (c) 2026 Vincent Himpe <vincent.himpe@gmail.com>            }
 {..............................................................................}
 { RowsPcbLibMore.pas - more rows kinds of a PcbLib (docs/ROWS_CONTRACT.md):    }
-{ arc and text, on the shape of RowsPcbLib.pas (track).                        }
+{ arc, text, region and fill (read only), on the shape of RowsPcbLib.pas.      }
 {                                                                              }
 { Scope: footprint = a name or wildcard pattern (default every footprint);    }
 { layer = one layer, resolved once. Coordinates are from each footprints     }
@@ -45,12 +45,45 @@ Begin
         + '|keepout:b:r|selected:b:r';
 End;
 
+{ The region table. outline = every vertex x,y from the footprint origin, }
+{ with the sweep of the edge that leaves it when that edge is a true arc   }
+{ (degrees, positive counter-clockwise). name = the tag a tool finds its   }
+{ own regions by. region_kind is Altiums number (0 copper). holes and arcs }
+{ are counts; left .. top the box.                                         }
+Function RowsPcbLibRegionSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|footprint:s:r|description:s:r|layer:s:w|layer_name:s:r'
+        + '|outline:o:w|name:s:w|region_kind:i:r|holes:i:r|arcs:i:r'
+        + '|left:l:r|bottom:l:r|right:l:r|top:l:r|keepout:b:r|selected:b:r';
+End;
+
+{ The fill table: read only, for finding fills (and removing them with      }
+{ rows.delete_rows). x1 .. y2 are the corners as stored, before rotation;   }
+{ left .. top the box as drawn, all from the footprint origin.              }
+Function RowsPcbLibFillSpec(Dummy : Integer) : String;
+Begin
+    Result := 'id:s:r|footprint:s:r|description:s:r|layer:s:r|layer_name:s:r'
+        + '|x1:l:r|y1:l:r|x2:l:r|y2:l:r|rotation:a:r'
+        + '|left:l:r|bottom:l:r|right:l:r|top:l:r|keepout:b:r|selected:b:r';
+End;
+
 { The table of a kind of this unit;  for a kind it does not build. }
 Function RowsPcbLibMoreSpec(Kind : String) : String;
 Begin
     Result := '';
     If Kind = 'arc' Then Result := RowsPcbLibArcSpec(0)
-    Else If Kind = 'text' Then Result := RowsPcbLibTextSpec(0);
+    Else If Kind = 'text' Then Result := RowsPcbLibTextSpec(0)
+    Else If Kind = 'region' Then Result := RowsPcbLibRegionSpec(0)
+    Else If Kind = 'fill' Then Result := RowsPcbLibFillSpec(0);
+End;
+
+{ The object id a kind of this unit walks. }
+Function RowsPcbLibMoreObj(Kind : String) : Integer;
+Begin
+    If Kind = 'arc' Then Result := eArcObject
+    Else If Kind = 'region' Then Result := eRegionObject
+    Else If Kind = 'fill' Then Result := eFillObject
+    Else Result := eTextObject;
 End;
 
 { An arcs length along its centreline, in the radius own units. }
@@ -152,6 +185,77 @@ Begin
     Result := V;
 End;
 
+{ One field of a library region as text;  when it cannot be read. }
+Function RowsPcbLibRegionGet(Rgn : IPCB_Region; Field : String; FpName : String;
+    FpDesc : String; XOrg : Integer; YOrg : Integer; Board : IPCB_Board) : String;
+Var
+    V : String;
+Begin
+    V := '';
+    Try
+        Case Field Of
+            'id':          V := IntToStr(Rgn.I_ObjectAddress);
+            'footprint':   V := FpName;
+            'description': V := FpDesc;
+            'layer':       V := LayerDisplayName(Rgn.Layer);
+            'layer_name':  V := RowsLayerUserName(Board, Rgn.Layer);
+            'keepout':     V := BoolToJsonStr(Rgn.IsKeepout);
+            'selected':    V := BoolToJsonStr(Rgn.Selected);
+        Else
+            V := RowsRegionOwnGet(Rgn, Field, XOrg, YOrg);
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
+{ One field of a library fill as text in the calls unit;  when it }
+{ cannot be read.                                                   }
+Function RowsPcbLibFillGet(Fill : IPCB_Fill; Field : String; FpName : String;
+    FpDesc : String; XOrg : Integer; YOrg : Integer; Units : String;
+    Board : IPCB_Board) : String;
+Var
+    V : String;
+    Rect : TCoordRect;
+    L, B, R, T : Integer;
+Begin
+    V := '';
+    Try
+        Case Field Of
+            'id':          V := IntToStr(Fill.I_ObjectAddress);
+            'footprint':   V := FpName;
+            'description': V := FpDesc;
+            'layer':       V := LayerDisplayName(Fill.Layer);
+            'layer_name':  V := RowsLayerUserName(Board, Fill.Layer);
+            'x1':          V := RowsLen(Fill.X1Location - XOrg, Units);
+            'y1':          V := RowsLen(Fill.Y1Location - YOrg, Units);
+            'x2':          V := RowsLen(Fill.X2Location - XOrg, Units);
+            'y2':          V := RowsLen(Fill.Y2Location - YOrg, Units);
+            'rotation':    V := RowsAngle(Fill.Rotation);
+            'keepout':     V := BoolToJsonStr(Fill.IsKeepout);
+            'selected':    V := BoolToJsonStr(Fill.Selected);
+        Else
+            If (Field = 'left') Or (Field = 'bottom') Or (Field = 'right')
+                Or (Field = 'top') Then
+            Begin
+                Rect := Fill.BoundingRectangle;
+                L := Rect.Left;
+                B := Rect.Bottom;
+                R := Rect.Right;
+                T := Rect.Top;
+                If Field = 'left' Then V := RowsLen(L - XOrg, Units)
+                Else If Field = 'bottom' Then V := RowsLen(B - YOrg, Units)
+                Else If Field = 'right' Then V := RowsLen(R - XOrg, Units)
+                Else V := RowsLen(T - YOrg, Units);
+            End;
+        End;
+    Except
+        V := '';
+    End;
+    Result := V;
+End;
+
 { The getter of a kind of this unit, on the walks untyped primitive. }
 Function RowsPcbLibMoreGet(Prim : IPCB_Primitive; Kind : String; Field : String;
     FpName : String; FpDesc : String; XOrg : Integer; YOrg : Integer;
@@ -159,8 +263,20 @@ Function RowsPcbLibMoreGet(Prim : IPCB_Primitive; Kind : String; Field : String;
 Var
     Arc : IPCB_Arc;
     Txt : IPCB_Text;
+    Rgn : IPCB_Region;
+    Fill : IPCB_Fill;
 Begin
-    If Kind = 'arc' Then
+    If Kind = 'region' Then
+    Begin
+        Rgn := Prim;
+        Result := RowsPcbLibRegionGet(Rgn, Field, FpName, FpDesc, XOrg, YOrg, Board);
+    End
+    Else If Kind = 'fill' Then
+    Begin
+        Fill := Prim;
+        Result := RowsPcbLibFillGet(Fill, Field, FpName, FpDesc, XOrg, YOrg, Units, Board);
+    End
+    Else If Kind = 'arc' Then
     Begin
         Arc := Prim;
         Result := RowsPcbLibArcGet(Arc, Field, FpName, FpDesc, XOrg, YOrg, Units, Board);
@@ -226,8 +342,16 @@ Function RowsPcbLibMoreSet(Prim : IPCB_Primitive; Kind : String; Field : String;
 Var
     Arc : IPCB_Arc;
     Txt : IPCB_Text;
+    Rgn : IPCB_Region;
 Begin
-    If Kind = 'arc' Then
+    If Kind = 'fill' Then
+        Result := False    { read only: rows writes no fill }
+    Else If Kind = 'region' Then
+    Begin
+        Rgn := Prim;
+        Result := RowsRegionSet(Rgn, Field, Value, XOrg, YOrg, Layer);
+    End
+    Else If Kind = 'arc' Then
     Begin
         Arc := Prim;
         Result := RowsPcbLibArcSet(Arc, Field, Value, XOrg, YOrg, Units, Layer);
@@ -245,6 +369,11 @@ Procedure RowsPcbLibMoreRefresh(Prim : IPCB_Primitive; Kind : String);
 Var
     Txt : IPCB_Text;
 Begin
+    If Kind = 'region' Then
+    Begin
+        Try Prim.GraphicallyInvalidate; Except End;
+        Exit;
+    End;
     If Kind <> 'text' Then Exit;
     Try
         Txt := Prim;
@@ -256,6 +385,19 @@ End;
 {..............................................................................}
 { rows.read_rows doc=pcblib kind=arc / text                                    }
 {..............................................................................}
+
+{ Whether a footprint arc / text field read back after a write holds the  }
+{ value written. A text compares EXACTLY: a case-only change Altium did    }
+{ not take must not pass as written (issue #508). The rest as a guard      }
+{ compares (RowsCondHolds: numbers as canonical text, words ignoring case). }
+Function RowsPcbLibMoreReadBackSame(Key : String; FieldType : String; Have : String;
+    Want : String) : Boolean;
+Begin
+    If Key = 'text' Then
+        Result := Have = Want
+    Else
+        Result := RowsCondHolds(FieldType, Have, '=', Want);
+End;
 
 Function RowsPcbLibMoreRead(Params : String; RequestId : String; Kind : String) : String;
 Var
@@ -271,6 +413,7 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, Offset, Limit, Matched, Scanned, I : Integer;
     Keep, More, Stop : Boolean;
+    CellT, CellV : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -351,10 +494,7 @@ Begin
                     Try YOrg := Footprint.Y; Except End;
                     GrpIter := Footprint.GroupIterator_Create;
                     Try
-                        If Kind = 'arc' Then
-                            GrpIter.AddFilter_ObjectSet(MkSet(eArcObject))
-                        Else
-                            GrpIter.AddFilter_ObjectSet(MkSet(eTextObject));
+                        GrpIter.AddFilter_ObjectSet(MkSet(RowsPcbLibMoreObj(Kind)));
                         Prim := GrpIter.FirstPCBObject;
                         While (Prim <> Nil) And (Not Stop) Do
                         Begin
@@ -391,12 +531,14 @@ Begin
                                             For I := 0 To Fields.Count - 1 Do
                                             Begin
                                                 F := Fields.Strings[I];
-                                                If Line <> '' Then Line := Line + ',';
-                                                Line := Line + RowsCellCached(Types.Strings[I],
-                                                    RowsPcbLibMoreGet(Prim, Kind, F, FpName,
-                                                    FpDesc, XOrg, YOrg, Units, PcbLib.Board), I, CellCache);
+                                                CellV := RowsPcbLibMoreGet(Prim, Kind, F, FpName, FpDesc, XOrg, YOrg, Units, PcbLib.Board);
+                                                CellT := Types.Strings[I];
+                                                If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (CellV <> '') Then
+                                                    Line := Line + ',' + CellV
+                                                Else
+                                                    Line := Line + ',' + RowsCellCached(CellT, CellV, I, CellCache);
                                             End;
-                                            Lines.Add('[' + Line + ']');
+                                            Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
                                         End;
                                     End;
                                 End;
@@ -451,7 +593,12 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, K, I, Written, Failed, Repeats, Pass : Integer;
     Ok : Boolean;
+    Robots, Verify : Boolean;
+    Uni, MoreGuards : Boolean;
+    RowWidth : Integer;
 Begin
+    Robots := Not RowsUndoOff(Params);
+    Verify := Not RowsVerifyOff(Params);
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
     Begin
@@ -483,12 +630,17 @@ Begin
             Result := BuildErrorResponse(RequestId, Code, Problem);
             Exit;
         End;
+        Uni := RowsGuardNames(RS, RE, FKeys, FVals, Ids.Count, '?footprint', FpNames,
+            MoreGuards, RowWidth);
         For K := 0 To Ids.Count - 1 Do
         Begin
             Hits.Add('0');
-            FpName := RowsFlatValue(FKeys, FVals, StrToInt(RS.Strings[K]),
-                StrToInt(RE.Strings[K]), '?footprint');
-            If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            If Not Uni Then
+            Begin
+                FpName := RowsFlatValue(FKeys, FVals, StrToInt(RS.Strings[K]),
+                    StrToInt(RE.Strings[K]), '?footprint');
+                If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            End;
         End;
 
         LibPath := ExtractJsonValue(Params, 'library_path');
@@ -502,6 +654,8 @@ Begin
         { Layers that exist: the document's own. Every other value of a  }
         { row is checked by rows.py before it is sent (rows_rules.py).    }
         LayerCache := '';
+        { no row names a layer: nothing to resolve }
+        If Pos(Chr(10) + 'layer' + Chr(13), Chr(10) + FKeys.Text) > 0 Then
         For K := 0 To Ids.Count - 1 Do
         Begin
             S := StrToInt(RS.Strings[K]);
@@ -564,10 +718,7 @@ Begin
                             Try YOrg := Footprint.Y; Except End;
                             GrpIter := Footprint.GroupIterator_Create;
                             Try
-                                If Kind = 'arc' Then
-                                    GrpIter.AddFilter_ObjectSet(MkSet(eArcObject))
-                                Else
-                                    GrpIter.AddFilter_ObjectSet(MkSet(eTextObject));
+                                GrpIter.AddFilter_ObjectSet(MkSet(RowsPcbLibMoreObj(Kind)));
                                 Prim := GrpIter.FirstPCBObject;
                                 While Prim <> Nil Do
                                 Begin
@@ -633,6 +784,7 @@ Begin
                                             Done.Add(Addr);
                                             Ok := True;
                                             Rec := '';
+                                            If Robots Then
                                             Try
                                                 PCBServer.SendMessageToRobots(Prim.I_ObjectAddress,
                                                     c_Broadcast, PCBM_BeginModify, c_NoEventData);
@@ -653,12 +805,15 @@ Begin
                                                     XOrg, YOrg, Units, LayerId) Then
                                                     Ok := False;
                                             End;
+                                            If Robots Then
                                             Try
                                                 PCBServer.SendMessageToRobots(Prim.I_ObjectAddress,
                                                     c_Broadcast, PCBM_EndModify, c_NoEventData);
                                             Except End;
                                             RowsPcbLibMoreRefresh(Prim, Kind);
                                             { Read every written field back. }
+                                            If Verify Then
+                                            Begin
                                             S := StrToInt(RS.Strings[K]);
                                             E := StrToInt(RE.Strings[K]);
                                             For F := S To E - 1 Do
@@ -675,8 +830,8 @@ Begin
                                                         Value, LayerCache);
                                                     If Prim.Layer <> LayerId Then Ok := False;
                                                 End
-                                                Else If Not RowsCondHolds(FTypes.Strings[F],
-                                                    Have, '=', Value) Then
+                                                Else If Not RowsPcbLibMoreReadBackSame(Key,
+                                                    FTypes.Strings[F], Have, Value) Then
                                                 Begin
                                                     Ok := False;
                                                     Notes := Notes + 'row ' + Addr + ': ' + Key
@@ -686,9 +841,10 @@ Begin
                                                 Rec := Rec + ',"' + Key + '":'
                                                     + RowsCell(FTypes.Strings[F], Have);
                                             End;
+                                            End;
                                             If Not Ok Then Inc(Failed);
                                             Inc(Written);
-                                            Results.Add('{"id":"' + Addr + '","ok":'
+                                            If Verify Then Results.Add('{"id":"' + Addr + '","ok":'
                                                 + BoolToJsonStr(Ok) + Rec + '}');
                                         End;
                                     End;

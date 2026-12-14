@@ -77,6 +77,18 @@ BACKDROP_CHOICES = {
 }
 
 
+def model_report(parts, designators: list, notes: list[str]) -> dict:
+    """Which parts have no 3D model or a placeholder one. With no parts mesh
+    the parts' STEP was not read, so the check did not run: that is said,
+    rather than every part being listed as having no model."""
+    if parts is None:
+        return {"checked": False, "parts_without_a_model": None,
+                "placeholder_models": None,
+                "reason": "; ".join(notes) or "the parts' STEP was not read"}
+    from .. import render3d
+    return {"checked": True, **render3d.parts.model_findings(parts, designators)}
+
+
 def register_render_tools(mcp):
     """Register rendering tools with the MCP server."""
 
@@ -368,7 +380,7 @@ def register_render_tools(mcp):
                 parts = render3d.parts.load(str(step_path))
                 _prune_part_caches(step_path)
             scene = render3d.build(geometry, stackup, pours, look,
-                                   soldered=parts.designators if parts else ())
+                                   soldered=parts.designators if parts else (), parts=parts)
             scene.parts = parts
             img, info = render3d.render(
                 scene, render3d.view_for(view, azimuth, elevation, zoom, depth_of_field),
@@ -390,9 +402,9 @@ def register_render_tools(mcp):
             "parts": len(scene.parts.designators) if scene.parts is not None else 0,
             "notes": notes + scene.notes + ([info["note"]] if info.get("note") else []),
             "realism_checks": REALISM_CHECKS,
-            "models": render3d.parts.model_findings(
-                scene.parts, [c.get("des") for c in geometry.get("components") or []])
-            if show_components else {},
+            "models": model_report(
+                scene.parts, [c.get("des") for c in geometry.get("components") or []],
+                notes) if show_components else {},
             "next_step": (f"Read {target} and judge it against realism_checks as a photo "
                           "of the assembled board. Propose what would make it more real: "
                           "render options, and better 3D models for the parts in models. "

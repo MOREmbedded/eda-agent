@@ -108,6 +108,14 @@
     {
      "unpublished": "A class 3 option is linked but was not read."
     }
+   ],
+   "pth_tool_oversize": [
+    {
+     "mm": 0.1,
+     "quote": "Plated Through Holes (PTH) TOOLSIZE = ENDSIZE + 0.100mm (4mil)",
+     "page": "https://www.eurocircuits.com/technical-guidelines/pcb-design-guidelines/drilled-holes/",
+     "note": "Annular ring and hole to hole are measured from the TOOLSIZE; a non-plated hole's TOOLSIZE is its ENDSIZE."
+    }
    ]
   }
  }

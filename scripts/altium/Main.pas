@@ -13,7 +13,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.11.30.1';
+    SCRIPT_VERSION = '2026.12.14.1';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -3377,6 +3377,15 @@ Begin
     Inc(SheetsSeen);
     Try Result := SchServer.GetSchDocumentByPath(Path); Except Result := Nil; End;
     If Result = Nil Then Inc(SheetsSkipped);
+End;
+
+{ A sheet ProjectSheet counted as skipped that the caller read another way   }
+{ (from the compiled model): it comes off the count. The counter is changed  }
+{ only here, in its own unit: Dec on it from another unit stops the script   }
+{ with "Variable not defined" when the project is compiled.                  }
+Procedure SheetReadAnotherWay(Dummy : Integer);
+Begin
+    If SheetsSkipped > 0 Then Dec(SheetsSkipped);
 End;
 
 { The reply with the sheet counts added when a project-wide read skipped a   }

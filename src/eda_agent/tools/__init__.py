@@ -16,6 +16,7 @@ New tools should match the family they belong to rather than invent a third
 shape.
 """
 
+import inspect
 from typing import Any
 
 from .application import (
@@ -48,7 +49,10 @@ from .design import register_design_tools
 from .render import register_render_tools
 from .audit import register_audit_tools
 from .rows import register_rows_tools
+from .annotation_matrix import register_annotation_matrix_tools
+from .multiboard import register_multiboard_tools
 from .route import register_route_tools
+from .copper_edit import register_copper_edit_tools
 from .sch_template import register_sch_template_tools
 from .easyeda import register_easyeda_tools
 from .kicad import register_kicad_tools
@@ -70,24 +74,9 @@ from .altium365 import register_altium365_tools
 from .altium_mcp import register_altium_mcp_tools
 from .requests import register_mode_prompts, register_request_prompts
 
-# Recognised backends. "altium" is the default and stays the full historical
-# suite; "kicad" exposes only the KiCad-native tools; "easyeda" drives
-# EasyEDA Pro through its extension API; "both" unions Altium and KiCad for
-# the rare user who drives both EDA tools from one server.
-#
-# "both" deliberately does NOT include easyeda. It exists for the two
-# desktop tools a user is likely to run side by side, and quietly widening
-# it would change what an existing setting means.
-BACKENDS = ("altium", "kicad", "easyeda", "both")
-DEFAULT_BACKEND = "altium"
-
-# "full" advertises every tool. "minimal" registers them all internally
-# but advertises only tool_catalog + tool_invoke, for MCP clients that
-# cap tool count or stall serializing hundreds of schemas at startup.
-# See eda_agent.tools.registry for why this beats merging tools into
-# generic dispatchers.
-TOOLSETS = ("full", "minimal")
-DEFAULT_TOOLSET = "full"
+# The backends and toolsets live in ..surface, which loads nothing else, so
+# the server can read them before any tool module is imported.
+from ..surface import BACKENDS, DEFAULT_BACKEND, DEFAULT_TOOLSET, TOOLSETS  # noqa: E402
 
 #: Design tools that compute over a plan and never touch a bridge, so
 #: they work on any backend.
@@ -260,7 +249,10 @@ def register_all_tools(mcp):
     register_render_tools(mcp)
     register_audit_tools(mcp)
     register_rows_tools(mcp)
+    register_annotation_matrix_tools(mcp)
+    register_multiboard_tools(mcp)
     register_route_tools(mcp)
+    register_copper_edit_tools(mcp)
     register_sch_template_tools(mcp)
     register_convention_tools(mcp)
     register_altium365_tools(mcp)
@@ -288,7 +280,7 @@ def register_backend(
         name = _register_minimal(mcp, backend)
     else:
         name = _register_full(mcp, backend)
-    _drop_schema_titles(mcp)
+    _compact_listing(mcp)
     # The canned requests go on the real server under either toolset: a
     # minimal server hides tools, not the prompts a user picks from.
     register_request_prompts(mcp, name)
@@ -319,12 +311,20 @@ def _without_titles(schema: Any) -> Any:
     return out
 
 
-def _drop_schema_titles(mcp) -> None:
+def _compact_listing(mcp) -> None:
+    """Remove generated labels and source indentation once at registration."""
     manager = getattr(mcp, "_tool_manager", None)
     if manager is None:
         return
     for tool in manager.list_tools():
+        if tool.description:
+            tool.description = inspect.cleandoc(tool.description)
         tool.parameters = _without_titles(tool.parameters)
+        # FastMCP exposes the output schema through a read-only property.
+        # Keep the validation model and the schema itself in place.
+        output = getattr(tool, "output_schema", None)
+        if isinstance(output, dict):
+            output.pop("title", None)
 
 
 def _register_minimal(mcp, backend: str) -> str:
@@ -504,7 +504,10 @@ __all__ = [
     "register_render_tools",
     "register_audit_tools",
     "register_route_tools",
+    "register_copper_edit_tools",
     "register_rows_tools",
+    "register_annotation_matrix_tools",
+    "register_multiboard_tools",
     "register_sch_template_tools",
     "register_kicad_tools",
     "register_engineering_tools",

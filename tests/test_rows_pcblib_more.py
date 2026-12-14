@@ -77,8 +77,7 @@ def test_the_entry_points_route_to_the_shared_walks():
 
 def test_the_read_narrows_inside_altium():
     body = _routine(UNIT, "RowsPcbLibMoreRead")
-    assert "GrpIter.AddFilter_ObjectSet(MkSet(eArcObject))" in body
-    assert "GrpIter.AddFilter_ObjectSet(MkSet(eTextObject));" in body
+    assert "GrpIter.AddFilter_ObjectSet(MkSet(RowsPcbLibMoreObj(Kind)));" in body
     assert "FilterWildMatch(FpName, FpPattern)" in body
     assert "If LayerStr <> '' Then Keep := Prim.Layer = LayerId;" in body
     assert body.index("RowsCompileWhere") < body.index("LibraryIterator_Create")
@@ -92,8 +91,7 @@ def test_the_read_narrows_inside_altium():
 def test_the_writer_guards_every_row_before_it_writes():
     body = _routine(UNIT, "RowsPcbLibMoreWrite")
     assert "RowsTakeRows(Spec, Params, 'footprint'," in body
-    assert "GrpIter.AddFilter_ObjectSet(MkSet(eArcObject))" in body
-    assert "GrpIter.AddFilter_ObjectSet(MkSet(eTextObject));" in body
+    assert "GrpIter.AddFilter_ObjectSet(MkSet(RowsPcbLibMoreObj(Kind)));" in body
     assert "ValueProblem" not in body                  # rows.py checks the values
     assert body.index("ROWS_REFUSED") < body.index("PcbBeginEdit(0)")
     # the special-string refusal sits in pass 1, before the edit opens
@@ -143,7 +141,8 @@ _LIFTED = [
     ("RowsCore.pas", "RowsIntStr"), ("RowsCore.pas", "RowsIntOf"),
     ("RowsCore.pas", "RowsAngle"), ("RowsCore.pas", "RowsFieldAt"),
     ("RowsCore.pas", "RowsFieldType"), ("RowsCore.pas", "RowsFieldWritable"),
-    (UNIT, "RowsPcbLibArcSpec"), (UNIT, "RowsPcbLibTextSpec"),
+    (UNIT, "RowsPcbLibArcSpec"), (UNIT, "RowsPcbLibTextSpec"), (UNIT, "RowsPcbLibRegionSpec"),
+    (UNIT, "RowsPcbLibFillSpec"),
     (UNIT, "RowsPcbLibMoreSpec"), ("RowsCore.pas", "RowsArcSweep"), (UNIT, "RowsArcLength"),
     (UNIT, "RowsTextIsSpecial"), (UNIT, "RowsTextWriteProblem"),
 ]
@@ -153,6 +152,11 @@ CHECKS = [
     "Pos('id:s:r|footprint:s:r|description:s:r|layer:s:w|layer_name:s:r|', RowsPcbLibMoreSpec('arc')) = 1",
     "Pos('id:s:r|footprint:s:r|description:s:r|layer:s:w|layer_name:s:r|', RowsPcbLibMoreSpec('text')) = 1",
     "RowsPcbLibMoreSpec('pad') = ''",
+    # a fill is read only (found and removed, never written)
+    "RowsPcbLibMoreSpec('fill') = RowsPcbLibFillSpec(0)",
+    "Pos(':w', RowsPcbLibFillSpec(0)) = 0",
+    "RowsFieldType(RowsPcbLibFillSpec(0), 'left') = 'l'",
+    "RowsFieldType(RowsPcbLibFillSpec(0), 'rotation') = 'a'",
     "RowsFieldWritable(RowsPcbLibArcSpec(0), 'start_angle')",
     "RowsFieldWritable(RowsPcbLibArcSpec(0), 'radius')",
     "not RowsFieldWritable(RowsPcbLibArcSpec(0), 'sweep')",

@@ -18,7 +18,11 @@
 {          through the pad cache.                                            }
 { A middle via size can read 0 after a write that took (issues #65, #140):  }
 { such a read-back is reported as unverified, never as a failed write.      }
-{ Testpoint flags and the IPC-4761 structure type are READ only.            }
+{ Testpoint flags are READ only. The IPC-4761 type (#511: structure_type,   }
+{ 0 .. 12, Utils.pas ViaStructureName) is written before tenting and the    }
+{ mask, so                                                                   }
+{ a tenting or mask given in the same row is what the via keeps; structure  }
+{ is its name, read only.                                                   }
 {                                                                            }
 { pcblib: coordinates from each footprint reference point (Footprint.X / Y).}
 { pcb: the FOCUSED PcbDoc only, ABSOLUTE board coordinates (as rows         }
@@ -41,7 +45,7 @@ Begin
         + '|mask_top:l:w|mask_bottom:l:w|mask_separate:b:w|mask_manual:b:w'
         + '|mask_from_hole_edge:b:w|tenting_top:b:w|tenting_bottom:b:w'
         + '|testpoint_top:b:r|testpoint_bottom:b:r|assy_testpoint_top:b:r'
-        + '|assy_testpoint_bottom:b:r|structure_type:i:r|net:s:r|selected:b:r';
+        + '|assy_testpoint_bottom:b:r|structure_type:i:w|structure:s:r|net:s:r|selected:b:r';
 End;
 
 { A pad own fields. Moveable is w for a library pad (name, x, y) and r on a }
@@ -211,20 +215,17 @@ Begin
 End;
 
 { The IPC-4761 structure type, Altium own number as pcb.via_structures     }
-{ reports it (PCB.pas ViaStructureJson, the same members); -1 for none.     }
-Function RowsPVViaStructure(Via : IPCB_Via) : String;
+{ reports it (Utils.pas ViaStructureOf): 0 for none, '' when unreadable.   }
+{ Name = True gives its short name ('none', 'type1a' .. 'type7') instead.  }
+Function RowsPVViaStructure(Via : IPCB_Via; Name : Boolean) : String;
 Var
-    VS : IPCB_ViaStructure;
+    N : Integer;
 Begin
     Result := '';
-    VS := Nil;
-    Try VS := Via.ViaStructure; Except VS := Nil; End;
-    If VS = Nil Then
-    Begin
-        Result := '-1';
-        Exit;
-    End;
-    Try Result := IntToStr(VS.StructureType); Except Result := ''; End;
+    N := ViaStructureOf(Via);
+    If N < 0 Then Exit;
+    If Name Then Result := ViaStructureName(N)
+    Else Result := IntToStr(N);
 End;
 
 { One via field (not the context ones) as text in the call unit. }
@@ -256,7 +257,8 @@ Begin
             'testpoint_bottom':      V := BoolToJsonStr(Via.IsTestpoint_Bottom);
             'assy_testpoint_top':    V := BoolToJsonStr(Via.IsAssyTestpoint_Top);
             'assy_testpoint_bottom': V := BoolToJsonStr(Via.IsAssyTestpoint_Bottom);
-            'structure_type':        V := RowsPVViaStructure(Via);
+            'structure_type':        V := RowsPVViaStructure(Via, False);
+            'structure':             V := RowsPVViaStructure(Via, True);
         End;
     Except
         V := '';
@@ -440,7 +442,8 @@ End;
 
 { Write one via row, in the order Lib_SetViaProperties measured: stack     }
 { mode, then drill and top size (the hole first unless it would not fit    }
-{ the present size), per-layer sizes, tenting (the mask made manual first:  }
+{ the present size), per-layer sizes, the IPC-4761 type, tenting (the mask  }
+{ made manual first:                                                         }
 { a tenting write on a rule-driven mask is dropped, AD 26.11), mask from   }
 { the hole edge, then the mask through the pad cache. Robots BeginModify / }
 { EndModify round it unless Robots is False (undo=false). Only the       }
@@ -451,6 +454,7 @@ Function RowsPVViaApply(Via : IPCB_Via; Keys : TStringList; Vals : TStringList;
     Var Notes : String; Robots : Boolean) : Boolean;
 Var
     HoleS, SizeS, MidS, BotS, StackS, TTop, TBot, Edge, MaskS, MaskBotS, SepS, ManS : String;
+    TypeS : String;
     AsPad : IPCB_Pad;
     Cache : TPadCache;
     HoleC, SizeC, F : Integer;
@@ -460,6 +464,7 @@ Begin
     { Every field of the row in ONE pass (see RowsPVPadApply). }
     HoleS := '';  SizeS := '';  MidS := '';  BotS := '';  StackS := '';  TTop := '';
     TBot := '';  Edge := '';  MaskS := '';  MaskBotS := '';  SepS := '';  ManS := '';
+    TypeS := '';
     For F := S To E - 1 Do
     Begin
         If (Keep <> '') And (Copy(Keep, F - S + 1, 1) <> '1') Then Continue;
@@ -477,6 +482,7 @@ Begin
             'mask_bottom':         MaskBotS := V;
             'mask_separate':       SepS := LowerCase(V);
             'mask_manual':         ManS := LowerCase(V);
+            'structure_type':      TypeS := V;
         End;
     End;
     Ok := True;
@@ -525,6 +531,12 @@ Begin
         Try Via.SizeOnLayer(eMidLayers) := RowsCoord(MidS, Units); Except Ok := False; End;
     If BotS <> '' Then
         Try Via.SizeOnLayer(eBottomLayer) := RowsCoord(BotS, Units); Except Ok := False; End;
+
+    { 3b. The IPC-4761 type, before tenting and the mask, so the ones given }
+    { in this row are what the via keeps. rows.py checked it is 0 .. 12.   }
+    If TypeS <> '' Then
+        If ViaStructureCode(TypeS) < 0 Then Ok := False
+        Else If Not ViaStructureSet(Via, ViaStructureCode(TypeS)) Then Ok := False;
 
     { 4. Tenting, on a manual mask. }
     If (TTop <> '') Or (TBot <> '') Then
@@ -862,6 +874,22 @@ Begin
     End;
 End;
 
+{ Whether a pad / via field read back after a write holds the value      }
+{ written. The name is free text and compares EXACTLY: a case-only rename }
+{ Altium did not take must not pass as written (issue #508). Shapes, modes }
+{ and booleans are words from a list and compare ignoring case, as the     }
+{ writer takes them; numbers are canonical integers, compared as text.    }
+Function RowsPVReadBackSame(Key : String; FieldType : String; Have : String;
+    Want : String) : Boolean;
+Begin
+    If Key = 'name' Then
+        Result := Have = Want
+    Else If (FieldType = 's') Or (FieldType = 'b') Then
+        Result := UpperCase(Have) = UpperCase(Want)
+    Else
+        Result := Have = Want;
+End;
+
 { Read every written field back; False when one does not hold. Rec gets   }
 { the fields as JSON pairs with a leading comma. A middle via size that     }
 { reads 0 or unreadable is noted as unverified, not failed.                 }
@@ -888,10 +916,7 @@ Begin
         { RowsPVGet and RowsCondHolds cost a few hundred us a field).       }
         If IsVia Then Have := RowsPVViaGet(Via, Key, XOrg, YOrg, Units)
         Else Have := RowsPVPadGet(Pad, Key, XOrg, YOrg, Units);
-        If (FieldType = 's') Or (FieldType = 'b') Then
-            Eq := UpperCase(Have) = UpperCase(Value)
-        Else
-            Eq := Have = Value;
+        Eq := RowsPVReadBackSame(Key, FieldType, Have, Value);
         If IsVia And (Key = 'size_mid') And ((Have = '') Or (Have = '0')) Then
             Notes := Notes + 'row ' + Addr + ': size_mid was written but reads '
                 + 'back 0 / unreadable on this build (issues #65, #140): unverified;'
@@ -1138,6 +1163,7 @@ Var
     LayerId : TLayer;
     XOrg, YOrg, Offset, Limit, Matched, Scanned, I, ObjKind, LastLayer : Integer;
     Keep, More, Stop, Whole, PasteOk : Boolean;
+    CellT, CellV : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -1292,10 +1318,13 @@ Begin
                                                 F := Fields.Strings[I];
                                                 Have := RowsPVGet(Prim, IsVia, F, FpName, FpDesc,
                                                     '', XOrg, YOrg, Units);
-                                                If Line <> '' Then Line := Line + ',';
-                                                Line := Line + RowsCellCached(Types.Strings[I], Have, I, CellCache);
+                                                CellT := Types.Strings[I];
+                                                If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (Have <> '') Then
+                                                    Line := Line + ',' + Have
+                                                Else
+                                                    Line := Line + ',' + RowsCellCached(CellT, Have, I, CellCache);
                                             End;
-                                            Lines.Add('[' + Line + ']');
+                                            Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
                                             End;
                                         End;
                                     End;
@@ -1348,7 +1377,10 @@ Var
     KeepL, RecL, FpChanged : TStringList;
     XOrg, YOrg, K, S, E, Written, Unchanged, Failed, Repeats, Pass, ObjKind : Integer;
     NChanged : Integer;
-    Ok, Changed, Robots : Boolean;
+    Ok, Changed, Robots, Verify : Boolean;
+    Uni, MoreGuards, Light : Boolean;
+    RowWidth : Integer;
+    KeepAll : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -1399,14 +1431,19 @@ Begin
         { The values of a row are checked by rows.py before it is sent        }
         { (rows_rules.py: the only way in); only what needs the document is  }
         { checked here.                                                      }
+        Uni := RowsGuardNames(RS, RE, Keys, Vals, Ids.Count, '?footprint', FpNames,
+            MoreGuards, RowWidth);
         For K := 0 To Ids.Count - 1 Do
         Begin
             Hits.Add('0');
             KeepL.Add('-');
             RecL.Add('-');
-            FpName := RowsFlatValue(Keys, Vals, StrToInt(RS.Strings[K]),
-                StrToInt(RE.Strings[K]), '?footprint');
-            If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            If Not Uni Then
+            Begin
+                FpName := RowsFlatValue(Keys, Vals, StrToInt(RS.Strings[K]),
+                    StrToInt(RE.Strings[K]), '?footprint');
+                If FpNames.IndexOf(FpName) < 0 Then FpNames.Add(FpName);
+            End;
         End;
 
         LibPath := ExtractJsonValue(Params, 'library_path');
@@ -1426,6 +1463,25 @@ Begin
         { copy of the library first. BeginIgnoreChanges gained               }
         { nothing in a library and is not used.                             }
         Robots := Not RowsUndoOff(Params);
+        { verify=false: no read-back after the write and no result a row }
+        Verify := Not RowsVerifyOff(Params);
+        { THE LIGHT FIRST PASS. Pass 1 looks at every object to compare its  }
+        { guards and to leave a row alone that would change nothing: reads of }
+        { every written field, most of the "find" stage (0.6-1.0 s a thousand }
+        { objects). With verify=false, one footprint named by every row, no   }
+        { guard besides it and no via drill or size in the row, there is      }
+        { nothing to compare: pass 1 only proves every id is there, and pass  }
+        { 2 writes every row.                                                 }
+        Light := Uni And (Not Verify) And (Not MoreGuards) And (FpNames.Count = 1);
+        If Light And IsVia Then
+            If (Pos(Chr(10) + 'hole' + Chr(13), Chr(10) + Keys.Text) > 0)
+                Or (Pos(Chr(10) + 'size' + Chr(13), Chr(10) + Keys.Text) > 0) Then
+                Light := False;
+        KeepAll := '';
+        If Light Then
+            For K := 0 To RowWidth - 1 Do
+                If RowsFlatWrites(Keys, K) Then KeepAll := KeepAll + '1'
+                Else KeepAll := KeepAll + '0';
         { Pass 1 finds every row object, checks its guards and works out    }
         { what each row would change (reads only: KeepL / RecL). Pass 2     }
         { writes only the rows that change, walking only the footprints that }
@@ -1492,7 +1548,18 @@ Begin
                                     Try Addr := IntToStr(Prim.I_ObjectAddress); Except End;
                                     K := -1;
                                     If Addr <> '' Then K := Ids.IndexOf(Addr);
-                                    If K >= 0 Then
+                                    If (K >= 0) And Light And (Pass = 1) Then
+                                    Begin
+                                        If Seen.IndexOf(Addr) < 0 Then
+                                        Begin
+                                            Seen.Add(Addr);
+                                            Hits.Strings[K] := '1';
+                                            KeepL.Strings[K] := KeepAll;
+                                        End
+                                        Else
+                                            Inc(Repeats);
+                                    End
+                                    Else If K >= 0 Then
                                     Begin
                                         S := StrToInt(RS.Strings[K]);
                                         E := StrToInt(RE.Strings[K]);
@@ -1534,12 +1601,13 @@ Begin
                                                 Notes, Robots);
                                             Inc(Written);
                                             Rec := '';
-                                            If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types,
-                                                S, E, FpName, FpDesc, '', XOrg, YOrg, Units,
-                                                Addr, Rec, Notes) Then
-                                                Ok := False;
+                                            If Verify Then
+                                                If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types,
+                                                    S, E, FpName, FpDesc, '', XOrg, YOrg, Units,
+                                                    Addr, Rec, Notes) Then
+                                                    Ok := False;
                                             If Not Ok Then Inc(Failed);
-                                            Results.Add('{"id":"' + Addr + '","ok":'
+                                            If Verify Then Results.Add('{"id":"' + Addr + '","ok":'
                                                 + BoolToJsonStr(Ok) + ',"changed":true' + Rec + '}');
                                         End;
                                     End;
@@ -1571,7 +1639,7 @@ Begin
             If Pos('1', KeepL.Strings[K]) = 0 Then
             Begin
                 Inc(Unchanged);
-                Results.Add('{"id":"' + Ids.Strings[K] + '","ok":true,"changed":false'
+                If Verify Then Results.Add('{"id":"' + Ids.Strings[K] + '","ok":true,"changed":false'
                     + RecL.Strings[K] + '}');
             End
             Else If Done.IndexOf(Ids.Strings[K]) < 0 Then
@@ -1902,6 +1970,7 @@ Var
     LayerId : TLayer;
     HasBounds, Keep, More : Boolean;
     BX1, BY1, BX2, BY2, XOrg, YOrg, Offset, Limit, Matched, Scanned, I, J : Integer;
+    CellT, CellV : String;
 Begin
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
@@ -1997,11 +2066,14 @@ Begin
                     For I := 0 To Fields.Count - 1 Do
                     Begin
                         F := Fields.Strings[I];
-                        If Line <> '' Then Line := Line + ',';
-                        Line := Line + RowsCellCached(Types.Strings[I],
-                            RowsPVGet(Prim, IsVia, F, Owner, Des, Pat, XOrg, YOrg, Units), I, CellCache);
+                        CellV := RowsPVGet(Prim, IsVia, F, Owner, Des, Pat, XOrg, YOrg, Units);
+                        CellT := Types.Strings[I];
+                        If ((CellT = 'l') Or (CellT = 'i') Or (CellT = 'a')) And (CellV <> '') Then
+                            Line := Line + ',' + CellV
+                        Else
+                            Line := Line + ',' + RowsCellCached(CellT, CellV, I, CellCache);
                     End;
-                    Lines.Add('[' + Line + ']');
+                    Lines.Add('[' + Copy(Line, 2, Length(Line)) + ']');
                 End;
             End;
         End;
@@ -2040,9 +2112,11 @@ Var
     Ids, Texts, Hits, Results : TStringList;
     RS, RE, Keys, Vals, Types : TStringList;
     LayerId : TLayer;
-    HasBounds, Ok, Indexed : Boolean;
+    HasBounds, Ok, Indexed, Robots, Verify : Boolean;
     BX1, BY1, BX2, BY2, XOrg, YOrg, J, K, F, S, E, Written, Failed, Before, Held : Integer;
 Begin
+    Robots := Not RowsUndoOff(Params);
+    Verify := Not RowsVerifyOff(Params);
     Units := ExtractJsonValue(Params, 'units');
     If UnitsProblem(Units) <> '' Then
     Begin
@@ -2171,7 +2245,7 @@ Begin
                 If Indexed Then Before := BoardIndexState(Board, Prim);
                 Rec := '';
                 Ok := RowsPVApply(Prim, IsVia, Keys, Vals, S, E, '', XOrg, YOrg, Units,
-                    False, Addr, Notes, True);
+                    False, Addr, Notes, Robots);
                 If Indexed Then
                 Begin
                     Held := EnsureIndexed(Board, Prim, Before);
@@ -2179,12 +2253,13 @@ Begin
                         Notes := Notes + 'row ' + Addr + ': the spatial index may hold the old '
                             + 'box (a search by area can miss it until the board is reopened);';
                 End;
-                If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types, S, E, Owner, Des, Pat,
-                    XOrg, YOrg, Units, Addr, Rec, Notes) Then
-                    Ok := False;
+                If Verify Then
+                    If Not RowsPVCheck(Prim, IsVia, Keys, Vals, Types, S, E, Owner, Des, Pat,
+                        XOrg, YOrg, Units, Addr, Rec, Notes) Then
+                        Ok := False;
                 If Not Ok Then Inc(Failed);
                 Inc(Written);
-                Results.Add('{"id":"' + Addr + '","ok":' + BoolToJsonStr(Ok) + Rec + '}');
+                If Verify Then Results.Add('{"id":"' + Addr + '","ok":' + BoolToJsonStr(Ok) + Rec + '}');
             End;
         Finally
             PcbEndEdit(0);

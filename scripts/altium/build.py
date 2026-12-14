@@ -26,6 +26,8 @@ FILES = [
     'RowsPadVia.pas',
     'RowsSchLib.pas',
     'RowsSchGraph.pas',
+    'RowsCreate.pas',
+    'AnnotationMatrix.pas',
     'Rows.pas',
     'Audit.pas',
     'StatusForm.pas',

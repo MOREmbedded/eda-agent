@@ -146,7 +146,8 @@ _SIMULATOR_TOOLS = frozenset({
     "pcb_place_diff_pair_vias", "pcb_place_tracks", "pcb_place_via",
     "pcb_plan_bga_fanout", "pcb_plan_return_vias",
     "pcb_rebuild_connectivity", "pcb_route_diff_pair", "pcb_run_drc",
-    "proj_add_document", "proj_annotate", "proj_close", "proj_compile",
+    "proj_add_document", "proj_annotate", "proj_close", "proj_compare_netlist",
+    "proj_compile",
     "proj_create", "proj_cross_probe", "proj_export_bom_html",
     "proj_export_netlist", "proj_export_pdf", "proj_get_board_info",
     "proj_get_bom", "proj_get_component_info", "proj_get_focused",
@@ -342,10 +343,16 @@ INTERACTION_OVERRIDES = {
     # Measures two objects and asks the clearance rule on the pair; writes
     # nothing. The pcb_ prefix alone would call it mutating.
     "pcb_measure_clearance": READONLY,
+    # Waits for the person at Altium to click a point or an object and
+    # reads what it was; nothing is written, so it claims no document.
+    "pcb_pick": READONLY,
     # Reads the Layer Stack Manager's own data for the board (layers with
     # their properties, drill pairs, spans, profiles, optionally its model)
     # and writes nothing; the pcb_ prefix alone would call it silent.
     "pcb_layer_stack_manager": READONLY,
+    # Reads the layer counts, the electrical layers, names looked up and
+    # which layers hold anything; writes nothing.
+    "pcb_layer_info": READONLY,
     # Reads a database library's declared tables and fields. The lib_ prefix
     # does not make that clear to the classifier; it writes nothing.
     "lib_dblib_info": READONLY,
