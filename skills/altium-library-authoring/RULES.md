@@ -34,9 +34,13 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 
 - **MUST** `model3d.bga-balls-spheres` (model3d; backend: Altium): BGA balls are real spheres; every 3D dimension is checked against the package drawing before the model is shown.
 
+- **MUST** `model3d.bga-no-wizard-step` (model3d; backend: Altium): Never link an IPC-wizard STEP to a BGA; use the maker's model or a model with real spherical balls checked against the drawing.
+
 - **MUST** `model3d.linked` (model3d, footprint; backend: Altium): Every footprint has its 3D model linked and placed (height and orientation checked in 3D view).
 
 - **MUST** `model3d.source-order` (model3d; backend: Altium): Use a ready model first (existing library, the maker's STEP), then the Altium IPC wizard STEP. Never hand-built boxy bodies.
+
+- **MUST** `model3d.units-before-create` (model3d; backend: Altium): The 3D model tool reads terminal dimensions in the session unit; set the unit to mm before creating a model.
 
 - **MUST** `symbol.consistent-primitives` (symbol; backend: Altium): Drawn primitives such as amplifier triangles and capacitors have the same size in every symbol; layout and spacing are symmetric; a pin lead extends one grid step beyond a drawn capacitor. Never resize the whole symbol body to achieve this.
   Why: Symbols must match each other; a resized body breaks every sheet that uses it.
@@ -44,6 +48,8 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 - **MUST** `symbol.filter-by-part` (symbol; backend: Altium): Object edits scoped to a library component reach the objects of ALL its parts; always filter by OwnerPartId, Location, Orientation or a name pattern.
 
 - **MUST** `symbol.nc-pin-not-logic` (symbol; backend: Altium): Every NC pin gets Symbols > Outside = "Not Logic Connection".
+
+- **MUST** `symbol.nc-variant-pin-keeps-function` (symbol; backend: Altium): A pin that is NC only in some variants (for example RESET#/NC) keeps its function name and electrical type; it gets no no-connect mark.
 
 - **MUST** `symbol.pin-orientation-enum` (symbol; backend: Altium): Pin Orientation is an enum 0..3 (0 right, 1 up, 2 left, 3 down), not degrees.
   Why: Writing 270 corrupts the symbol.
@@ -65,6 +71,10 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 - **SHOULD** `symbol.multipart-equal-width` (symbol; backend: Altium): All parts of a multi-part symbol have the same body width.
 
 - **SHOULD** `symbol.pin-description` (symbol; backend: Altium): Every pin carries its full datasheet description, not only its name.
+
+- **SHOULD** `symbol.rectangle-read-back` (symbol; backend: Altium): A rectangle can come back with Location and Corner swapped; set both corners explicitly and read the rectangle back.
+
+- **INFO** `symbol.hidden-pin-names-visible` (symbol; backend: Altium): With Show Hidden Pins on, hidden pin names are still drawn; judge the symbol with it off.
 
 ## review
 
