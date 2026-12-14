@@ -461,6 +461,65 @@ def register_parts_tools(mcp):
         return {"ok": True, "count": len(entries), "datasheets": entries}
 
     @mcp.tool()
+    async def lib_get_rules(applies_to: str = "any", category: str = "",
+                            workspace: str = "") -> dict[str, Any]:
+        """The rules for library work in this workspace: generic rules plus
+        the workspace's own (a workspace rule replaces a generic one with
+        the same id), each with id, severity, text, why and params.
+
+        CALL THIS BEFORE creating or editing a symbol, footprint, 3D model
+        or managed item. Edit tools refuse their first call until the rules
+        for that object kind are loaded, and the load expires after two
+        hours. Before handing an item over, answer every MUST rule with
+        ``lib_check_rules``.
+
+        Args:
+            applies_to: symbol, footprint, model3d, component, a365-item,
+                or any.
+            category: optional filter (library, a365, review, workflow...).
+            workspace: design workspace; default EDA_AGENT_DESIGN_WORKSPACE, else
+                EDA_AGENT_DOCS_ROOT, else the nearest folder above the
+                server's with .eda-agent or .eda.
+        """
+        from pathlib import Path as _P
+
+        from .. import rules_gate
+
+        ws = _P(workspace) if workspace else rules_gate.workspace()
+        rules = rules_gate.load(applies_to, ws)
+        if category:
+            rules = [r for r in rules if r.get("category") == category]
+        return {"ok": True, "workspace": str(ws or ""), "applies_to": applies_to,
+                "count": len(rules), "rules": rules}
+
+    @mcp.tool()
+    async def lib_check_rules(applies_to: str, item: str,
+                              results: dict[str, str],
+                              workspace: str = "") -> dict[str, Any]:
+        """Record a rule-by-rule check of one library item before it is
+        handed over.
+
+        ``results`` maps EVERY MUST rule id for ``applies_to`` (from
+        ``lib_get_rules``) to "pass", "fail: <why>" or "n/a: <why>"; SHOULD
+        rules may be answered too. A missing MUST rule or any fail leaves
+        the item unverified, and the session's Stop hook keeps reminding
+        until it is clear. Check each rule against the item itself (read
+        back, screenshot, measurement), not from memory of the edit.
+
+        Args:
+            applies_to: symbol, footprint, model3d, component or a365-item.
+            item: the item checked, e.g. its A365 id or library/name.
+            results: rule id -> verdict.
+            workspace: as for lib_get_rules.
+        """
+        from pathlib import Path as _P
+
+        from .. import rules_gate
+
+        ws = _P(workspace) if workspace else rules_gate.workspace()
+        return rules_gate.check_results(applies_to, item, results, ws)
+
+    @mcp.tool()
     async def part_fetch_docs(mpn: str, manufacturer: str = "",
                               workspace: str = "",
                               kinds: list[str] | None = None,

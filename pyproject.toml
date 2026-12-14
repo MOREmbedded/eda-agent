@@ -44,6 +44,9 @@ dependencies = [
     # comtypes turned every dialog read into "unavailable" rather than a
     # failure, which is the quietest way for a capability to go missing.
     "comtypes>=1.2,<2; sys_platform == 'win32'",
+    # Skill metadata and structured rules (skills/*/rules.yaml,
+    # skills_catalog.py): YAML is the format people edit by hand.
+    "PyYAML>=6.0,<7",
     "networkx>=3.0,<4",
     "numpy>=1.24,<3",
     # The board layout engine (layout/): distance transforms, sparse
