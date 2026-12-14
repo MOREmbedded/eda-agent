@@ -196,6 +196,13 @@ def package_words(text: str) -> list[str]:
     return [re.sub(r"[- ]", "", m.group(1)).upper() for m in _PACKAGE_WORD.finditer(text or "")]
 
 
+def package_key(text: str) -> str:
+    """A package text folded for comparison: its first package word when it
+    has one (``"0402 (1005 Metric)"`` -> ``0402``), else the whole text."""
+    words = package_words(text or "")
+    return words[0] if words else _norm(text or "")
+
+
 def _lcp(a: str, b: str) -> int:
     n = 0
     for x, y in zip(a, b):
@@ -300,7 +307,7 @@ def learn_patterns(library: Library, *, top: int = 5) -> dict:
             pkg = package_of(c)
             for fp in c.get("footprints") or []:
                 if pkg and fp:
-                    packages[_norm(pkg)][base_item(fp)] += 1
+                    packages[package_key(pkg)][base_item(fp)] += 1
         types[name] = {
             "parts": len(members),
             "folders": dict(Counter(c.get("folder") or "" for c in members).most_common(top)),
@@ -535,15 +542,17 @@ def plan_part(library: Library, mpn: str, *, manufacturer: str = "",
                        "why": "no sibling or type symbol to reuse"}
 
     footprint_plan: dict[str, Any]
-    by_package = (type_patterns.get("package_footprints") or {}).get(_norm(pkg)) if pkg else None
+    by_package = (type_patterns.get("package_footprints") or {}).get(package_key(pkg)) \
+        if pkg else None
     sets = Counter(tuple(b["footprints"]) for b in strong if b["footprints"])
     sibling_set, set_votes = sets.most_common(1)[0] if sets else ((), 0)
-    sibling_pkgs = {_norm(b["package"]) for b in strong if b["footprints"] and
+    sibling_pkgs = {package_key(b["package"]) for b in strong if b["footprints"] and
                     tuple(b["footprints"]) == sibling_set}
     if pkg:
-        same_package = _norm(pkg) in sibling_pkgs
+        same_package = package_key(pkg) in sibling_pkgs
     else:
-        same_package = bool(sibling_set) and len(sibling_pkgs) == 1 and set_votes == len(strong)
+        same_package = (bool(sibling_set) and len(sibling_pkgs) == 1
+                        and set_votes >= 0.6 * len(strong))
 
     def described(keys: Iterable[str]) -> list[dict]:
         return [{"footprint": k, **_item_text(library.footprints, k)} for k in keys]
@@ -551,9 +560,11 @@ def plan_part(library: Library, mpn: str, *, manufacturer: str = "",
     if sibling_set and same_package:
         footprint_plan = {"action": "reuse", "footprints": described(sibling_set),
                           "confidence": "high" if set_votes >= 2 else "medium",
-                          "why": (f"{set_votes} close siblings in package "
+                          "why": (f"{set_votes} of {len(strong)} close siblings in package "
                                   f"{pkg or next(iter(sibling_pkgs)) or '?'} use this set; "
-                                  "confirm the land pattern against the drawing")}
+                                  "confirm the land pattern against the drawing"),
+                          **({"alternatives": [list(k) for k in sets if k != sibling_set]}
+                             if len(sets) > 1 else {})}
     elif by_package:
         footprint_plan = {"action": "reuse", "footprints": described(list(by_package)[:3]),
                           "confidence": "medium",
@@ -583,8 +594,9 @@ def plan_part(library: Library, mpn: str, *, manufacturer: str = "",
         desc, missing = description.strip(), []
         desc_why = "given"
     elif best is not None:
-        same = (not pkg and package_of(best) and len({_norm(b["package"]) for b in strong}) == 1) \
-            or (pkg and _norm(pkg) == _norm(package_of(best)))
+        same = (not pkg and package_of(best)
+                and len({package_key(b["package"]) for b in strong}) == 1) \
+            or (pkg and package_key(pkg) == package_key(package_of(best)))
         desc, missing = _description_from(library, best, values, mpn,
                                           keep=PACKAGE_PARAMETERS if same else ())
         desc_why = (f"closest sibling {mpn_of(best)[0]}: {best.get('description')!r}; "
@@ -664,3 +676,130 @@ def write_patterns(patterns: dict, out_dir: str | Path) -> dict:
     (out / "patterns.json").write_text(json.dumps(patterns, indent=1, ensure_ascii=False), "utf-8")
     (out / "patterns.md").write_text(patterns_markdown(patterns), "utf-8")
     return {"json": str(out / "patterns.json"), "markdown": str(out / "patterns.md")}
+
+
+# --- a batch of parts ---------------------------------------------------------------
+
+#: The order work is done in, fastest first.
+WORK_ORDER = ("exists", "component only", "new footprint", "new symbol",
+              "new symbol and footprint", "check")
+
+
+def work_kind(plan: dict) -> str:
+    """What a planned part needs: nothing (exists), only the component
+    (symbol and footprint reused), a new footprint, a new symbol, both, or
+    a human look first (a low-confidence reuse)."""
+    if plan.get("exists"):
+        return "exists"
+    prop = plan["proposal"]
+    sym, fp = prop["symbol"]["action"], prop["footprint"]["action"]
+    if "check" in (sym, fp):
+        return "check"
+    if sym == "reuse" and fp == "reuse":
+        return "component only"
+    if sym == "reuse":
+        return "new footprint"
+    if fp == "reuse":
+        return "new symbol"
+    return "new symbol and footprint"
+
+
+_PLAN_KEYS = ("manufacturer", "description", "package", "component_type", "parameters")
+
+
+def plan_batch(library: Library, parts: list[dict], *,
+               patterns: Optional[dict] = None) -> dict:
+    """Plan many parts at once. Each part is a dict with ``mpn`` and any of
+    manufacturer, description, package, component_type, parameters (the
+    same keys as :func:`plan_part`); other keys (refdes, datasheet_url...)
+    are passed through. Returns the plans in work order with counts."""
+    patterns = patterns or learn_patterns(library)
+    plans, seen = [], set()
+    for part in parts:
+        mpn = str(part.get("mpn") or "").strip()
+        if not mpn or bare_mpn(mpn) in seen:
+            continue
+        seen.add(bare_mpn(mpn))
+        kwargs = {k: part[k] for k in _PLAN_KEYS if part.get(k)}
+        plan = plan_part(library, mpn, patterns=patterns, siblings=3, **kwargs)
+        plan["work"] = work_kind(plan)
+        plan["input"] = {k: v for k, v in part.items() if k not in ("mpn",) + _PLAN_KEYS}
+        plans.append(plan)
+    plans.sort(key=lambda p: (WORK_ORDER.index(p["work"]), p["mpn"]))
+    counts: dict[str, int] = {}
+    for p in plans:
+        counts[p["work"]] = counts.get(p["work"], 0) + 1
+    return {"parts": len(plans), "counts": counts, "plans": plans,
+            "source": library.source}
+
+
+def _cell(text: Any) -> str:
+    return str(text or "").replace("|", "/").replace("\n", " ")
+
+
+def batch_markdown(batch: dict) -> str:
+    """A review page: one row per part in work order, what to reuse and
+    what to make."""
+    lines = ["# Library plan", "",
+             f"{batch['parts']} parts: " + ", ".join(f"{n} {k}" for k, n in batch["counts"].items())
+             + ".", "",
+             "| Work | MPN | Type | Symbol | Footprints | Description | Missing values |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
+    for p in batch["plans"]:
+        if p["work"] == "exists":
+            e = p["exists"][0]
+            lines.append(f"| exists | {_cell(p['mpn'])} | {_cell(e['type'])} | "
+                         f"{_cell(', '.join(e['symbols']))} | {_cell(', '.join(e['footprints']))} | "
+                         f"{_cell(e['description'])} | use {e['name']} |")
+            continue
+        prop = p["proposal"]
+        sym = prop["symbol"]
+        fp = prop["footprint"]
+        fps = [f["footprint"] for f in fp.get("footprints") or []] or \
+            [c["footprint"] + "?" for c in fp.get("candidates") or []][:2]
+        missing = prop["parameters"]["missing"] + [m for m in prop["description"]["missing"]
+                                                   if m not in prop["parameters"]["missing"]]
+        lines.append(
+            f"| {p['work']} | {_cell(p['mpn'])} | {_cell(prop['type']['value'])} | "
+            f"{_cell((sym.get('symbol') or 'new') + ' (' + sym['action'] + ')')} | "
+            f"{_cell(', '.join(fps) or 'new')} ({_cell(fp['action'])}) | "
+            f"{_cell(prop['description']['value'])} | {_cell(', '.join(missing))} |")
+    return "\n".join(lines) + "\n"
+
+
+def read_parts_file(path: str | Path) -> list[dict]:
+    """Parts from a JSON list or a CSV whose header names an MPN column
+    (mpn, mfr part number, manufacturer part number, part number) and
+    optionally manufacturer, description, package, value, designator."""
+    import csv
+    p = Path(path)
+    text = p.read_text("utf-8-sig")
+    if p.suffix.lower() == ".json":
+        data = json.loads(text)
+        return [d for d in (data.get("parts", data) if isinstance(data, dict) else data)
+                if isinstance(d, dict)]
+    dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+    rows = list(csv.DictReader(text.splitlines(), dialect=dialect))
+    keys = {k.strip().lower(): k for k in (rows[0].keys() if rows else [])}
+
+    def col(*names: str) -> Optional[str]:
+        return next((keys[n] for n in names if n in keys), None)
+    mpn = col("mpn", "mfr part number", "manufacturer part number", "part number", "mfr. #",
+              "manufacturer pn")
+    if mpn is None:
+        raise ValueError("no MPN column (mpn, manufacturer part number, part number...)")
+    maker = col("manufacturer", "mfr", "mfr.", "maker")
+    desc = col("description", "desc")
+    pkg = col("package", "case", "package / case", "footprint")
+    value = col("value")
+    refs = col("designator", "designators", "refdes", "reference")
+    out = []
+    for r in rows:
+        part = {"mpn": (r.get(mpn) or "").strip()}
+        for key, src in (("manufacturer", maker), ("description", desc), ("package", pkg),
+                         ("value", value), ("refdes", refs)):
+            if src and (r.get(src) or "").strip():
+                part[key] = r[src].strip()
+        if part["mpn"]:
+            out.append(part)
+    return out

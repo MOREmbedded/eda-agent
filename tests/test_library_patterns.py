@@ -181,3 +181,62 @@ def test_tools_answer_from_a_database_folder(tmp_path):
     assert plan["ok"] and plan["proposal"]["symbol"]["symbol"] == "SYM-000115"
     missing = asyncio.run(found["lib_plan_part"]("X", database_dir=str(tmp_path / "none")))
     assert missing["ok"] is False
+
+
+def test_package_key_folds_metric_suffixes():
+    assert lp.package_key("0402 (1005 Metric)") == "0402"
+    assert lp.package_key("SOT-23-5") == "SOT23"
+    assert lp.package_key("Odd") == "ODD"
+
+
+def test_batch_sorts_parts_into_work_order_and_skips_repeats(library):
+    batch = lp.plan_batch(library, [
+        {"mpn": "ZZTOP-1", "package": "QFN24"},
+        {"mpn": "0603XX-33NXGRW", "refdes": "L1, L2"},
+        {"mpn": "0603XX-33NXGRW-TR"},
+        {"mpn": "0603XX-12NXGRW"},
+        {"mpn": "AB1234-NAND"},
+        {"mpn": ""}])
+    assert [p["work"] for p in batch["plans"]] == ["exists", "component only", "check", "check"]
+    assert batch["counts"] == {"exists": 1, "component only": 1, "check": 2}
+    assert batch["plans"][1]["input"] == {"refdes": "L1, L2"}
+    page = lp.batch_markdown(batch)
+    assert "| exists | 0603XX-12NXGRW |" in page and "use CMP-00000001-1" in page
+    assert "SYM-000115 (reuse)" in page
+
+
+def test_parts_file_from_a_bom_csv_or_json(tmp_path):
+    bom = tmp_path / "bom.csv"
+    bom.write_text("Designator;Manufacturer Part Number;Manufacturer;Value\n"
+                   "R1;RC0402;Yageo;10k\nU1;STM32H7S3L8H6;ST;\n;;;\n", "utf-8")
+    assert lp.read_parts_file(bom) == [
+        {"mpn": "RC0402", "manufacturer": "Yageo", "value": "10k", "refdes": "R1"},
+        {"mpn": "STM32H7S3L8H6", "manufacturer": "ST", "refdes": "U1"}]
+    js = tmp_path / "q.json"
+    js.write_text(json.dumps({"parts": [{"mpn": "A"}, "junk"]}), "utf-8")
+    assert lp.read_parts_file(js) == [{"mpn": "A"}]
+    bad = tmp_path / "bad.csv"
+    bad.write_text("a,b\n1,2\n", "utf-8")
+    with pytest.raises(ValueError):
+        lp.read_parts_file(bad)
+
+
+def test_batch_tool_writes_the_review_page(tmp_path):
+    from eda_agent.tools import library_patterns as tools
+    found = {}
+
+    class Mcp:
+        def tool(self):
+            def keep(fn):
+                found[fn.__name__] = fn
+                return fn
+            return keep
+
+    tools.register_library_pattern_tools(Mcp())
+    db = _library_dir(tmp_path)
+    out = tmp_path / "out"
+    r = asyncio.run(found["lib_plan_batch"](parts=[{"mpn": "0603XX-33NXGRW"}],
+                                            database_dir=str(db), out_dir=str(out)))
+    assert r["ok"] and r["counts"] == {"component only": 1}
+    assert (out / "plan.md").is_file() and (out / "plan.json").is_file()
+    assert asyncio.run(found["lib_plan_batch"](database_dir=str(db)))["ok"] is False

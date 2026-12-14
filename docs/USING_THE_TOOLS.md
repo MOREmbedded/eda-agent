@@ -223,6 +223,11 @@ package-to-footprint links, MPN families) and writes `patterns.json` and
 kept elsewhere (for example a workspace's own `.eda/library-db` with
 `a365_`-prefixed files) works too.
 
+`lib_plan_batch` does the same for a whole list (a BOM CSV, a JSON list or
+`parts`): every part planned, sorted into the order the work goes fastest
+(already exists, component only, new footprint, new symbol, both, needs a
+look), with a review page `plan.md` beside the list.
+
 **Company policies** are your files in `EDA_AGENT_POLICY_DIR`: a
 `naming.json` (a `template` and `pattern` per footprint, symbol and
 component) for `lib_check_naming` and `lib_make_name`, and rules files in
