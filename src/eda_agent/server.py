@@ -620,10 +620,15 @@ class _CompactFastMCP(FastMCP):
         from .diag import usage
         started = time.monotonic()
         call: dict = {"tool": name}
+        # Library edits wait until the workspace's rules are loaded
+        # (rules_gate.py); the refusal carries them.
+        from . import rules_gate
+        gated = rules_gate.before_call(name, arguments)
         token = lengths.enter()
         try:
             with tool_call(name) as call:
                 result = await super().call_tool(name, arguments)
+            rules_gate.after_call(gated, name)
         except BaseException as exc:
             usage.get_recorder().record(
                 _usage_name(name, arguments, call), arguments,
@@ -1910,10 +1915,15 @@ def build_parser() -> argparse.ArgumentParser:
                 "a client rule replaces a generic rule with the same id."),
     )
     skills_p.add_argument("action", choices=("list", "rules", "check", "render",
-                                             "categories"),
+                                             "categories", "stop-check",
+                                             "install-hooks", "gate-status"),
                           help="list: skills and their metadata; rules: query "
                                "rules; check: validate; render: write RULES.md "
-                               "from rules.yaml; categories: the vocabulary.")
+                               "from rules.yaml; categories: the vocabulary; stop-check: the "
+                               "Claude Code Stop hook (reads its JSON on stdin); "
+                               "install-hooks: add that hook to the workspace's "
+                               ".claude/settings.json; gate-status: what is "
+                               "edited and not verified.")
     skills_p.add_argument("--workspace", default="",
                           help="Design workspace whose client skills are added.")
     skills_p.add_argument("--category", default="", help="Only this category.")

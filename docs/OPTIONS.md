@@ -96,6 +96,8 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 | `EDA_AGENT_CACHE_DIR` | `%LOCALAPPDATA%\eda-agent\parts-cache` | Where provider indexes and cached datasheets are kept. |
 | `EDA_AGENT_DATASHEET_HOSTS` | none (deny by default) | Comma-separated hosts `part_cache_datasheet` may download from. |
 | `EDA_AGENT_DOCS_ROOT` | the nearest `.eda` folder above the current directory | Design workspace (or its `.eda` folder) that `part_fetch_docs` keeps documents in when no workspace is passed. |
+| `EDA_AGENT_DESIGN_WORKSPACE` | `EDA_AGENT_DOCS_ROOT`, else the nearest folder with `.eda-agent` or `.eda` above the current directory | Design workspace whose client rules the library rule gate (`lib_get_rules`) loads and whose `.eda/rules-gate.json` it keeps. |
+| `EDA_AGENT_RULE_GATE` | on | `off` only in the test suite. The gate refuses library edits until the rules are loaded; people never switch it off. |
 | `EDA_AGENT_SKILLS_DIR` | this checkout's `skills` folder | Folder of the generic skills (`SKILL.md`, `rules.yaml`, `categories.yaml`) that `eda-agent skills` reads. |
 | `EDA_AGENT_BROWSER_PROFILE` | `<workspace>/.eda/browser-profile` | Profile folder of the browser `part_fetch_docs` opens for sites that refuse plain HTTP. Never the person's own profile. |
 | `EDA_AGENT_BROWSER` | Edge, then Chrome or Chromium on PATH | Browser executable `part_fetch_docs` drives. |
@@ -874,7 +876,7 @@ List skills, query their structured rules, validate and render them
 
 | Argument | Takes | What it does |
 |---|---|---|
-| `action` | `list`, `rules`, `check`, `render`, `categories` | list: skills and their metadata; rules: query rules; check: validate; render: write RULES.md from rules.yaml; categories: the vocabulary. |
+| `action` | `list`, `rules`, `check`, `render`, `categories`, `stop-check`, `install-hooks`, `gate-status` | list: skills and their metadata; rules: query rules; check: validate; render: write RULES.md from rules.yaml; categories: the vocabulary; stop-check: the Claude Code Stop hook (reads its JSON on stdin); install-hooks: add that hook to the workspace's .claude/settings.json; gate-status: what is edited and not verified. |
 | `--workspace` | `WORKSPACE` | Design workspace whose client skills are added. |
 | `--category` | `CATEGORY` | Only this category. |
 | `--applies-to` | `APPLIES_TO` | Only rules for this object (symbol, footprint, ...). |

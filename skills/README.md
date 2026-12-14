@@ -93,6 +93,30 @@ eda-agent skills check  --workspace D:\workspace_client\hw   # schema, vocabular
 word per line: client and product names) and fails when a generic skill
 contains any of them. The list stays in the workspace, never in this repository.
 
+## Rule gate (always on)
+
+Rules are enforced by the server, not left to the agent's memory
+(`src/eda_agent/rules_gate.py`):
+
+1. **Loaded before editing.** The first call of any tool that changes a
+   symbol, footprint, 3D model or managed item is refused, and the refusal
+   lists the rules for that object kind (generic plus the workspace's own,
+   with their `params`). The next call goes through. `lib_get_rules` loads
+   them up front. The load expires after two hours, so a long session
+   whose early context was compacted gets the rules again.
+2. **Checked before handing over.** Every gated edit is recorded in
+   `<workspace>\.eda\rules-gate.json` as unverified. `lib_check_rules`
+   takes a verdict for every MUST rule (`pass`, `fail: why`,
+   `n/a: why`); a missing rule or a failure leaves the item unverified.
+   The Claude Code Stop hook (`eda-agent skills stop-check`, added by
+   `link-skills.ps1` through `eda-agent skills install-hooks`) refuses to
+   end the turn while anything is unverified.
+
+The design workspace is `EDA_AGENT_DESIGN_WORKSPACE`, else
+`EDA_AGENT_DOCS_ROOT`, else the nearest folder with `.eda-agent` or `.eda`
+above the server's directory. There is no switch for people;
+`EDA_AGENT_RULE_GATE=off` is set only by the test suite.
+
 ## Workspace layout
 
 Every design workspace uses the same layout:

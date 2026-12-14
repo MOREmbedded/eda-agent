@@ -2680,6 +2680,8 @@ def cmd_skills(action: str, *, workspace: str = "", category: str = "",
 
     from . import skills_catalog as sc
 
+    if action in ("stop-check", "install-hooks", "gate-status"):
+        return _skills_gate_command(action, workspace, as_json)
     skills, cats = sc.load_all(workspace or None)
     if action == "categories":
         data = {"categories": cats.categories, "applies_to": cats.applies_to}
@@ -2725,4 +2727,54 @@ def cmd_skills(action: str, *, workspace: str = "", category: str = "",
         for r in rules:
             print(f"[{r.severity.upper():6}] {r.id}  ({r.scope}/{r.skill})")
             print(f"         {r.rule}")
+    return 0
+
+
+_STOP_HOOK = "eda-agent skills stop-check"
+
+
+def _skills_gate_command(action: str, workspace: str, as_json: bool) -> int:
+    import json as _json
+
+    from . import rules_gate
+
+    ws = Path(workspace) if workspace else rules_gate.workspace()
+    if action == "gate-status":
+        data = rules_gate.read_state(ws)
+        print(_json.dumps({"workspace": str(ws or ""), **data}, indent=2))
+        return 0
+    if action == "stop-check":
+        raw = sys.stdin.read() if not sys.stdin.isatty() else ""
+        try:
+            hook_input = _json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            hook_input = {}
+        code, message = rules_gate.stop_check(hook_input, ws)
+        if message:
+            print(message, file=sys.stderr)
+        return code
+    # install-hooks: merge the Stop hook into <ws>/.claude/settings.json
+    if not ws:
+        print("no workspace: pass --workspace", file=sys.stderr)
+        return 1
+    path = ws / ".claude" / "settings.json"
+    data: dict = {}
+    if path.exists():
+        try:
+            data = _json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            print(f"{path} is not valid JSON; not touched", file=sys.stderr)
+            return 1
+    hooks = data.setdefault("hooks", {})
+    stop = hooks.setdefault("Stop", [])
+    present = any(h.get("command", "").startswith(_STOP_HOOK)
+                  for entry in stop for h in entry.get("hooks", []))
+    if present:
+        print(f"ok      Stop hook already in {path}")
+        return 0
+    stop.append({"hooks": [{"type": "command",
+                            "command": f'{_STOP_HOOK} --workspace "{ws}"'}]})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    print(f"added   Stop hook to {path}")
     return 0

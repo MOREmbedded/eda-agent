@@ -27,6 +27,8 @@ The binding rules for this skill are in [RULES.md](RULES.md), generated from
 - Nothing goes on the system drive. The Altium tool `lib_generate_ipc_batch` leaves a STEP copy in the user's Temp folder: delete it.
 
 ## Before creating anything in Altium
+- Load the rules first: `lib_get_rules` with the object kind (symbol, footprint, model3d, a365-item). Altium edit tools
+  refuse their first call until they are loaded. Before handing an item over, answer every MUST rule with `lib_check_rules`.
 - Check the library first (the workspace's library database / A365 search): MPN, family, package. Reuse, never duplicate.
 - A365 opens every item with its own defaults: set document options first (units, grids, visibility), then draw.
 - A new A365 footprint item has only Mechanical1: define the layer set (`lib_set_mech_layers`, library focused) before drawing.
