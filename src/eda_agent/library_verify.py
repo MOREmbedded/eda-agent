@@ -24,15 +24,17 @@ FAIL = "fail"
 UNKNOWN = "unknown"   # the data needed to decide was not in the snapshot
 MANUAL = "manual"     # no automatic check for this rule
 
-#: Values a check uses when the rule carries no params of its own.
+#: Values a check uses when the rule carries no params of its own. House
+#: values (layers, sizes, grids, colours) have no default: without them in
+#: the rule's params the check answers manual instead of guessing.
 DEFAULTS: dict[str, dict[str, Any]] = {
     "footprint.designator-string": {"text_kind": "string", "x_mm": 0.0, "y_mm": 0.0,
                                     "tol_mm": 0.01, "layer": "", "only_one": True},
     "footprint.silk-not-on-pads": {"clearance_mm": 0.0},
-    "footprint.mm-on-grid": {"grid_mm": 0.025, "tol_mm": 0.0005},
-    "footprint.pin1-assembly-marker": {"layer": "", "triangle_leg_mm": 0.75,
-                                       "circle_r_mm": 0.5, "tol_mm": 0.02},
-    "footprint.silk-pin1-dot": {"sizes": [[0.125, 0.25], [0.1, 0.2]], "tol_mm": 0.005},
+    "footprint.mm-on-grid": {"grid_mm": None, "tol_mm": 0.0005},
+    "footprint.pin1-assembly-marker": {"layer": "", "triangle_leg_mm": None,
+                                       "circle_r_mm": None, "tol_mm": 0.02},
+    "footprint.silk-pin1-dot": {"sizes": [], "tol_mm": 0.005},
     "model3d.linked": {},
     "symbol.pin-description": {},
     "symbol.pin-color": {"color": None},
@@ -301,6 +303,8 @@ def _on_grid(value: Optional[float], grid: float, tol: float) -> bool:
 
 def check_grid(rule: Rule, snap: dict) -> dict:
     p = _params(rule)
+    if p.get("grid_mm") is None:
+        return _result(rule, MANUAL, "no grid_mm in the rule's params")
     grid, tol = float(p["grid_mm"]), float(p["tol_mm"])
     off = [pad.get("name") for pad in snap.get("pads") or []
            if not (_on_grid(_f(pad.get("x_mm")), grid, tol)
@@ -316,8 +320,9 @@ def check_grid(rule: Rule, snap: dict) -> dict:
 def check_pin1_assembly(rule: Rule, snap: dict) -> dict:
     p = _params(rule)
     layer = str(p.get("layer") or "")
-    if not layer:
-        return _result(rule, MANUAL, "no assembly layer in the rule's params")
+    if not layer or p.get("triangle_leg_mm") is None or p.get("circle_r_mm") is None:
+        return _result(rule, MANUAL, "layer, triangle_leg_mm and circle_r_mm are not all "
+                       "in the rule's params")
     prims = snap.get("primitives") or {}
     tol = float(p["tol_mm"])
     leg, radius = float(p["triangle_leg_mm"]), float(p["circle_r_mm"])
@@ -345,6 +350,8 @@ def check_silk_dot(rule: Rule, snap: dict) -> dict:
     p = _params(rule)
     tol = float(p["tol_mm"])
     sizes = [tuple(map(float, s)) for s in p.get("sizes") or []]
+    if not sizes:
+        return _result(rule, MANUAL, "no sizes [[r_mm, width_mm], ...] in the rule's params")
     arcs = [a for a in (snap.get("primitives") or {}).get("arcs") or [] if _is_silk(a)]
     dots = [a for a in arcs if any(abs((_f(a.get("r")) or -1) - r) <= tol
                                    and abs((_f(a.get("width")) or -1) - w) <= tol
@@ -468,11 +475,13 @@ CHECK_KIND = {rid: ("symbol" if rid.startswith("symbol.") else "footprint") for 
 
 
 def default_rules(kind: str) -> list[Rule]:
-    """The automatic checks for a kind with their default values, for a
-    workspace without rules files."""
+    """The automatic checks that need no house values, for an installation
+    without the skills rules files."""
     return [Rule(id=rid) for rid, k in CHECK_KIND.items()
-            if k == kind and rid not in ("footprint.pin1-assembly-marker",
-                                         "symbol.pin-length", "symbol.pins-match-table")]
+            if k == kind and rid in ("footprint.designator-string",
+                                     "footprint.silk-not-on-pads", "model3d.linked",
+                                     "symbol.pin-description", "symbol.pin-color",
+                                     "symbol.pins-on-grid")]
 
 
 def verify(kind: str, snapshot: dict, rules: Iterable[Rule]) -> dict:

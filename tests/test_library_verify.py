@@ -39,13 +39,18 @@ def _footprint(**over):
     return snap
 
 
+MARKER = {"layer": "Top Assembly", "triangle_leg_mm": 0.75, "circle_r_mm": 0.5}
+
+
 def _status(report, rid):
     return next(r for r in report["results"] if r["rule"] == rid)["status"]
 
 
 def test_a_clean_footprint_passes_every_check():
     rules = lv.default_rules("footprint") + [
-        Rule("footprint.pin1-assembly-marker", params={"layer": "Top Assembly"}),
+        Rule("footprint.pin1-assembly-marker", params=MARKER),
+        Rule("footprint.silk-pin1-dot", params={"sizes": [[0.125, 0.25], [0.1, 0.2]]}),
+        Rule("footprint.mm-on-grid", params={"grid_mm": 0.025}),
         Rule("footprint.designator-string", params={"layer": "Top Designator"})]
     by_id = {r.id: r for r in rules}
     report = lv.verify("footprint", _footprint(), by_id.values())
@@ -105,18 +110,23 @@ def test_gap_geometry():
 
 def test_grid_marker_dot_and_model_checks():
     off = _footprint(pads=[_pad("1", -0.7512, 0), _pad("2", 0.75, 0)])
+    assert lv.verify("footprint", off, [Rule("footprint.mm-on-grid", params={"grid_mm": 0.025})]
+                     )["results"][0]["status"] == "fail"
     assert lv.verify("footprint", off, [Rule("footprint.mm-on-grid")])["results"][0]["status"] \
-        == "fail"
+        == "manual"
     no_tri = _footprint(prims={"regions": []})
     res = lv.verify("footprint", no_tri, [Rule("footprint.pin1-assembly-marker",
-                                               params={"layer": "Top Assembly"})])["results"][0]
+                                               params=MARKER)])["results"][0]
     assert res["status"] == "fail" and "triangle" in res["message"]
     assert lv.verify("footprint", _footprint(), [Rule("footprint.pin1-assembly-marker")]
                      )["results"][0]["status"] == "manual"
     small_dot = _footprint(prims={"arcs": [{"layer": "Top Overlay", "xc": 0, "yc": 2,
                                             "r": 0.3, "start": 0, "end": 360, "width": 0.1}]})
-    assert lv.verify("footprint", small_dot, [Rule("footprint.silk-pin1-dot")]
+    assert lv.verify("footprint", small_dot, [Rule("footprint.silk-pin1-dot",
+                                                   params={"sizes": [[0.125, 0.25]]})]
                      )["results"][0]["status"] == "fail"
+    assert lv.verify("footprint", small_dot, [Rule("footprint.silk-pin1-dot")]
+                     )["results"][0]["status"] == "manual"
     assert lv.verify("footprint", _footprint(prims={"body_models": []}), [Rule("model3d.linked")]
                      )["results"][0]["status"] == "fail"
 

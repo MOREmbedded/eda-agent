@@ -19,8 +19,10 @@ def _workspace(workspace: str) -> Optional[Path]:
 
 def load_rules(kind: str, workspace: Optional[Path], extra: Optional[list] = None):
     """Rules for a kind: the skills catalog's (generic, replaced by the
-    workspace's own by id) plus the built-in automatic checks it does not
-    name, plus ``extra`` (dicts, replacing by id). Returns (rules, source)."""
+    workspace's own by id), plus ``extra`` (dicts, replacing by id). A
+    check whose rule the workspace does not have does not run. Only when
+    there is no skills catalog at all do the built-in checks run with
+    their default values. Returns (rules, source)."""
     from ..library_verify import as_rules, default_rules
     rules: dict[str, Any] = {}
     source = "built-in defaults"
@@ -37,8 +39,9 @@ def load_rules(kind: str, workspace: Optional[Path], extra: Optional[list] = Non
             source = "skills rules" + (f" + {workspace}" if workspace else "")
         except (OSError, ValueError) as exc:
             source = f"built-in defaults (rules not read: {exc})"
-    for r in default_rules(kind):
-        rules.setdefault(r.id, r)
+    if sc is None:  # no rules files to read: the built-in checks, default values
+        for r in default_rules(kind):
+            rules.setdefault(r.id, r)
     for r in as_rules(extra or []):
         rules[r.id] = r
     return list(rules.values()), source
@@ -97,8 +100,8 @@ def register_library_verify_tools(mcp) -> None:
 
         Rules come from the skills rules files (generic, replaced by the
         workspace's own rule of the same id) and carry their values in
-        ``params``; built-in checks the files do not name run with default
-        values. Footprint checks: footprint.designator-string (one
+        ``params``; a check whose rule the workspace lacks does not run.
+        Footprint checks: footprint.designator-string (one
         .Designator, String not Frame, centred on x_mm/y_mm, on ``layer``),
         footprint.silk-not-on-pads (real silk-to-copper gap, rotated pads),
         footprint.mm-on-grid, footprint.pin1-assembly-marker (filled
