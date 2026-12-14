@@ -882,7 +882,7 @@ List skills, query their structured rules, validate and render them
 | `--applies-to` | `APPLIES_TO` | Only rules for this object (symbol, footprint, ...). |
 | `--severity` | `SEVERITY` | must, should or info (should includes must). |
 | `--tag` | `TAG` | Only rules with this tag. |
-| `--backend` | `BACKEND` | Only rules for this backend (altium, easyeda, kicad). |
+| `--backend` | `altium`, `kicad`, `easyeda`, `both` | Only rules for this backend. |
 | `--text` | `TEXT` | Substring search in rules. |
 | `--json` | switch | Print as JSON. |
 

@@ -1932,8 +1932,8 @@ def build_parser() -> argparse.ArgumentParser:
     skills_p.add_argument("--severity", default="",
                           help="must, should or info (should includes must).")
     skills_p.add_argument("--tag", default="", help="Only rules with this tag.")
-    skills_p.add_argument("--backend", default="",
-                          help="Only rules for this backend (altium, easyeda, kicad).")
+    skills_p.add_argument("--backend", choices=BACKENDS, default="",
+                          help="Only rules for this backend.")
     skills_p.add_argument("--text", default="", help="Substring search in rules.")
     skills_p.add_argument("--json", dest="json_out", action="store_true",
                           help="Print as JSON.")

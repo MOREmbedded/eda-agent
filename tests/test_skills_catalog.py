@@ -107,6 +107,21 @@ def test_bad_rules_are_reported_not_raised(roots):
         assert needle in text, needle
 
 
+def test_render_keeps_rules_md_when_rules_yaml_is_broken(roots):
+    """A YAML syntax error must not wipe the last good RULES.md."""
+    generic, _ = roots
+    d = _skill(generic, "gen", RULE.format(sev="must", text="good text"))
+    skills, _ = sc.load_all(generic_root=generic)
+    sc.render_all(skills)
+    good = (d / "RULES.md").read_text(encoding="utf-8")
+    (d / "rules.yaml").write_text(
+        RULE.format(sev="must", text="Check this: broken"), encoding="utf-8")
+    skills, _ = sc.load_all(generic_root=generic)
+    assert sc.render_all(skills) == []
+    assert (d / "RULES.md").read_text(encoding="utf-8") == good
+    assert any("not valid YAML" in p for p in sc.validate(skills))
+
+
 def test_frontmatter_problems(roots):
     generic, _ = roots
     _skill(generic, "wrong", category="banana",

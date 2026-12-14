@@ -412,6 +412,8 @@ def render_all(skills: Iterable[Skill]) -> list[Path]:
     for s in skills:
         if not (s.path / "rules.yaml").exists():
             continue
+        if any("rules.yaml: not valid YAML" in p for p in s.problems):
+            continue  # keep the last good RULES.md; `check` reports the error
         target = s.path / "RULES.md"
         text = render_rules_md(s)
         if not target.exists() or target.read_text(encoding="utf-8") != text:
