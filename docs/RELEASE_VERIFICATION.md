@@ -6,6 +6,16 @@ same: each accepts identifiers the other rejects, and an undeclared one
 faults at runtime where `Try/Except` cannot catch it, halting the
 polling loop.
 
+## 2026.12.14.1 - library finishing recipes
+
+**NOT VERIFIED LIVE.** `Lib_AddFootprintText` gains `single_line`: with a
+justification the frame is placed as before, then `Multiline` is set False
+with the justification kept and the anchor put back on x, y; the reply
+reads back `multiline`, `x_read_mm` and `y_read_mm`. Whether Altium keeps
+a centre-justified String with Location 0, 0 is the open question.
+`Lib_DeleteFootprintPrimitives` gains `text`: only texts whose string
+matches, case folded.
+
 ## 2026.11.02.3 - the board half, and the gate that hid it
 
 **VERIFIED LIVE on 2026-11-02**, AD 26.11.1.5, script `2026.11.02.3`,
