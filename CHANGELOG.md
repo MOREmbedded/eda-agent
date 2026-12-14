@@ -16,6 +16,12 @@ maturity classification for every tool.
 
 ### Added
 
+- **Name and Description for API-made library items.** `desCreateSymbol` /
+  `desCreateFootprint` cannot carry an item's Comment (Explorer's Name) or
+  Description, so `altium365_create_draft_from_file` now sends them right
+  after through `desUpdateSymbol` / `desUpdateFootprint`, and
+  `altium365_set_item_text` sets them on an item made earlier. UNVERIFIED
+  live: the update may add a revision.
 - **Calculators tab redesign.** Full-width layout, searchable
   navigator with group icons, grouped inputs with unit controls, large
   primary results, and engineering drawings with dimension lines tied
