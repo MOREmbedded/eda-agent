@@ -63,6 +63,7 @@ async def _answer(work) -> dict[str, Any]:
 
 
 def register_library_pattern_tools(mcp) -> None:
+    _register_batch(mcp)
 
     @mcp.tool()
     async def lib_learn_patterns(database_dir: str = "", workspace_url: str = "",
@@ -140,4 +141,53 @@ def register_library_pattern_tools(mcp) -> None:
                              package=package, component_type=component_type,
                              parameters=parameters, patterns=patterns,
                              siblings=max(1, min(int(siblings), 20)))
+        return await _answer(work)
+
+
+def _register_batch(mcp) -> None:
+
+    @mcp.tool()
+    async def lib_plan_batch(parts: Optional[list[dict[str, Any]]] = None,
+                             parts_file: str = "", database_dir: str = "",
+                             workspace_url: str = "", out_dir: str = "") -> dict[str, Any]:
+        """Plan a whole list of new parts at once, offline: lib_plan_part for
+        each, sorted into the order the work goes fastest (exists, component
+        only, new footprint, new symbol, both, check), with one review page.
+
+        Args:
+            parts: [{"mpn": ..., "manufacturer", "description", "package",
+                "component_type", "parameters"}], other keys (refdes,
+                datasheet_url...) passed through; or
+            parts_file: A JSON list or a CSV/BOM with an MPN column (and
+                optionally manufacturer, description, package, value,
+                designator).
+            database_dir: The library database; see lib_learn_patterns.
+            workspace_url: Which scanned workspace, when there are several.
+            out_dir: Where to write plan.json and plan.md (default: beside
+                the parts file, else the database folder).
+
+        Returns:
+            {parts, counts by work kind, plans (each with ``work``),
+            written}
+        """
+        def work() -> dict:
+            from ..library_patterns import batch_markdown, plan_batch, read_parts_file
+            items = list(parts or [])
+            if parts_file.strip():
+                items += read_parts_file(parts_file.strip())
+            if not items:
+                raise ValueError("give parts or parts_file")
+            db = _database(database_dir, workspace_url)
+            library, patterns = _learned(db)
+            batch = plan_batch(library, items, patterns=patterns)
+            target = Path(out_dir) if out_dir.strip() else (
+                Path(parts_file).parent if parts_file.strip() else db)
+            target.mkdir(parents=True, exist_ok=True)
+            import json
+            (target / "plan.json").write_text(json.dumps(batch, indent=1, ensure_ascii=False),
+                                              "utf-8")
+            (target / "plan.md").write_text(batch_markdown(batch), "utf-8")
+            batch["written"] = {"json": str(target / "plan.json"),
+                                "markdown": str(target / "plan.md")}
+            return batch
         return await _answer(work)

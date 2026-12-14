@@ -21,6 +21,8 @@ maturity classification for every tool.
   exists-check by MPN (packaging suffix ignored), closest MPN siblings,
   and a proposal for type, folder, symbol and footprint to reuse, Comment,
   Description and the type's parameter set, each with its evidence.
+  `lib_plan_batch` plans a whole BOM or list at once, sorted by the work
+  each part needs, with a review page.
 - **Calculators tab redesign.** Full-width layout, searchable
   navigator with group icons, grouped inputs with unit controls, large
   primary results, and engineering drawings with dimension lines tied
