@@ -69,6 +69,7 @@ rules:
     why: A Frame's Location is its lower-left corner, so it never reads 0,0; the
       footprint text tool has created Frames before.
     check: {how: read back Text type and Location, automated: "no"}
+    params: {text_kind: string, x_mm: 0, y_mm: 0, justification: center}
     since: 2026-12-07
 
   - id: footprint.silk-not-on-pads

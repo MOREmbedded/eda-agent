@@ -24,6 +24,7 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 - **MUST** `footprint.designator-string` (footprint; backend: Altium): The .Designator text is of type String, never Frame, centred on the footprint origin, and its Location reads exactly 0,0. Read it back after creating it.
   Why: A Frame's Location is its lower-left corner, so it never reads 0,0; the footprint text tool has created Frames before.
   Check: how: read back Text type and Location, automated: no
+  Values: text_kind=string, x_mm=0, y_mm=0, justification=center
 
 - **MUST** `footprint.layer-set-first` (footprint, a365-item; backend: Altium): A new Altium 365 footprint item has only Mechanical 1; define the layer set before drawing.
 

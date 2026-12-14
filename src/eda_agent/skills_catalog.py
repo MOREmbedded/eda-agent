@@ -36,7 +36,7 @@ SCOPES = ("generic", "client")
 _ID = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)+$")
 _NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _RULE_KEYS = {"id", "category", "applies_to", "severity", "rule", "why",
-              "check", "since", "source", "tags", "backends"}
+              "check", "since", "source", "tags", "backends", "params"}
 _GENERATED = ("<!-- Generated from rules.yaml by `eda-agent skills render`. "
               "Edit rules.yaml, not this file. -->")
 
@@ -94,13 +94,15 @@ class Rule:
     source: str = ""
     tags: list[str] = field(default_factory=list)
     backends: list[str] = field(default_factory=list)
+    params: dict = field(default_factory=dict)
     skill: str = ""
     scope: str = "generic"
 
     def to_dict(self) -> dict:
         d = {k: getattr(self, k) for k in (
             "id", "category", "severity", "applies_to", "rule", "why",
-            "check", "since", "source", "tags", "backends", "skill", "scope")}
+            "check", "params", "since", "source", "tags", "backends", "skill",
+            "scope")}
         return {k: v for k, v in d.items() if v not in ("", [], {})}
 
 
@@ -191,7 +193,11 @@ def _load_rules(path: Path, skill: Skill, cats: Categories) -> None:
             source=str(merged.get("source", "") or ""),
             tags=_split(merged.get("tags")),
             backends=_split(merged.get("backends")) or list(skill.backends),
+            params=merged.get("params") or {},
             skill=skill.name, scope=skill.scope)
+        if not isinstance(rule.params, dict):
+            skill.problems.append(f"{where}: params must be a mapping")
+            rule.params = {}
         if not rule.rule:
             skill.problems.append(f"{where}: empty rule text")
         if rule.severity not in SEVERITIES:
@@ -391,6 +397,9 @@ def render_rules_md(skill: Skill) -> str:
             if r.check:
                 chk = ", ".join(f"{k}: {v}" for k, v in r.check.items())
                 lines.append(f"  Check: {chk}")
+            if r.params:
+                prm = ", ".join(f"{k}={v}" for k, v in r.params.items())
+                lines.append(f"  Values: {prm}")
             if r.source:
                 lines.append(f"  Source: {r.source}")
             lines.append("")

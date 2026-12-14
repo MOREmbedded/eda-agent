@@ -147,3 +147,21 @@ def test_cli_check_and_rules(capsys):
     assert cli.cmd_skills("rules", applies_to="footprint", as_json=True) == 0
     out = capsys.readouterr().out
     assert "footprint.designator-string" in out
+
+
+def test_params_carry_machine_values(roots):
+    generic, _ = roots
+    _skill(generic, "gen", """\
+        schema: eda-agent/skill-rules/v1
+        rules:
+          - id: footprint.designator-layer
+            severity: must
+            rule: Designator on the top designator layer
+            params: {layer: Mechanical 19, x_mm: 0, tol_mm: 0.001}
+          - {id: a.bad, severity: must, rule: x, params: [1, 2]}
+        """)
+    skills, _ = sc.load_all(generic_root=generic)
+    r = sc.query_rules(skills, text="designator")[0]
+    assert r.params == {"layer": "Mechanical 19", "x_mm": 0, "tol_mm": 0.001}
+    assert "Values: layer=Mechanical 19" in sc.render_rules_md(skills[0])
+    assert any("params must be a mapping" in p for p in sc.validate(skills))

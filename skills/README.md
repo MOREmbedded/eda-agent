@@ -53,10 +53,17 @@ rules:
     rule: The .Designator text is of type String, never Frame ...
     why: A Frame's Location is its lower-left corner ...   # optional
     check: {tool: lib_check_pcblib, automated: "yes"}      # optional
+    params: {text_kind: string, x_mm: 0, y_mm: 0}   # optional: values a checker reads
     since: 2026-12-07                   # optional
     source: IPC-7351B                   # optional
     tags: designator                    # optional
 ```
+
+`params` is a free mapping of the values a checker needs (layer, size,
+tolerance, unit in the key name such as `x_mm`, `pin_length_mil`). A tool
+that enforces a rule reads the same file, so the rule and its check never
+drift apart: `eda_agent.skills_catalog.load_all(workspace)` plus
+`query_rules(...)`, or `eda-agent skills rules --json`.
 
 A client rule with the same `id` as a generic rule replaces it in that
 workspace, so a house rule can tighten a generic one without forking it.
