@@ -257,7 +257,7 @@ def register_parts_tools(mcp):
         and what is in stock. Candidates are ordered by fewest blocking
         findings; that is a mechanical order, not a ranking.
 
-        THIS DOES NOT APPROVE A SUBSTITUTION, and no wording in the
+        This does not approve a substitution, and no wording in the
         result will suggest it does. Four things are NOT checked and
         every result repeats them:
 
@@ -437,7 +437,7 @@ def register_parts_tools(mcp):
         it. Fetching reuses the providers' hardened path: HTTPS only, a
         host allowlist, a byte cap and a timeout.
 
-        The allowlist is DENY BY DEFAULT and comes from
+        The allowlist denies by default and comes from
         ``EDA_AGENT_DATASHEET_HOSTS`` (comma-separated). A datasheet URL
         usually comes from a model or a web page, so there is no built-in
         list of vendor domains to trust on your behalf; the refusal names

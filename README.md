@@ -4,7 +4,7 @@
 
 **Let an AI work inside your live Altium Designer session.**
 
-An MCP server that gives Claude, or any MCP client, around 770 tools on the design you have open:
+An MCP server that gives Claude, or any MCP client, around 800 tools on the design you have open:
 schematic, PCB, library, project, review, signal and power integrity, and thermal analysis.
 You watch every change happen in Altium.
 
@@ -186,6 +186,7 @@ The same documents, with search and navigation, are on the [website](https://mor
 | [Autorouter engines](docs/ROUTER_ENGINES.md) | The default router and Euan Mutch's, how to switch, what differs and what both keep |
 | [Rust compute](docs/RUST_COMPUTE.md) | The optional compiled router core: the idea, the options considered, settings, measured speed-ups |
 | [UI automation](docs/ui-automation.md) | What synthesised input can reach, and what contains it |
+| [PCB render scenes](docs/render-scene.md) | A board render without overlay lettering, and its scene exported for reuse |
 
 **Reference**
 

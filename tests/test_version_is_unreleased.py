@@ -182,25 +182,20 @@ def test_the_release_script_moves_main_on(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("release", REPO / "scripts" / "release.py")
     release = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(release)
-    for name in ("pyproject.toml", "server.json"):
-        shutil.copy(REPO / name, tmp_path / name)
+    shutil.copy(REPO / "pyproject.toml", tmp_path / "pyproject.toml")
     (tmp_path / "__init__.py").write_text('"""x"""\n\n__version__ = "0.1.0.dev0"\n')
     (tmp_path / "RV.md").write_text("and `mcp_server_version` = `0.0.1`.\n")
     monkeypatch.setattr(release, "_PYPROJECT", tmp_path / "pyproject.toml")
-    monkeypatch.setattr(release, "_SERVER_JSON", tmp_path / "server.json")
     monkeypatch.setattr(release, "_INIT", tmp_path / "__init__.py")
     monkeypatch.setattr(release, "_VERIFICATION", tmp_path / "RV.md")
-    before = (tmp_path / "server.json").read_text(encoding="utf-8")
+    # This fork keeps no MCP registry entry (server.json): the release
+    # writes the other three and leaves the missing file alone.
+    monkeypatch.setattr(release, "_SERVER_JSON", tmp_path / "server.json")
 
-    release.write_version("3.4.5")
-    import json
-    server = json.loads((tmp_path / "server.json").read_text(encoding="utf-8"))
-    assert server["version"] == server["packages"][0]["version"] == "3.4.5"
+    written = release.write_version("3.4.5")
+    assert not (tmp_path / "server.json").exists()
+    assert tmp_path / "server.json" not in written
     assert release.declared() == "3.4.5"
     assert '__version__ = "3.4.5"' in (tmp_path / "__init__.py").read_text()
     assert "`3.4.5`" in (tmp_path / "RV.md").read_text()
-    # Only the version lines change.
-    changed = [a for a, b in zip(before.splitlines(),
-                                 (tmp_path / "server.json").read_text().splitlines()) if a != b]
-    assert len(changed) == 2
     assert release.next_dev("3.4.5") == "3.4.6.dev0"

@@ -69,16 +69,20 @@ def write_version(version: str) -> list[Path]:
     """Write ``version`` everywhere the package version is named."""
     _sub(_PYPROJECT, r'^(version\s*=\s*)"[^"]+"', rf'\g<1>"{version}"', 1)
     _sub(_INIT, r'^(__version__\s*=\s*)"[^"]+"', rf'\g<1>"{version}"', 1)
-    # The entry's own version and its one package's, edited in place so the
+    written = [_PYPROJECT, _INIT]
+    # The MCP registry entry, where the tree has one (this fork lists none):
+    # the entry's own version and its one package's, edited in place so the
     # file keeps its layout.
-    _sub(_SERVER_JSON, r'^(\s*"version":\s*)"[^"]+"', rf'\g<1>"{version}"', 2)
-    server = json.loads(_SERVER_JSON.read_text(encoding="utf-8"))
-    if {server["version"], server["packages"][0]["version"]} != {version}:
-        raise SystemExit("server.json: the version lines are not the entry's and its package's")
+    if _SERVER_JSON.is_file():
+        _sub(_SERVER_JSON, r'^(\s*"version":\s*)"[^"]+"', rf'\g<1>"{version}"', 2)
+        server = json.loads(_SERVER_JSON.read_text(encoding="utf-8"))
+        if {server["version"], server["packages"][0]["version"]} != {version}:
+            raise SystemExit("server.json: the version lines are not the entry's and its package's")
+        written.append(_SERVER_JSON)
     # What app_ping should report (tests/test_release_verification_claims.py).
     _sub(_VERIFICATION, r"(`mcp_server_version` = `)[^`]+(`)",
          rf"\g<1>{version}\g<2>", 1)
-    return [_PYPROJECT, _INIT, _SERVER_JSON, _VERIFICATION]
+    return written + [_VERIFICATION]
 
 
 def main(argv: list[str] | None = None) -> int:

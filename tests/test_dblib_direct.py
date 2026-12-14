@@ -18,7 +18,7 @@ from eda_agent import dblib_direct as dd
 DBLIB_TEXT = """[OutputDatabaseLinkFile]
 Version=1.1
 [DatabaseLinks]
-ConnectionString=Provider=Microsoft.ACE.OLEDB.12.0;Data Source=C:\\Users\\someoneelse\\old\\Parts.mdb;Persist Security Info=False
+ConnectionString=Provider=Microsoft.ACE.OLEDB.12.0;Data Source=D:\\OldServer\\someoneelse\\Parts.mdb;Persist Security Info=False
 LeftQuote=[
 RightQuote=]
 QuoteTableNames=1

@@ -29,7 +29,7 @@ def register_rule_floor_tools(mcp):
     ) -> dict[str, Any]:
         """Check the board's design rules against a fab's (and IPC class) floors.
 
-        ON DEMAND ONLY: call this when the user asks to check or set the
+        On demand only: call this when the user asks to check or set the
         board's rules against a fab or an IPC class, never on your own
         initiative. Run it with ``apply=False`` first and show the user the
         rows; write only when they say so.

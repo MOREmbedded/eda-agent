@@ -172,7 +172,7 @@ def register_stackup_tools(mcp, *, altium: bool = False) -> None:
                 dry_run: bool = True) -> dict[str, Any]:
             """Set the open board's stackup to a bundled template.
 
-            MODIFIES EXISTING LAYERS ONLY. It will not add or remove
+            It modifies existing layers only. It will not add or remove
             copper layers and refuses when the counts differ: adding
             one means inventing the name Altium's own stack manager
             would have chosen, and guessing wrong restructures a board

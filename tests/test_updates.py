@@ -766,7 +766,8 @@ def test_a_tool_install_is_told_to_upgrade_with_its_own_tool(monkeypatch, prefix
 def test_cmd_update_handles_package_install(monkeypatch, capsys, info, expected):
     from eda_agent import cli
     monkeypatch.setattr(updates, "check", lambda force=True: info)
-    assert cli.cmd_update() == 0
+    # In this fork cmd_update is the report; the apply half reads check().
+    assert cli.cmd_update_apply() == 0
     out = capsys.readouterr().out
     for piece in expected:
         assert piece in out

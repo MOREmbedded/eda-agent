@@ -10676,7 +10676,7 @@ def register_pcb_tools(mcp):
         Returns pad shape, size, hole, thermal relief, and solder/paste
         mask expansion details.
 
-        THE RESULT IS A WINDOW, NOT THE WHOLE BOARD. At most `limit` pad
+        The result is a window, not the whole board. At most `limit` pad
         records come back (default 500, hard ceiling 5000). Always read
         `truncated` before drawing any conclusion: `truncated:true` means
         pads matching your filter were NOT returned, so a component
@@ -12228,7 +12228,7 @@ def register_pcb_tools(mcp):
                 x, y (mils, decimals kept), designator, lib_reference, comment,
                 rotation, layer, unique_id, and pad_nets
 
-                ``layer`` SETS THE LAYER WITHOUT MIRRORING. Measured
+                ``layer`` sets the layer without mirroring. Measured
                 against Altium 26.11.1.5 on 2026-10-25: a part placed
                 with ``layer="BottomLayer"`` comes out with its pads on
                 bottom copper but in TOP-SIDE geometry, while the same

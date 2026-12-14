@@ -20,10 +20,16 @@ def test_check_placement_collision_has_no_continue_in_loop_and_advances_once():
     body = _decommented(_body(_src("PCB.pas"), "PCB_CheckPlacementCollision"))
     assert "Continue;" not in body
     assert body.count("Iterator.NextPCBObject") == 1
+    # This fork's handler collects candidates in a first pass and measures
+    # them in a second, by refdes, after the board iterator is closed.
     assert re.search(
-        r"If\s+\(OtherDes\s*<>\s*DesStr\)\s+And\s+\(OtherLayer\s*=\s*TargetLayer\)\s+Then",
+        r"If\s+\(OtherDes\s*<>\s*''\)\s+And\s+\(OtherDes\s*<>\s*DesStr\)\s+"
+        r"And\s+\(\(Not\s+SameSideOnly\)\s+Or\s+\(OtherLayer\s*=\s*TargetLayer\)\)\s+Then",
         body,
     )
     assert body.index("OtherLayer := LayerDisplayName(Other.Layer)") < body.index(
-        "Other.BoundingRectangle"
+        "PCB_ComponentPlacementBBox(Other,"
+    )
+    assert body.index("BoardIterator_Destroy(Iterator)") < body.index(
+        "PCB_ComponentPlacementBBox(Other,"
     )

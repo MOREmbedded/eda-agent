@@ -296,9 +296,12 @@ def test_measured_gaps_replace_a_rule_that_matches_nothing():
 def test_eurocircuits_rings_are_measured_from_the_tool():
     # 0.40 pad on a 0.15 hole: 0.125 mm finished, 0.075 mm from the tool.
     stats = {**_STATS, "min_annular_ring_mils": 0.125 / 0.0254}
-    ring = _row(check_board(stats, _RULES, "Eurocircuits", tier="pcb_proto"), "min_annular_ring")
+    # This fork's Eurocircuits data has one tier, standard_pool, whose ring
+    # figure sits in the classification image (not read), so the ring is
+    # measured from the tool and left unchecked rather than failed.
+    ring = _row(check_board(stats, _RULES, "Eurocircuits"), "min_annular_ring")
     assert ring["board_mils"] == pytest.approx(0.075 / 0.0254, abs=0.01)
-    assert ring["ok"] is False
+    assert "drill tool" in ring["measured"]
     # A fab that publishes no tool allowance keeps the finished ring.
     plain = _row(check_board(stats, _RULES, "JLCPCB"), "min_annular_ring")
     assert plain["board_mils"] == pytest.approx(0.125 / 0.0254, abs=0.01)

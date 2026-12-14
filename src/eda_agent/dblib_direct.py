@@ -410,7 +410,7 @@ class _Ado:
     def close(self) -> None:
         try:
             self.conn.Close()
-        except Exception:
+        except Exception:  # noqa: BLE001 - closing a connection that is already gone
             pass
 
     def columns(self, qtable: str) -> list[str]:
@@ -457,11 +457,11 @@ def _open(d: DbLibDef) -> Optional[_Ado]:
     try:
         import pythoncom
         pythoncom.CoInitialize()
-    except Exception:
+    except Exception:  # noqa: BLE001 - no COM here: the bridge reads it instead
         return None
     try:
         return _Ado(connection_for_read(d))
-    except Exception:
+    except Exception:  # noqa: BLE001 - the direct read cannot open it: the bridge reads it instead
         return None
 
 
@@ -587,7 +587,7 @@ def get_record(library_path: str, table: str, key: str, key_field_override: str 
     try:
         try:
             cols = ado.columns(qt)
-        except Exception:
+        except Exception:  # noqa: BLE001 - an unreadable table: the bridge reads it instead
             return None
         if key_field_override.strip():
             kf, src = key_field_override.strip(), "caller"
@@ -608,7 +608,7 @@ def get_record(library_path: str, table: str, key: str, key_field_override: str 
             try:
                 _, rows, _ = ado.read_where(qt, qkey, key)
                 lookup = "parameter"
-            except Exception:
+            except Exception:  # noqa: BLE001 - no parameter match: the lookup below tries the key
                 lookup = ""
         if not lookup:
             lookup = "scan"
