@@ -221,6 +221,20 @@ listed as manual; your answers for them go in `answers`, and the whole set
 goes to the rules gate, which clears the item only when every MUST rule
 passed.
 
+**Finish an item in one call.** `lib_finish_footprint` puts the house
+markings on a new footprint the way a reviewed one already has them: give
+it a `reference` footprint (the one `lib_plan_part` names is a good
+choice). Every `.Designator` is removed and one String is placed centred on
+the origin, on the rule's layer, in the reference's height and stroke; the
+reference's pin-1 triangle and circle are copied to this footprint's pin-1
+corner of the assembly outline (mirrored when pin 1 sits elsewhere); its
+silk pin-1 dot goes beside pad 1 unless it would come too near copper. A
+step it cannot take from the rules or the reference comes back as manual
+with the reason. `lib_finish_symbol` fills every pin's empty description
+and alternate functions from a pin table (`part_get_pinout`) and sets the
+rule's pin colour; it never moves pins. Both are dry runs by default, run
+the gate again on the result, and never save.
+
 **Planning a new part from the library's own patterns.** Before making a
 component, `lib_plan_part` reads the scanned library offline and answers
 in a second: whether the MPN already exists (packaging suffixes such as

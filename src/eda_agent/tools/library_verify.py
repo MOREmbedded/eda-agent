@@ -56,7 +56,8 @@ async def footprint_snapshot(bridge, name: str, library_path: str) -> dict:
         "library.get_pad_geometry", {"footprint_name": name, "library_path": library_path})
     types = await field_types(bridge, "pcblib", "text")
     params = {"doc": "pcblib", "kind": "text", "layer": "", "where": "",
-              "fields": "text,layer,multiline,x,y", "offset": "0", "limit": "0",
+              "fields": "text,layer,multiline,x,y,height,stroke_width,font_name,text_kind,rotation",
+              "offset": "0", "limit": "0",
               "library_path": library_path, **_scope_wire({"footprint": name}, "mm")}
     texts = decode_reply(await bridge.send_command_async("rows.read_rows", params), types, "mm")
     return {"primitives": prims if isinstance(prims, dict) else {},
@@ -68,7 +69,8 @@ async def symbol_snapshot(bridge, name: str, library_path: str) -> dict:
     from .rows import _scope_wire, decode_reply, field_types, rows_as_dicts
     types = await field_types(bridge, "schlib", "pin")
     params = {"doc": "schlib", "kind": "pin", "layer": "", "where": "",
-              "fields": "designator,name,x,y,length,orientation,electrical,description,color,part",
+              "fields": "designator,name,x,y,length,orientation,electrical,description,color,part,"
+                        "functions",
               "offset": "0", "limit": "0", "library_path": library_path,
               **_scope_wire({"symbol": name}, "mil")}
     reply = decode_reply(await bridge.send_command_async("rows.read_rows", params), types, "mil")

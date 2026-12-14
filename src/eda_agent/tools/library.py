@@ -5147,6 +5147,7 @@ def register_library_tools(mcp):
         font_name: str = "",
         justification: str = "",
         frame_width: Optional[float] = None,
+        single_line: bool = False,
     ) -> dict[str, Any]:
         """Add a text primitive to a PcbLib footprint.
 
@@ -5165,6 +5166,11 @@ def register_library_tools(mcp):
                 sits centred on the origin.
             frame_width: The text frame's width; empty fits a one-word
                 text (a text with spaces would wrap: give the width).
+            single_line: With ``justification``: a String, not a Frame,
+                whose justification point is put on x, y (a centred
+                ``.Designator`` whose Location reads 0, 0). The reply's
+                ``multiline``, ``x_read_mm`` and ``y_read_mm`` say what
+                Altium kept.
             mirror: Mirror the text; set it for a BOTTOM layer.
             library_path: .PcbLib to focus first; default the active one.
             component_name: Footprint to switch to first; default the
@@ -5198,6 +5204,11 @@ def register_library_tools(mcp):
             params["justification"] = justification.strip().lower()
         if frame_width is not None:
             params["frame_width"] = format_length(frame_width)
+        if single_line:
+            if not justification.strip():
+                return {"ok": False, "reason": "single_line goes with a justification "
+                        "(\"center\" for a centred .Designator)"}
+            params["single_line"] = "true"
         if library_path:
             params["library_path"] = library_path
         if component_name:
@@ -8182,6 +8193,7 @@ def register_library_tools(mcp):
         confirm: bool = False,
         identifier: str = "",
         pad_name: str = "",
+        text: str = "",
     ) -> dict[str, Any]:
         """Delete primitives inside ONE footprint of a PCB library.
 
@@ -8213,6 +8225,9 @@ def register_library_tools(mcp):
             pad_name: The pads with this designator (every one of them;
                 ``layer`` narrows to one side); implies object_type "pad"
                 and include_pads.
+            text: The texts whose string is this, case folded (e.g.
+                ".Designator" on every layer, or on ``layer`` only);
+                implies object_type "text". Other texts stay.
 
         Returns:
             ``library``, ``footprint``, ``matched``, ``removed``,
@@ -8223,10 +8238,12 @@ def register_library_tools(mcp):
         """
         if not footprint_name.strip():
             return {"ok": False, "reason": "footprint_name is required"}
+        if text.strip() and object_type.strip() not in ("", "text"):
+            return {"ok": False, "reason": "text picks texts; object_type is text"}
         if not (object_type.strip() or layer.strip() or identifier.strip()
-                or pad_name.strip()):
+                or pad_name.strip() or text.strip()):
             return {"ok": False, "reason": (
-                "give object_type, layer, identifier or pad_name. Emptying a "
+                "give object_type, layer, identifier, pad_name or text. Emptying a "
                 "whole footprint is not something to reach by leaving them off")}
         if identifier.strip() and object_type.strip() not in ("", "body"):
             return {"ok": False, "reason": "identifier picks 3D bodies; object_type is body"}
@@ -8249,6 +8266,8 @@ def register_library_tools(mcp):
             params["identifier"] = identifier.strip()
         if pad_name.strip():
             params["pad_name"] = pad_name.strip()
+        if text.strip():
+            params["text"] = text.strip()
 
         bridge = get_bridge()
         return await bridge.send_command_async(
