@@ -139,6 +139,8 @@ NO_LENGTHS = frozenset({
     "pcb_render_3d", "pcb_render_png", "pcb_render_svg", "sch_render_svg",
     "lib_render_footprint", "footprint_render_package", "design_live_view",
     "design_live_snapshot", "easyeda_render_image", "kicad_get_board_view",
+    # Library planning from the offline library copy: counts, not lengths.
+    "lib_learn_patterns", "lib_plan_part", "lib_plan_batch",
 })
 
 #: Plain names in LENGTH_KEYS that are not lengths in one tool, with what

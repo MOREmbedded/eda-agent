@@ -34,6 +34,28 @@ def _preview(operation: str, what: str, **extra: Any) -> dict[str, Any]:
             "note": f"nothing was {what}; call again with confirm=True to send it"}
 
 
+#: The update each kind's text goes through.
+UPDATE_FIELD = {"symbol": "desUpdateSymbol", "footprint": "desUpdateFootprint"}
+
+
+def _set_text(session, kind: str, item_id: str, comment: str, description: str,
+              note: str) -> dict:
+    """Send desUpdateSymbol / desUpdateFootprint with Comment and
+    Description only; raise when the service reports errors."""
+    from ..altium365 import Altium365Error, reported_errors, update_text_operation
+    field_name, _ = update_text_operation(kind)
+    session.require_change(f"update_{kind}")
+    with_errors = session.payload_has_errors(field_name)
+    field_name, operation = update_text_operation(kind, with_errors)
+    data = session.run_change(operation, {"id": item_id, "comment": comment or None,
+                                          "description": description or None,
+                                          "note": note or None})
+    problems = reported_errors(data, field_name) if with_errors else []
+    if problems:
+        raise Altium365Error(f"{field_name}: " + "; ".join(problems))
+    return {"comment": comment, "description": description}
+
+
 def register_altium365_tools(mcp) -> None:
 
     @mcp.tool()
@@ -395,6 +417,8 @@ def register_altium365_tools(mcp) -> None:
     @mcp.tool()
     async def altium365_create_draft_from_file(kind: str, workspace_url: str, folder: str,
                                                file_path: str, name: str = "",
+                                               comment: str = "", description: str = "",
+                                               release_note: str = "",
                                                confirm: bool = False) -> dict[str, Any]:
         """Create a new symbol or footprint item in a __Draft folder straight
         through the Altium 365 API, from a finished .SchLib / .PcbLib. No
@@ -417,6 +441,14 @@ def register_altium365_tools(mcp) -> None:
             file_path: The .SchLib (symbol) or .PcbLib (footprint) to put in it.
             name: The item's name; empty takes the file's name, and "auto"
                 lets the folder's item naming scheme pick one (e.g. PCC-000123).
+            comment: The item's Comment, which Explorer shows as its Name
+                (e.g. "CON-PHD-SMT-2X7-KEY-00"). desCreate* cannot set it,
+                so it is sent right after as desUpdateSymbol /
+                desUpdateFootprint (Comment and Description only, no
+                files). UNVERIFIED live: that update may add a revision.
+            description: The item's Description, sent the same way.
+            release_note: Note for that update; default "Name and
+                description".
 
         Returns:
             ``{ok, sent, folder, folder_id, name}`` and, once sent, ``id``.
@@ -450,6 +482,9 @@ def register_altium365_tools(mcp) -> None:
                       "relativePath": f"Released/{source.name}",
                       "folderId": found[0]["id"], "ws": ws, "name": item_name}
             shown = {"folder": found[0]["path"], "folder_id": found[0]["id"], "name": item_name}
+            if comment or description:
+                shown["then"] = {"update": UPDATE_FIELD[kind], "comment": comment,
+                                 "description": description}
             if not confirm:
                 return {**_preview(operation, "uploaded or created", variables=values),
                         **shown}
@@ -461,8 +496,57 @@ def register_altium365_tools(mcp) -> None:
             if problems or not made:
                 raise Altium365Error(f"{field_name} created nothing: "
                                      + "; ".join(problems or ["no id came back"]))
-            return {"sent": True, "id": made, "file_id": values["fileId"], **shown}
+            answer = {"sent": True, "id": made, "file_id": values["fileId"], **shown}
+            if comment or description:
+                try:
+                    answer["text"] = _set_text(session, kind, made, comment, description,
+                                               release_note or "Name and description")
+                except Altium365Error as exc:
+                    answer["text"] = {"sent": False, "reason": str(exc),
+                                      "next": "item created without Name/Description: "
+                                              "retry altium365_set_item_text with this id, "
+                                              "never create a second item"}
+            return answer
         return await _answer(create)
+
+    @mcp.tool()
+    async def altium365_set_item_text(kind: str, workspace_url: str, item_id: str,
+                                      comment: str = "", description: str = "",
+                                      release_note: str = "Name and description",
+                                      confirm: bool = False) -> dict[str, Any]:
+        """Set a symbol's or footprint's Comment (the Name Explorer shows)
+        and Description through the API (desUpdateSymbol /
+        desUpdateFootprint), without touching its content. For an item made
+        by altium365_create_draft_from_file whose text did not land: fix
+        that item, never create a second one. UNVERIFIED live: the update
+        may add a revision with ``release_note``.
+
+        Without ``confirm`` this shows what would be sent.
+
+        Args:
+            kind: "symbol" or "footprint".
+            workspace_url: The workspace.
+            item_id: The id altium365_create_draft_from_file returned.
+            comment: New Comment; empty leaves it.
+            description: New Description; empty leaves it.
+            release_note: Note for the change.
+        """
+        from ..altium365 import UPDATE, update_text_operation
+        if kind not in UPDATE:
+            return {"ok": False, "reason": "kind is symbol or footprint"}
+        if not item_id.strip() or not (comment or description):
+            return {"ok": False, "reason": "give item_id and a comment or description"}
+        if not confirm:
+            return _preview(update_text_operation(kind)[1], "changed",
+                            variables={"id": item_id, "comment": comment,
+                                       "description": description, "note": release_note})
+
+        def send() -> dict:
+            session = _session()
+            session.permitted(workspace_url)
+            return {"sent": True, "id": item_id,
+                    **_set_text(session, kind, item_id, comment, description, release_note)}
+        return await _answer(send)
 
     @mcp.tool()
     async def altium365_release_component(release: dict,

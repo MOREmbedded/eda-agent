@@ -1,0 +1,27 @@
+schema: eda-agent/skill-rules/v1
+defaults:
+  category: research
+  applies_to: datasheet
+  backends: altium, easyeda, kicad
+
+rules:
+  - id: research.fetch-yourself
+    severity: must
+    rule: Fetch datasheets, package drawings and STEP models yourself; never ask the person to download, click, save or sign in.
+    since: 2026-11-27
+
+  - id: research.no-captcha
+    severity: must
+    rule: Normal browser fetching only. No captcha solving, no forged browser identity, no sign-in on the person's behalf.
+
+  - id: research.cite-source
+    severity: must
+    rule: Every device fact is cited from the manufacturer document - URL, revision and page number. Never fabricate a value.
+
+  - id: research.package-code-match
+    severity: should
+    rule: When a part comes in several packages, use the drawing whose package code matches the orderable MPN.
+
+  - id: research.files-in-workspace
+    severity: must
+    rule: Documents, temp files and the browser profile stay in the design workspace's .eda folder, never on the system drive.

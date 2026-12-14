@@ -215,6 +215,19 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "the nearest `.eda` folder above the current directory",
            "Design workspace (or its `.eda` folder) that `part_fetch_docs` "
            "keeps documents in when no workspace is passed."),
+    EnvVar("EDA_AGENT_DESIGN_WORKSPACE", "Parts, libraries and datasheets",
+           "`EDA_AGENT_DOCS_ROOT`, else the nearest folder with `.eda-agent` or "
+           "`.eda` above the current directory",
+           "Design workspace whose client rules the library rule gate "
+           "(`lib_get_rules`) loads and whose `.eda/rules-gate.json` it keeps."),
+    EnvVar("EDA_AGENT_RULE_GATE", "Parts, libraries and datasheets",
+           "on",
+           "`off` only in the test suite. The gate refuses library edits until "
+           "the rules are loaded; people never switch it off."),
+    EnvVar("EDA_AGENT_SKILLS_DIR", "Parts, libraries and datasheets",
+           "this checkout's `skills` folder",
+           "Folder of the generic skills (`SKILL.md`, `rules.yaml`, "
+           "`categories.yaml`) that `eda-agent skills` reads."),
     EnvVar("EDA_AGENT_BROWSER_PROFILE", "Parts, libraries and datasheets",
            "`<workspace>/.eda/browser-profile`",
            "Profile folder of the browser `part_fetch_docs` opens for sites "

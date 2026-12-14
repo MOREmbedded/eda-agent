@@ -26240,6 +26240,8 @@ Var
     Just : Integer;
     AnchorX, AnchorY, FrameW, FrameH, FX, FY : Integer;
     Ang : Double;
+    SingleLine, MultiRead : Boolean;
+    ReadX, ReadY : Integer;
 Begin
     UnitsStr := ExtractJsonValue(Params, 'units');
     If UnitsProblem(UnitsStr) <> '' Then
@@ -26265,6 +26267,9 @@ Begin
     FontNameStr := ExtractJsonValue(Params, 'font_name');
     If FontNameStr <> '' Then UseTTFont := True;
     JustStr := ExtractJsonValue(Params, 'justification');
+    { single_line: a String, not a Frame, with its justification point on  }
+    { x, y (a centred .Designator whose Location reads x, y).              }
+    SingleLine := ExtractJsonValue(Params, 'single_line') = 'true';
     Just := 0;
     If JustStr <> '' Then
     Begin
@@ -26434,6 +26439,22 @@ Begin
             End;
             Try Text.GraphicallyInvalidate; Except End;
         End;
+        If SingleLine And (Just > 0) Then
+        Begin
+            { The justification stays; only the frame goes, and the anchor }
+            { is put back on x, y. Read back: the caller checks both.      }
+            Text.BeginModify;
+            Try Text.Multiline := False; Except NoteWriteFailed('Text.Multiline'); End;
+            Try Text.MultilineTextAutoPosition := Just; Except NoteWriteFailed('Text.MultilineTextAutoPosition'); End;
+            Text.XLocation := AnchorX;
+            Text.YLocation := AnchorY;
+            Text.EndModify;
+            Try Text.GraphicallyInvalidate; Except End;
+        End;
+        MultiRead := False;
+        Try MultiRead := Text.Multiline; Except End;
+        ReadX := Text.XLocation - Footprint.X;
+        ReadY := Text.YLocation - Footprint.Y;
     Finally
         PcbEndEdit(0);
     End;
@@ -26441,6 +26462,9 @@ Begin
 
     RespJson :=
         '{"success":true' +
+        ',"multiline":' + BoolToJsonStr(MultiRead) +
+        ',"x_read_mm":' + FloatToJsonStr(CoordToMM(ReadX)) +
+        ',"y_read_mm":' + FloatToJsonStr(CoordToMM(ReadY)) +
         ',"footprint":"' + EscapeJsonString(Footprint.Name) + '"' +
         ',"text":"' + EscapeJsonString(TextStr) + '"' +
         ',"font_name":"' + EscapeJsonString(FontNameStr) + '"' +
@@ -39419,12 +39443,23 @@ End;
 { once by address (a footprint can list one twice).                         }
 { Whether a primitive is one the delete names: a 3D body by Identifier      }
 { prefix, a pad by its designator, or anything when neither is given.       }
-Function FootprintPrimPicked(Prim : IPCB_Primitive; IdentStr, PadName : String) : Boolean;
+Function FootprintPrimPicked(Prim : IPCB_Primitive; IdentStr, PadName, TextStr : String) : Boolean;
 Var
     Name : String;
 Begin
     Result := True;
     If IdentStr <> '' Then Result := BodyIdentifierMatches(Prim, IdentStr);
+    { Texts whose string is this, case folded (".Designator"). }
+    If Result And (TextStr <> '') Then
+    Begin
+        Result := False;
+        If Prim.ObjectId = eTextObject Then
+        Begin
+            Name := '';
+            Try Name := Prim.UnderlyingString; Except End;
+            Result := UpperCase(Trim(Name)) = UpperCase(TextStr);
+        End;
+    End;
     If Result And (PadName <> '') Then
     Begin
         Result := False;
@@ -39438,7 +39473,7 @@ Begin
 End;
 
 Function CountFootprintMatches(Target : IPCB_LibComponent; ObjFilter : Integer;
-    WantLayer : TLayer; IncludePads : Boolean; IdentStr, PadName : String) : Integer;
+    WantLayer : TLayer; IncludePads : Boolean; IdentStr, PadName, TextStr : String) : Integer;
 Var
     GrpIter : IPCB_GroupIterator;
     Prim : IPCB_Primitive;
@@ -39454,7 +39489,7 @@ Begin
         Begin
             If ((WantLayer = eNoLayer) Or (Prim.Layer = WantLayer))
                And (IncludePads Or (Prim.ObjectId <> ePadObject))
-               And FootprintPrimPicked(Prim, IdentStr, PadName) Then
+               And FootprintPrimPicked(Prim, IdentStr, PadName, TextStr) Then
             Begin
                 Addr := IntToStr(Prim.I_ObjectAddress);
                 If Pos(#9 + Addr + #9, Seen) = 0 Then
@@ -39473,7 +39508,7 @@ End;
 Function Lib_DeleteFootprintPrimitives(Params : String; RequestId : String) : String;
 Var
     LibPath, FocusedPath, FpWanted, FpName, ObjTypeStr, LayerStr : String;
-    ConfirmStr, RemovedJson, Hint, IdentStr, FoundName, PadName : String;
+    ConfirmStr, RemovedJson, Hint, IdentStr, FoundName, PadName, TextStr : String;
     Matched, Leftover : Integer;
     Workspace : IWorkspace;
     Doc : IDocument;
@@ -39507,6 +39542,9 @@ Begin
         If ObjTypeStr = '' Then ObjTypeStr := 'pad';
         IncludePads := True;
     End;
+    { Texts with this string; implies object_type text. }
+    TextStr := Trim(ExtractJsonValue(Params, 'text'));
+    If (TextStr <> '') And (ObjTypeStr = '') Then ObjTypeStr := 'text';
 
     If FpWanted = '' Then
     Begin
@@ -39629,6 +39667,12 @@ Begin
             'pad_name picks pads; object_type ' + ObjTypeStr + ' has none');
         Exit;
     End;
+    If (TextStr <> '') And (ObjFilter <> eTextObject) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_TYPE',
+            'text picks texts; object_type ' + ObjTypeStr + ' has none');
+        Exit;
+    End;
 
     { Resolved against the library's own stack. GetLayerFromString       }
     { answers eTopLayer for any name it does not know, so "Top Assembly"  }
@@ -39686,7 +39730,7 @@ Begin
 
     { Counted here, once Target is off screen, so a primitive the board view }
     { also lists is counted once.                                              }
-    Matched := CountFootprintMatches(Target, ObjFilter, WantLayer, IncludePads, IdentStr, PadName);
+    Matched := CountFootprintMatches(Target, ObjFilter, WantLayer, IncludePads, IdentStr, PadName, TextStr);
     GrpIter := Target.GroupIterator_Create;
     Try
         FilterFootprintWalk(GrpIter, -1);
@@ -39721,7 +39765,7 @@ Begin
                     If ((ObjFilter = -1) Or (Prim.ObjectId = ObjFilter))
                        And ((WantLayer = eNoLayer) Or (Prim.Layer = WantLayer))
                        And (IncludePads Or (Prim.ObjectId <> ePadObject))
-                       And FootprintPrimPicked(Prim, IdentStr, PadName) Then
+                       And FootprintPrimPicked(Prim, IdentStr, PadName, TextStr) Then
                     Begin
                         MatchLayer := Prim.Layer;
                         Found := True;
@@ -39791,7 +39835,7 @@ Begin
 
     { Counted again: "nothing matched" and "matched and would not go" must  }
     { not read alike. RemovePCBObject can refuse without an error.          }
-    Leftover := CountFootprintMatches(Target, ObjFilter, WantLayer, IncludePads, IdentStr, PadName);
+    Leftover := CountFootprintMatches(Target, ObjFilter, WantLayer, IncludePads, IdentStr, PadName, TextStr);
     Hint := '';
     If Leftover > 0 Then
         Hint := IntToStr(Leftover) + ' matching primitive(s) are still in the '
