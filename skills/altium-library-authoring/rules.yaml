@@ -58,6 +58,20 @@ rules:
     severity: should
     rule: All parts of a multi-part symbol have the same body width.
 
+  - id: symbol.pins-on-grid
+    category: library
+    applies_to: symbol
+    severity: must
+    rule: Every pin's electrical end lies on the schematic snap grid.
+    why: An off-grid pin end does not connect to wires drawn on grid.
+    params: {grid_mil: 100}
+
+  - id: symbol.pins-match-table
+    category: review
+    applies_to: symbol
+    severity: must
+    rule: Pin numbers, names and electrical types match the datasheet pin table (or ball map) one for one; no pin missing or extra.
+
   # ---- footprints -------------------------------------------------------
   - id: footprint.designator-string
     category: library
@@ -111,6 +125,22 @@ rules:
       on a segmented exposed pad or paste-window grid is a false positive.
     check: {tool: lib_check_pcblib, automated: "yes"}
 
+  - id: footprint.pin1-assembly-marker
+    category: library
+    applies_to: footprint
+    severity: should
+    rule: >
+      The assembly layer carries a pin-1 marker; its size is the same across the
+      library unless the package is too small. The workspace sets layer and sizes.
+
+  - id: footprint.silk-pin1-dot
+    category: library
+    applies_to: footprint
+    severity: should
+    rule: >
+      The silkscreen pin-1 dot uses one of the library's standard sizes and sits
+      clear of every pad. The workspace sets the sizes.
+
   # ---- 3D models --------------------------------------------------------
   - id: model3d.source-order
     category: library
@@ -132,6 +162,12 @@ rules:
     applies_to: model3d
     severity: should
     rule: Override Color is off so the STEP colours show; check the model in 3D view.
+
+  - id: model3d.linked
+    category: library
+    applies_to: model3d, footprint
+    severity: must
+    rule: Every footprint has its 3D model linked and placed (height and orientation checked in 3D view).
 
   # ---- library hygiene / review -----------------------------------------
   - id: library.no-duplicates

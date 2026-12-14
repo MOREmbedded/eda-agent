@@ -34,6 +34,8 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 
 - **MUST** `model3d.bga-balls-spheres` (model3d; backend: Altium): BGA balls are real spheres; every 3D dimension is checked against the package drawing before the model is shown.
 
+- **MUST** `model3d.linked` (model3d, footprint; backend: Altium): Every footprint has its 3D model linked and placed (height and orientation checked in 3D view).
+
 - **MUST** `model3d.source-order` (model3d; backend: Altium): Use a ready model first (existing library, the maker's STEP), then the Altium IPC wizard STEP. Never hand-built boxy bodies.
 
 - **MUST** `symbol.consistent-primitives` (symbol; backend: Altium): Drawn primitives such as amplifier triangles and capacitors have the same size in every symbol; layout and spacing are symmetric; a pin lead extends one grid step beyond a drawn capacitor. Never resize the whole symbol body to achieve this.
@@ -46,7 +48,15 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 - **MUST** `symbol.pin-orientation-enum` (symbol; backend: Altium): Pin Orientation is an enum 0..3 (0 right, 1 up, 2 left, 3 down), not degrees.
   Why: Writing 270 corrupts the symbol.
 
+- **MUST** `symbol.pins-on-grid` (symbol; backend: Altium): Every pin's electrical end lies on the schematic snap grid.
+  Why: An off-grid pin end does not connect to wires drawn on grid.
+  Values: grid_mil=100
+
 - **SHOULD** `footprint.mm-on-grid` (footprint; backend: Altium): Footprints are drawn in millimetres with every object on grid.
+
+- **SHOULD** `footprint.pin1-assembly-marker` (footprint; backend: Altium): The assembly layer carries a pin-1 marker; its size is the same across the library unless the package is too small. The workspace sets layer and sizes.
+
+- **SHOULD** `footprint.silk-pin1-dot` (footprint; backend: Altium): The silkscreen pin-1 dot uses one of the library's standard sizes and sits clear of every pad. The workspace sets the sizes.
 
 - **SHOULD** `model3d.native-colours` (model3d; backend: Altium): Override Color is off so the STEP colours show; check the model in 3D view.
 
@@ -59,6 +69,8 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 ## review
 
 - **MUST** `library.verify-everything-touched` (symbol, footprint, model3d, component; backend: Altium): On any library item touched, even for a graphics-only edit, verify all pins and their definitions against the datasheet, the footprint against the drawing and the 3D model before handing it over.
+
+- **MUST** `symbol.pins-match-table` (symbol; backend: Altium): Pin numbers, names and electrical types match the datasheet pin table (or ball map) one for one; no pin missing or extra.
 
 - **SHOULD** `footprint.rule-check` (footprint; backend: Altium): Run the Component Rule Check after every footprint edit. "Duplicate primitives/pads" on a segmented exposed pad or paste-window grid is a false positive.
   Check: tool: lib_check_pcblib, automated: yes
