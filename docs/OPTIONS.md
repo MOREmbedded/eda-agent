@@ -96,6 +96,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 | `EDA_AGENT_CACHE_DIR` | `%LOCALAPPDATA%\eda-agent\parts-cache` | Where provider indexes and cached datasheets are kept. |
 | `EDA_AGENT_DATASHEET_HOSTS` | none (deny by default) | Comma-separated hosts `part_cache_datasheet` may download from. |
 | `EDA_AGENT_DOCS_ROOT` | the nearest `.eda` folder above the current directory | Design workspace (or its `.eda` folder) that `part_fetch_docs` keeps documents in when no workspace is passed. |
+| `EDA_AGENT_SKILLS_DIR` | this checkout's `skills` folder | Folder of the generic skills (`SKILL.md`, `rules.yaml`, `categories.yaml`) that `eda-agent skills` reads. |
 | `EDA_AGENT_BROWSER_PROFILE` | `<workspace>/.eda/browser-profile` | Profile folder of the browser `part_fetch_docs` opens for sites that refuse plain HTTP. Never the person's own profile. |
 | `EDA_AGENT_BROWSER` | Edge, then Chrome or Chromium on PATH | Browser executable `part_fetch_docs` drives. |
 | `EDA_AGENT_ALTIUM_LIBRARIES` | `%PUBLIC%\Documents\Altium\Library` and the Library and Projects folders under `%USERPROFILE%\Documents\Altium` | Folders the `altium_local` provider searches, separated by `;` on Windows. |
@@ -864,6 +865,24 @@ Download a part's datasheet, package drawing, app notes and STEP model from its 
 | `--browser` | `auto`, `always`, `never` | When to use a real browser. |
 | `--browser-mode` | `offscreen`, `visible`, `headless` | How the browser window is shown. |
 | `--json` | switch | Print the full result as JSON. |
+
+### Skills and rules
+
+#### `eda-agent skills`
+
+List skills, query their structured rules, validate and render them
+
+| Argument | Takes | What it does |
+|---|---|---|
+| `action` | `list`, `rules`, `check`, `render`, `categories` | list: skills and their metadata; rules: query rules; check: validate; render: write RULES.md from rules.yaml; categories: the vocabulary. |
+| `--workspace` | `WORKSPACE` | Design workspace whose client skills are added. |
+| `--category` | `CATEGORY` | Only this category. |
+| `--applies-to` | `APPLIES_TO` | Only rules for this object (symbol, footprint, ...). |
+| `--severity` | `SEVERITY` | must, should or info (should includes must). |
+| `--tag` | `TAG` | Only rules with this tag. |
+| `--backend` | `BACKEND` | Only rules for this backend (altium, easyeda, kicad). |
+| `--text` | `TEXT` | Substring search in rules. |
+| `--json` | switch | Print as JSON. |
 
 ### Altium 365
 

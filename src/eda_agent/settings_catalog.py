@@ -215,6 +215,10 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "the nearest `.eda` folder above the current directory",
            "Design workspace (or its `.eda` folder) that `part_fetch_docs` "
            "keeps documents in when no workspace is passed."),
+    EnvVar("EDA_AGENT_SKILLS_DIR", "Parts, libraries and datasheets",
+           "this checkout's `skills` folder",
+           "Folder of the generic skills (`SKILL.md`, `rules.yaml`, "
+           "`categories.yaml`) that `eda-agent skills` reads."),
     EnvVar("EDA_AGENT_BROWSER_PROFILE", "Parts, libraries and datasheets",
            "`<workspace>/.eda/browser-profile`",
            "Profile folder of the browser `part_fetch_docs` opens for sites "

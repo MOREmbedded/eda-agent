@@ -1213,6 +1213,9 @@ def command_groups() -> list[tuple[str, tuple[str, ...]]]:
         ("Part documents", (
             "part-fetch-docs",
         )),
+        ("Skills and rules", (
+            "skills",
+        )),
         ("Altium 365", (
             "altium365-login", "altium365-logout",
             "altium365-scan-library", "altium365-update-library",
@@ -1899,6 +1902,32 @@ def build_parser() -> argparse.ArgumentParser:
     ).add_argument("--json", dest="json_out", action="store_true",
                    help="Print as JSON.")
 
+    skills_p = subparsers.add_parser(
+        "skills",
+        help="List skills, query their structured rules, validate and render them",
+        epilog=("Generic skills come from this checkout's skills folder; with "
+                "--workspace, that workspace's .eda-agent/skills are added and "
+                "a client rule replaces a generic rule with the same id."),
+    )
+    skills_p.add_argument("action", choices=("list", "rules", "check", "render",
+                                             "categories"),
+                          help="list: skills and their metadata; rules: query "
+                               "rules; check: validate; render: write RULES.md "
+                               "from rules.yaml; categories: the vocabulary.")
+    skills_p.add_argument("--workspace", default="",
+                          help="Design workspace whose client skills are added.")
+    skills_p.add_argument("--category", default="", help="Only this category.")
+    skills_p.add_argument("--applies-to", dest="applies_to", default="",
+                          help="Only rules for this object (symbol, footprint, ...).")
+    skills_p.add_argument("--severity", default="",
+                          help="must, should or info (should includes must).")
+    skills_p.add_argument("--tag", default="", help="Only rules with this tag.")
+    skills_p.add_argument("--backend", default="",
+                          help="Only rules for this backend (altium, easyeda, kicad).")
+    skills_p.add_argument("--text", default="", help="Substring search in rules.")
+    skills_p.add_argument("--json", dest="json_out", action="store_true",
+                          help="Print as JSON.")
+
     docs_p = subparsers.add_parser(
         "part-fetch-docs",
         help="Download a part's datasheet, package drawing, app notes and "
@@ -2525,6 +2554,11 @@ def main() -> int:
         return cli.cmd_stackup_profile(args.vendor, fill=args.fill)
     if args.command == "laminates":
         return cli.cmd_laminates(as_json=args.json_out)
+    if args.command == "skills":
+        return cli.cmd_skills(
+            args.action, workspace=args.workspace, category=args.category,
+            applies_to=args.applies_to, severity=args.severity, tag=args.tag,
+            backend=args.backend, text=args.text, as_json=args.json_out)
     if args.command == "part-fetch-docs":
         return cli.cmd_part_fetch_docs(
             args.mpn, manufacturer=args.manufacturer, workspace=args.workspace,

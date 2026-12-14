@@ -2670,3 +2670,59 @@ def cmd_update(*, pull: bool = False, fetch: bool = False,
         sys.stdout.flush()
         print("\n(--check: nothing was changed)", file=sys.stderr)
     return code
+
+
+def cmd_skills(action: str, *, workspace: str = "", category: str = "",
+               applies_to: str = "", severity: str = "", tag: str = "",
+               backend: str = "", text: str = "", as_json: bool = False) -> int:
+    """List skills, query structured rules, validate or render RULES.md."""
+    import json as _json
+
+    from . import skills_catalog as sc
+
+    skills, cats = sc.load_all(workspace or None)
+    if action == "categories":
+        data = {"categories": cats.categories, "applies_to": cats.applies_to}
+        if as_json:
+            print(_json.dumps(data, indent=2))
+        else:
+            for k, v in cats.categories.items():
+                print(f"{k:24} {v.get('title', '')}")
+            print("\napplies_to: " + ", ".join(cats.applies_to))
+        return 0
+    if action == "render":
+        written = sc.render_all(skills)
+        for p in written:
+            print(f"wrote {p}")
+        if not written:
+            print("RULES.md files are up to date")
+        return 0
+    if action == "check":
+        problems = sc.validate(skills, sc.private_terms(workspace or None))
+        if as_json:
+            print(_json.dumps({"ok": not problems, "problems": problems}, indent=2))
+        else:
+            for p in problems:
+                print(p)
+            n = sum(len(s.rules) for s in skills)
+            print(f"{len(skills)} skills, {n} rules, {len(problems)} problems")
+        return 1 if problems else 0
+    if action == "list":
+        rows = [s.to_dict() for s in skills
+                if not category or s.category == category]
+        if as_json:
+            print(_json.dumps(rows, indent=2))
+        else:
+            for r in rows:
+                print(f"{r['scope']:8} {r['category']:22} {r['name']:30} "
+                      f"{r['rule_count']:3} rules")
+        return 0
+    rules = sc.query_rules(skills, category=category, applies_to=applies_to,
+                           severity=severity, tag=tag, backend=backend, text=text)
+    if as_json:
+        print(_json.dumps([r.to_dict() for r in rules], indent=2))
+    else:
+        for r in rules:
+            print(f"[{r.severity.upper():6}] {r.id}  ({r.scope}/{r.skill})")
+            print(f"         {r.rule}")
+    return 0

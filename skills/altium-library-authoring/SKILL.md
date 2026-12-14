@@ -1,12 +1,25 @@
 ---
 name: altium-library-authoring
 description: Generic, client-independent lessons for building Altium library parts (SchLib symbols, PcbLib footprints, 3D models, A365 components) with the eda-agent MCP tools - tool gotchas, working recipes and checks. Read before creating or editing any symbol, footprint, 3D body or managed component, in ANY workspace; the workspace's own skill (under <workspace>\.eda-agent\skills) then adds that client's house rules.
+metadata:
+  category: library
+  scope: generic
+  applies_to: symbol, footprint, model3d, component, a365-item
+  backends: altium
+  tags: a365, symbols, footprints, 3d
 ---
 
 # Altium library authoring with eda-agent (generic)
 
 Scope: how the tools and Altium behave. No client conventions here; those live in the
 workspace skill at `<workspace>\.eda-agent\skills\`. Where the two differ, the workspace rule wins.
+
+## Rules
+
+The binding rules for this skill are in [RULES.md](RULES.md), generated from
+`rules.yaml`. Read them before starting. A workspace's own rules (under
+`<workspace>\.eda-agent\skills`) replace a generic rule with the same id;
+`eda-agent skills rules --workspace <ws> --category <c>` lists the merged set.
 
 ## Where things live (same in every workspace)
 - Generic skills: the eda-agent checkout's `skills` folder (one source, linked into every workspace, never copied).

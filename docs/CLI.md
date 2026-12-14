@@ -131,6 +131,14 @@ Fetched from the manufacturer's own site, unattended, into the design workspace'
 |---|---|
 | `eda-agent part-fetch-docs MPN [--workspace DIR] [--manufacturer M] [--kinds datasheet,package,appnote,model3d] [--product-url URL] [--refresh] [--browser auto\|always\|never] [--browser-mode offscreen\|visible\|headless] [--json]` | Download a part's datasheet, package drawing, app notes and STEP model; a real browser reads sites that refuse plain HTTP |
 
+## Skills and rules
+
+Skill metadata and the structured rules in each skill's `rules.yaml`. See [skills/README.md](../skills/README.md).
+
+| Command | Purpose |
+|---|---|
+| `eda-agent skills list\|rules\|check\|render\|categories [--workspace DIR] [--category C] [--applies-to A] [--severity must\|should\|info] [--tag T] [--backend B] [--text S] [--json]` | List skills, query rules (generic plus the workspace's own), validate them, or regenerate `RULES.md` |
+
 ## Altium 365
 
 | Command | Purpose |
