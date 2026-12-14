@@ -208,6 +208,19 @@ offline, and `altium365_library_report` reports gaps and, given your
 design folders, placements of an older revision. Apart from this copy,
 which you ask for, nothing Altium 365 returns is written to disk.
 
+**One gate before a library item is shown.** `lib_verify_item` reads a
+footprint or symbol from the open library and runs every house rule that
+has an automatic check, by rule id, with the values from the skills rules
+files (a workspace's own rule replaces the generic one with the same id):
+one `.Designator` that is a String, not a Frame, centred on the origin and
+on the right layer; silkscreen clear of pads (real gaps, rotated pads
+included); pads on grid; the assembly pin-1 triangle and circle; the silk
+pin-1 dot; a linked 3D model; and for symbols pin descriptions, colour,
+length, grid and a comparison with a pin table. Rules without a check are
+listed as manual; your answers for them go in `answers`, and the whole set
+goes to the rules gate, which clears the item only when every MUST rule
+passed.
+
 **Planning a new part from the library's own patterns.** Before making a
 component, `lib_plan_part` reads the scanned library offline and answers
 in a second: whether the MPN already exists (packaging suffixes such as

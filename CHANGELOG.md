@@ -16,6 +16,10 @@ maturity classification for every tool.
 
 ### Added
 
+- **One gate for library items.** `lib_verify_item` runs every automatic
+  house-rule check on a footprint or symbol in one read-only call, keyed by
+  rule id with values from the skills rules files, and hands the verdicts
+  to the rules gate. UNVERIFIED live.
 - **Plan a new library part from the library's patterns.** New tools
   `lib_plan_part` and `lib_learn_patterns` read a scanned library offline:
   exists-check by MPN (packaging suffix ignored), closest MPN siblings,
