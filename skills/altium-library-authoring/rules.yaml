@@ -72,6 +72,28 @@ rules:
     severity: must
     rule: Pin numbers, names and electrical types match the datasheet pin table (or ball map) one for one; no pin missing or extra.
 
+  - id: symbol.nc-variant-pin-keeps-function
+    category: library
+    applies_to: symbol
+    severity: must
+    rule: >
+      A pin that is NC only in some variants (for example RESET#/NC) keeps its function
+      name and electrical type; it gets no no-connect mark.
+
+  - id: symbol.rectangle-read-back
+    category: library
+    applies_to: symbol
+    severity: should
+    rule: >
+      A rectangle can come back with Location and Corner swapped; set both corners
+      explicitly and read the rectangle back.
+
+  - id: symbol.hidden-pin-names-visible
+    category: library
+    applies_to: symbol
+    severity: info
+    rule: With Show Hidden Pins on, hidden pin names are still drawn; judge the symbol with it off.
+
   # ---- footprints -------------------------------------------------------
   - id: footprint.designator-string
     category: library
@@ -168,6 +190,18 @@ rules:
     applies_to: model3d, footprint
     severity: must
     rule: Every footprint has its 3D model linked and placed (height and orientation checked in 3D view).
+
+  - id: model3d.bga-no-wizard-step
+    category: library
+    applies_to: model3d
+    severity: must
+    rule: Never link an IPC-wizard STEP to a BGA; use the maker's model or a model with real spherical balls checked against the drawing.
+
+  - id: model3d.units-before-create
+    category: library
+    applies_to: model3d
+    severity: must
+    rule: The 3D model tool reads terminal dimensions in the session unit; set the unit to mm before creating a model.
 
   # ---- library hygiene / review -----------------------------------------
   - id: library.no-duplicates
