@@ -115,7 +115,7 @@ The full guide, with updates, workspaces and profiles, is in [Getting started](d
 | 🔋 **Power integrity (PDN)** | DC IR drop and current density on the real copper (`sim_pdn_ir_drop`), AC impedance against a target with a field-solved plane pair and every capacitor's mounting (`sim_pdn_impedance`). See [PDN analysis](docs/PDN.md) |
 | 🤖 **Guided design runs** | Spec to board, reference redraw, dev-kit derivative. See [Design modes](docs/DESIGN_MODES.md) and [Autonomous design](docs/AUTONOMOUS_DESIGN.md) |
 | 🚦 **NPI phase gates** | EVT, DVT and PVT checklists, answered by tools where possible. See [NPI phase gates](docs/NPI_PHASE_GATES.md) |
-| 📐 **Skills and house rules** | Each library rule is one entry in a `rules.yaml`: an id, MUST/SHOULD, and the values a check needs, such as `pin_length_mil: 300`. A workspace's own file replaces a generic rule with the same id. The first symbol, footprint or 3D edit is refused until the rules are loaded (`lib_get_rules`), and the session cannot end while an edited part has MUST rules not checked (`lib_check_rules`). See [Skills](skills/README.md) |
+| 📐 **Skills and house rules** | Each library rule is one entry in a `rules.yaml`: an id, MUST/SHOULD, and the values a check needs, such as `pin_length_mil: 300`. A workspace's own file replaces a generic rule with the same id. The first symbol, footprint or 3D edit is refused until the rules are loaded (`lib_get_rules`), and the session cannot end while an edited part has MUST rules not checked (`lib_check_rules`). See [Skills and the rule gate](docs/SKILLS.md) |
 | 🔌 **Altium's MCP server** | Finds and uses Altium's own MCP Server extension (AD 26.5+) for native schematic reads, ERC and symbols, with eda-agent's own tools as the fallback. See [Altium's MCP server](docs/ALTIUM_MCP.md) |
 | ☁️ **Altium 365** | Workspaces, the managed library and releases, through Nexar or directly, plus an offline copy of the managed library. See [Engineering tools](docs/ENGINEERING_TOOLS.md) |
 
@@ -163,6 +163,7 @@ The same documents, with search and navigation, are on the [website](https://mor
 | Document | What it covers |
 |---|---|
 | [Skills and rules](skills/README.md) | The SKILL.md and `rules.yaml` format, categories, workspace overrides, linking skills into a workspace, the rule gate |
+| [Skills and the rule gate](docs/SKILLS.md) | What the gate refuses and when, an example refusal, the Stop hook, every `eda-agent skills` command |
 | [Profiles](docs/PROFILES.md) | Per-workspace house style: naming, rules, fab profiles, templates |
 | [Fab output, stackups and calculators](docs/FAB_AND_CALCULATORS.md) | Checking the fab package, bundled fab data, laminates, calculators |
 | [IPC standards and rule values](docs/IPC_STANDARDS.md) | Catalogue of IPC standards, rule definitions, your licensed values per profile |
