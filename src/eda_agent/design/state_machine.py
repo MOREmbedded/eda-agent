@@ -90,7 +90,7 @@ STAGE_PLAYBOOKS = {
     },
     "library_readiness": {
         "goal": "Ensure every part has a verified symbol + footprint (+3D).",
-        "tools": ["design_snapshot_inventory", "lib_search",
+        "tools": ["design_snapshot_inventory", "altium365_match_bom", "lib_search",
                   "lib_inspect_cse_zip", "lib_create_symbol",
                   "lib_create_footprint"],
         "exit_gate": "No part is needs_creation; footprints checked against the "

@@ -206,9 +206,13 @@ BUILT_IN: tuple[Mode, ...] = (
                                  "rail and its source. List each difference; "
                                  "zero is the target.",
             "library_readiness": "Map each reference MPN to a part in your "
-                                 "libraries. An exact MPN match is fine; "
-                                 "anything else is a substitution and needs "
-                                 "the user.",
+                                 "libraries with altium365_match_bom on the "
+                                 "reference BOM. Tiers exact and packaging "
+                                 "are the same part; a generic match is a "
+                                 "substitution: put its approvals list to "
+                                 "the user as one batch. Lines to create go "
+                                 "to the part planner; never create a part "
+                                 "the matcher found.",
             "schematic_emit": "Keep the reference's sheet split so a reviewer "
                               "can lay the two side by side. This is the last "
                               "stage: no PCB.",

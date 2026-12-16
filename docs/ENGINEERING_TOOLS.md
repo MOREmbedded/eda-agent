@@ -267,6 +267,24 @@ Altium) and joins each placed managed part to the library on its item id
 without the revision, listing placements of an older revision and parts
 placed but missing from the library.
 
+`altium365_match_bom` matches a reference design's BOM (CSV, TSV or
+XLSX) against the scanned library, or against its CSV export, before any
+part is created. Each line gets one tier:
+
+| Tier | Meaning | Needs a yes |
+|---|---|---|
+| `exact` | The MPN is listed on a library component (case and punctuation ignored) | No |
+| `packaging` | The MPNs differ only by a reel or tape suffix (`-TR`, `/R7`, `T&R`, TI's trailing `R`/`T`); the evidence names it | No |
+| `generic` | A chip resistor or capacitor matched by value and size; ratings the BOM states are checked in the safe direction (voltage and power equal or higher, tolerance equal or tighter, dielectric equal or better), the rest listed as unchecked | Yes, as one batch (`approvals`) |
+| `reuse_models` | No component, but footprints of the same package family, pin count (plus one for an exposed pad) and body size exist | The footprint is still checked against the drawing |
+| `create` | Nothing fits; passives list `near_misses` such as the same value at a lower voltage | - |
+
+Lines in the last two tiers form `creation_queue`, one request per line
+with `mpn`, `manufacturer`, `description`, `package`, `component_type`,
+`parameters` and footprint and symbol hints. Wildcard MPNs are never
+folded (`STM32F103C8Tx` is a family), and only chip R and C get a
+parametric match. `report_csv` writes one row per line for Excel.
+
 3D models: the GraphQL schema has no list of 3D model items. A
 component's `model3D` link is all it gives, and a footprint's revision
 only counts its child items without naming them. `altium365_scan_3d_models`

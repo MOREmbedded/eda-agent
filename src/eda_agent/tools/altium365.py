@@ -268,6 +268,72 @@ def register_altium365_tools(mcp) -> None:
         return await _answer(report)
 
     @mcp.tool()
+    async def altium365_match_bom(bom_path: str,
+                                  library_paths: Optional[list[str]] = None,
+                                  workspace_url: str = "",
+                                  include_dnp: bool = True,
+                                  report_csv: str = "") -> dict[str, Any]:
+        """Match a reference design's BOM against your managed library,
+        offline (no Altium, no network). Use it in the library_readiness
+        stage of reference_redraw or devkit_derivative, before creating
+        any part.
+
+        Each BOM line gets one tier: ``exact`` (MPN listed on a library
+        component), ``packaging`` (MPNs differ only by a reel or tape
+        suffix such as -TR or /R7), ``generic`` (a resistor or capacitor
+        matched by value and chip size, ratings the BOM states checked in
+        the safe direction; a substitution that needs the user's yes),
+        ``reuse_models`` (no component, but footprints of the same package
+        family, pin count and body exist), or ``create``. Passives in
+        ``create`` list ``near_misses`` (same value and size, but e.g. a
+        lower voltage). ``creation_queue`` holds one request per line to
+        create, in the shape the part planner takes.
+
+        Args:
+            bom_path: The BOM: .csv, .tsv or .xlsx. The header row is found
+                by its column names (designator plus MPN, value or
+                description).
+            library_paths: Scanned database folders or A365 export files
+                (components*.csv, footprints.csv, symbols.csv, or the
+                .json files of a scan). Empty: the active profile's
+                scanned libraries (altium365_scan_library).
+            workspace_url: With library_paths empty, only this workspace's
+                scanned library.
+            include_dnp: Also match lines marked DNP (default True: a
+                faithful port keeps them).
+            report_csv: Also write one row per line to this CSV for Excel.
+
+        Returns:
+            ``summary`` (lines and parts per tier), ``lines``,
+            ``approvals`` (generic substitutions as one batch),
+            ``creation_queue``, ``library`` (what was read).
+        """
+        def run() -> dict:
+            from ..altium365_library import known_databases, resolve_target
+            from ..design.bom_match import match_bom, write_report_csv
+
+            paths: list = list(library_paths or [])
+            if not paths:
+                paths = [resolve_target(workspace_url)[1]] if workspace_url \
+                    else known_databases()
+            if not paths:
+                return {"ok": False, "reason": "no library given and no scanned "
+                        "library in the active profile: pass library_paths or "
+                        "run altium365_scan_library first"}
+            try:
+                result = match_bom(bom_path, paths, include_dnp=include_dnp)
+                if report_csv:
+                    result["report_csv"] = str(write_report_csv(result, report_csv))
+            except (OSError, ValueError) as exc:
+                return {"ok": False, "reason": str(exc)}
+            return result
+
+        answer = await _answer(run)
+        if answer.get("reason"):
+            answer["ok"] = False
+        return answer
+
+    @mcp.tool()
     async def altium365_scan_3d_models(folders: Optional[list[str]] = None,
                                        workspace_url: str = "",
                                        database_dir: str = "") -> dict[str, Any]:
