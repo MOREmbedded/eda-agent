@@ -16,6 +16,15 @@ maturity classification for every tool.
 
 ### Added
 
+- **Skills with structured rules and an enforced rule gate.** Skills carry
+  category metadata and a `rules.yaml` (schema `eda-agent/skill-rules/v1`)
+  rendered to `RULES.md`; a workspace's house rules replace generic rules
+  with the same id. The server refuses library edits until the rules are
+  loaded (`lib_get_rules`), records edits as unverified until
+  `lib_check_rules` answers every MUST rule, and a Claude Code Stop hook
+  (`eda-agent skills stop-check`) holds the hand-over meanwhile. New
+  command `eda-agent skills list|rules|check|render|install-hooks|gate-status`.
+  See [docs/SKILLS.md](docs/SKILLS.md).
 - **Name and Description for API-made library items.** `desCreateSymbol` /
   `desCreateFootprint` cannot carry an item's Comment (Explorer's Name) or
   Description, so `altium365_create_draft_from_file` now sends them right

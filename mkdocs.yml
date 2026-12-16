@@ -132,6 +132,7 @@ nav:
       - Autonomous design: AUTONOMOUS_DESIGN.md
       - NPI phase gates: NPI_PHASE_GATES.md
       - Part sourcing: PART_SOURCING.md
+      - Skills and the rule gate: SKILLS.md
       - EDA backends: BACKENDS.md
       - Engineering tools: ENGINEERING_TOOLS.md
       - Rows contract: ROWS_CONTRACT.md

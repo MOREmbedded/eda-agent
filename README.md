@@ -100,6 +100,7 @@ The full guide, with updates, workspaces and profiles, is in [Getting started](d
 | 🔍 **Design review** | Snapshot, lint, ERC and DRC, schematic and PCB cross-checks, rotation suggestions for top and bottom parts. See [Features](docs/FEATURES.md) |
 | ✏️ **Edit schematics and boards** | Place, wire, route, move and set parameters, in bulk with one undo. See [Tool reference](docs/TOOL_REFERENCE.md) |
 | 📚 **Libraries and parts** | Symbols, footprints, 3D models, and part search across distributors. Preview a part's symbol and footprint before placing it (`lib_preview_part`, or the dashboard's Library pane). See [Part sourcing](docs/PART_SOURCING.md) |
+| 📐 **Skills and enforced rules** | Agent skills with categories and structured `rules.yaml` rules, generic plus each workspace's house rules. The server refuses library edits until the rules are loaded and keeps items unverified until every MUST rule is checked (`lib_get_rules`, `lib_check_rules`, `eda-agent skills`). See [Skills and the rule gate](docs/SKILLS.md) |
 | 🏭 **Fab output** | Read the Gerbers back and check them against the board, plus JLCPCB and PCBWay stackups and a cited rules database for 13 fabs. See [Fab and calculators](docs/FAB_AND_CALCULATORS.md) |
 | 📏 **Fab and IPC rule floors** | On demand, check the board's design rules against a fab's minimums and your IPC class floors, and raise the ones below them (`pcb_rules_fab_floors`). See [IPC standards](docs/IPC_STANDARDS.md) |
 | 🧮 **Calculators** | A PCB toolkit of 44 calculators on the dashboard's Calculators tab and as `pcb_calc` tools: impedance and differential pairs from a 2D field solver, trace and via current from a thermal model of the board, planes, crosstalk, passives. See [PCB toolkit](docs/PCB_TOOLKIT.md) and [Fab and calculators](docs/FAB_AND_CALCULATORS.md#calculators) |
@@ -177,6 +178,7 @@ The same documents, with search and navigation, are on the [website](https://mor
 | [Autonomous design](docs/AUTONOMOUS_DESIGN.md) | Driving a full spec-to-board run from any MCP client |
 | [NPI phase gates](docs/NPI_PHASE_GATES.md) | The stage checks, and which ones a tool can answer |
 | [Part sourcing](docs/PART_SOURCING.md) | The part providers, what each one answers, and what none of them do |
+| [Skills and the rule gate](docs/SKILLS.md) | Skill format, categories, generic and workspace rules, the enforced rule gate, the `skills` commands |
 | [EDA backends](docs/BACKENDS.md) | The Altium, KiCad and EasyEDA Pro backends |
 | [Rows contract](docs/ROWS_CONTRACT.md) | Filtered bulk reads and writes of one object kind in one call (`rows.*`) |
 | [Engineering tools](docs/ENGINEERING_TOOLS.md) | The `eng_*` family, Altium 365, and what is unverified live |
