@@ -141,6 +141,7 @@ nav:
       - Hardware CI: HARDWARE_CI.md
       - Rust compute: RUST_COMPUTE.md
       - UI automation: ui-automation.md
+      - PCB render scenes: render-scene.md
   - Reference:
       - Tool reference: TOOL_REFERENCE.md
       - All options: OPTIONS.md

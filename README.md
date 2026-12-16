@@ -4,7 +4,7 @@
 
 **Let an AI work inside your live Altium Designer session.**
 
-An MCP server that gives Claude, or any MCP client, around 770 tools on the design you have open:
+An MCP server that gives Claude, or any MCP client, around 800 tools on the design you have open:
 schematic, PCB, library, project, review, signal and power integrity, and thermal analysis.
 You watch every change happen in Altium.
 
@@ -99,7 +99,7 @@ The full guide, with updates, workspaces and profiles, is in [Getting started](d
 |---|---|
 | 🔍 **Design review** | Snapshot, lint, ERC and DRC, schematic and PCB cross-checks, rotation suggestions for top and bottom parts. See [Features](docs/FEATURES.md) |
 | ✏️ **Edit schematics and boards** | Place, wire, route, move and set parameters, in bulk with one undo. See [Tool reference](docs/TOOL_REFERENCE.md) |
-| 📚 **Libraries and parts** | Symbols, footprints, 3D models, and part search across distributors. Preview a part's symbol and footprint before placing it (`lib_preview_part`, or the dashboard's Library pane). See [Part sourcing](docs/PART_SOURCING.md) |
+| 📚 **Libraries and parts** | Symbols, footprints, 3D models, and part search across distributors. Preview a part's symbol and footprint before placing it (`lib_preview_part`, or the dashboard's Library pane). New parts in four steps: plan a part or a whole BOM from the library's own patterns, with the symbol and footprint to reuse and the Description written like its closest sibling's (`lib_plan_part`, `lib_plan_batch`); take the pin list from machine-readable sources instead of the datasheet table (`part_get_pinout`: STM32, AMD/Xilinx, BSDL, CubeMX, CSV); copy the house markings from a reviewed footprint and fill the pin descriptions (`lib_finish_footprint`, `lib_finish_symbol`); and check the item against every house rule in one call (`lib_verify_item`). See [Part sourcing](docs/PART_SOURCING.md) and [Using the tools](docs/USING_THE_TOOLS.md) |
 | 🏭 **Fab output** | Read the Gerbers back and check them against the board, plus JLCPCB and PCBWay stackups and a cited rules database for 13 fabs. See [Fab and calculators](docs/FAB_AND_CALCULATORS.md) |
 | 📏 **Fab and IPC rule floors** | On demand, check the board's design rules against a fab's minimums and your IPC class floors, and raise the ones below them (`pcb_rules_fab_floors`). See [IPC standards](docs/IPC_STANDARDS.md) |
 | 🧮 **Calculators** | A PCB toolkit of 44 calculators on the dashboard's Calculators tab and as `pcb_calc` tools: impedance and differential pairs from a 2D field solver, trace and via current from a thermal model of the board, planes, crosstalk, passives. See [PCB toolkit](docs/PCB_TOOLKIT.md) and [Fab and calculators](docs/FAB_AND_CALCULATORS.md#calculators) |
@@ -115,8 +115,9 @@ The full guide, with updates, workspaces and profiles, is in [Getting started](d
 | 🔋 **Power integrity (PDN)** | DC IR drop and current density on the real copper (`sim_pdn_ir_drop`), AC impedance against a target with a field-solved plane pair and every capacitor's mounting (`sim_pdn_impedance`). See [PDN analysis](docs/PDN.md) |
 | 🤖 **Guided design runs** | Spec to board, reference redraw, dev-kit derivative. See [Design modes](docs/DESIGN_MODES.md) and [Autonomous design](docs/AUTONOMOUS_DESIGN.md) |
 | 🚦 **NPI phase gates** | EVT, DVT and PVT checklists, answered by tools where possible. See [NPI phase gates](docs/NPI_PHASE_GATES.md) |
+| 📐 **Skills and house rules** | Each library rule is one entry in a `rules.yaml`: an id, MUST/SHOULD, and the values a check needs, such as `pin_length_mil: 300`. A workspace's own file replaces a generic rule with the same id. The first symbol, footprint or 3D edit is refused until the rules are loaded (`lib_get_rules`), and the session cannot end while an edited part has MUST rules not checked (`lib_check_rules`). See [Skills](skills/README.md) |
 | 🔌 **Altium's MCP server** | Finds and uses Altium's own MCP Server extension (AD 26.5+) for native schematic reads, ERC and symbols, with eda-agent's own tools as the fallback. See [Altium's MCP server](docs/ALTIUM_MCP.md) |
-| ☁️ **Altium 365** | Workspaces, the managed library and releases, through Nexar or directly, plus an offline copy of the managed library. See [Engineering tools](docs/ENGINEERING_TOOLS.md) |
+| ☁️ **Altium 365** | Workspaces, the managed library and releases, through Nexar or directly, plus an offline copy of the managed library. Finished symbols and footprints go straight into a `__Draft` folder through the API, with their Name and Description, never released (`altium365_create_draft_from_file`). See [Engineering tools](docs/ENGINEERING_TOOLS.md) |
 
 ## See it at work
 
@@ -161,6 +162,7 @@ The same documents, with search and navigation, are on the [website](https://mor
 
 | Document | What it covers |
 |---|---|
+| [Skills and rules](skills/README.md) | The SKILL.md and `rules.yaml` format, categories, workspace overrides, linking skills into a workspace, the rule gate |
 | [Profiles](docs/PROFILES.md) | Per-workspace house style: naming, rules, fab profiles, templates |
 | [Fab output, stackups and calculators](docs/FAB_AND_CALCULATORS.md) | Checking the fab package, bundled fab data, laminates, calculators |
 | [IPC standards and rule values](docs/IPC_STANDARDS.md) | Catalogue of IPC standards, rule definitions, your licensed values per profile |
@@ -186,6 +188,7 @@ The same documents, with search and navigation, are on the [website](https://mor
 | [Autorouter engines](docs/ROUTER_ENGINES.md) | The default router and Euan Mutch's, how to switch, what differs and what both keep |
 | [Rust compute](docs/RUST_COMPUTE.md) | The optional compiled router core: the idea, the options considered, settings, measured speed-ups |
 | [UI automation](docs/ui-automation.md) | What synthesised input can reach, and what contains it |
+| [PCB render scenes](docs/render-scene.md) | A board render without overlay lettering, and its scene exported for reuse |
 
 **Reference**
 

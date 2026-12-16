@@ -596,3 +596,70 @@ def test_auto_leaves_the_name_to_the_folder_naming_scheme(tools, tmp_path, monke
         "symbol", "https://w/", "Models/Symbols/__Draft", str(lib), name="auto"))
     assert preview["name"] is None and preview["variables"]["name"] is None
     assert "$name: String)" in altium365.publish_operation("symbol")[2]
+
+
+class _TextSession(_DraftSession):
+    """A draft session whose schema offers the updates, with errors."""
+
+    def __init__(self, update_errors=()):
+        super().__init__()
+        self.update_errors = list(update_errors)
+
+    def payload_has_errors(self, field_name):
+        return True
+
+    def run_change(self, operation, values):
+        self.sent.append(("change", values))
+        if "desUpdateSymbol" in operation:
+            return {"desUpdateSymbol": {"errors": [{"message": m} for m in self.update_errors]}}
+        return {"desCreateSymbol": {"errors": [], "id": "SYM-1"}}
+
+
+def test_a_draft_gets_its_name_and_description_after_it_is_made(tools, tmp_path, monkeypatch):
+    """desCreateSymbol cannot carry Comment/Description (an empty Name in
+    Explorer, SYM-000230); desUpdateSymbol sends them right after."""
+    from eda_agent.tools import altium365 as a365_tools
+    fake = _TextSession()
+    monkeypatch.setattr(a365_tools, "_session", lambda: fake)
+    lib = tmp_path / "CON.SchLib"
+    lib.write_bytes(b"x")
+    make = tools.get("altium365_create_draft_from_file").fn
+    preview = asyncio.run(make("symbol", "https://w/", "Models/Symbols/__Draft", str(lib),
+                               comment="CON-PHD-SMT-2X7-00", description="Header 2x7"))
+    assert preview["then"]["update"] == "desUpdateSymbol" and fake.sent == []
+    made = asyncio.run(make("symbol", "https://w/", "Models/Symbols/__Draft", str(lib),
+                            comment="CON-PHD-SMT-2X7-00", description="Header 2x7",
+                            confirm=True))
+    assert made["ok"] and made["text"] == {"comment": "CON-PHD-SMT-2X7-00",
+                                           "description": "Header 2x7"}
+    update = [v for k, v in fake.sent if k == "change"][-1]
+    assert update == {"id": "SYM-1", "comment": "CON-PHD-SMT-2X7-00",
+                      "description": "Header 2x7", "note": "Name and description"}
+    assert ("require", "update_symbol") in fake.sent
+
+
+def test_a_failed_text_update_keeps_the_item_and_says_how_to_fix_it(tools, tmp_path,
+                                                                   monkeypatch):
+    from eda_agent.tools import altium365 as a365_tools
+    monkeypatch.setattr(a365_tools, "_session", lambda: _TextSession(["not allowed"]))
+    lib = tmp_path / "CON.SchLib"
+    lib.write_bytes(b"x")
+    made = asyncio.run(tools.get("altium365_create_draft_from_file").fn(
+        "symbol", "https://w/", "Models/Symbols/__Draft", str(lib), comment="X", confirm=True))
+    assert made["ok"] and made["id"] == "SYM-1"
+    assert made["text"]["sent"] is False and "never create a second item" in made["text"]["next"]
+
+
+def test_item_text_alone_previews_then_sends(tools, monkeypatch):
+    from eda_agent.tools import altium365 as a365_tools
+    fake = _TextSession()
+    monkeypatch.setattr(a365_tools, "_session", lambda: fake)
+    set_text = tools.get("altium365_set_item_text").fn
+    assert asyncio.run(set_text("model", "https://w/", "X", comment="a"))["ok"] is False
+    assert asyncio.run(set_text("symbol", "https://w/", "SYM-1"))["ok"] is False
+    preview = asyncio.run(set_text("symbol", "https://w/", "SYM-1", comment="NAME"))
+    assert preview["sent"] is False and "symbolId: $id" in preview["would_send"]
+    sent = asyncio.run(set_text("symbol", "https://w/", "SYM-1", comment="NAME", confirm=True))
+    assert sent["ok"] and sent["sent"] and fake.sent[-1][1]["comment"] == "NAME"
+    op = altium365.update_text_operation("footprint", with_errors=False)[1]
+    assert "footprintId: $id" in op and "__typename" in op

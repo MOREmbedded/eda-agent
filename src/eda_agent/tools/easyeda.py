@@ -49,6 +49,63 @@ def _sch(value: float) -> float:
     return value / MILS_PER_SCHEMATIC_UNIT
 
 
+def _sch_changes(changes: dict[str, Any]) -> dict[str, Any]:
+    """A schematic component edit with x and y converted from mils.
+
+    The move tools passed x and y through untouched while every other
+    schematic tool converts, so a part asked to go to 2200 mils landed at
+    22000: off the sheet, with a successful reply. Only numbers are
+    converted; anything else is left for the editor to refuse.
+    """
+    out = dict(changes)
+    for key in ("x", "y"):
+        if isinstance(out.get(key), (int, float)) and not isinstance(
+                out.get(key), bool):
+            out[key] = _sch(out[key])
+    return out
+
+
+def _netlist_parts(raw: Any) -> dict[str, dict[str, Any]]:
+    """The netlist's parts as {unique_id: {"props", "pins"}}, any version.
+
+    Two shapes come back from sch_Netlist.getNetlist(), and every reader
+    needs the same thing out of both:
+
+    * flat (earlier editors): ``{uid: {"props": {...}, "pins": {num: net}}}``
+    * version 2.0.0, measured on EasyEDA Pro V4.1.128:
+      ``{"version": "2.0.0", "projectId": ..., "components": {uid: {"props":
+      {...}, "pinInfoMap": {num: {"net": ..., "name": ...}}}}, "designRule":
+      {...}, ...}``
+
+    Walking the 2.0.0 shape as if it were flat read its top-level keys as
+    parts: a schematic with 8 parts and 20 pins was reported as 8 parts,
+    6 of them without a designator, and 0 pins, so every pin audit
+    passed having examined nothing. Pins come out as {number: net name}
+    either way, with an unconnected pin as "".
+    """
+    if not isinstance(raw, dict):
+        return {}
+    source = raw.get("components") if isinstance(
+        raw.get("components"), dict) else raw
+    parts: dict[str, dict[str, Any]] = {}
+    for unique_id, entry in source.items():
+        if not isinstance(entry, dict):
+            continue
+        props = entry.get("props")
+        if not isinstance(props, dict):
+            continue
+        pins: dict[str, str] = {}
+        info = entry.get("pinInfoMap")
+        if isinstance(info, dict):
+            for number, pin in info.items():
+                net = pin.get("net") if isinstance(pin, dict) else pin
+                pins[str(number)] = str(net or "")
+        elif isinstance(entry.get("pins"), dict):
+            pins = {str(k): str(v or "") for k, v in entry["pins"].items()}
+        parts[str(unique_id)] = {"props": props, "pins": pins}
+    return parts
+
+
 def _point_to_segment(px: float, py: float,
                       x1: float, y1: float,
                       x2: float, y2: float) -> float:
@@ -164,6 +221,13 @@ def _call(command: str, params: dict | None = None,
     # is a property of the reply envelope, the same as verified_live.
     # Only when the key is PRESENT: a reply that never mentions
     # `created` is a read, and absence must not be read as failure.
+    # A handler that already judged its own result and said why wins:
+    # the generic sentences below would otherwise replace an explanation
+    # the editor side had the facts for (which ids survived a delete,
+    # whether a wire was under a label).
+    if out.get("ok") is False and out.get("reason"):
+        return out
+
     if "created" in out and out["created"] is None:
         return {
             "ok": False,
@@ -503,7 +567,7 @@ def _schematic_parts() -> dict[str, Any]:
                 raw = None
         if isinstance(raw, dict) and raw:
             parts = []
-            for entry in raw.values():
+            for entry in _netlist_parts(raw).values():
                 if not isinstance(entry, dict):
                     continue
                 props = entry.get("props")
@@ -848,7 +912,7 @@ def register_easyeda_tools(mcp):
         design is mid-edit, and that disagreement is a finding rather
         than something to paper over by merging them.
 
-        COUNTED BY KIND, because the raw number misleads on a
+        Counted by kind, because the raw number misleads on a
         hierarchical design. A live top page returned five rows for a
         111-part design: one page FRAME (reported as componentType
         "sheet", which is not a child sheet), two ordinary parts, and
@@ -889,8 +953,8 @@ def register_easyeda_tools(mcp):
 
         The board read is tried first, then the schematic netlist.
 
-        THE SCHEMATIC PATH EXISTS BECAUSE THE OBVIOUS ONE RETURNS
-        NOTHING. Measured on a schematic with 332 connected
+        The schematic path exists because the obvious one returns
+        nothing. Measured on a schematic with 332 connected
         pins: sch_Net.getAllNets, getAllNetsName and
         getCurrentProjectAllNets each returned an EMPTY LIST. Not an
         error, not a refusal, just zero, which reads as a design with
@@ -925,7 +989,7 @@ def register_easyeda_tools(mcp):
             return board
 
         members: dict[str, list] = {}
-        for entry in raw.values():
+        for entry in _netlist_parts(raw).values():
             if not isinstance(entry, dict):
                 continue
             props = entry.get("props") if isinstance(entry.get("props"),
@@ -1037,19 +1101,19 @@ def register_easyeda_tools(mcp):
         over one or two of these calls; this reaches the rest of the 92
         classes without new extension code.
 
-        WHAT IT IS FOR: measuring. A method whose arguments or reply
+        What it is for: measuring. A method whose arguments or reply
         shape nobody has seen can be tried here, once, and what it
         answers decides whether a proper tool is worth writing. Several
         features currently rest on a guessed reply shape precisely
         because there was no way to ask.
 
-        WHAT IT IS NOT FOR: routine work. A named tool validates its
+        What it is not for: routine work. A named tool validates its
         arguments, reports what the editor answered rather than
         assuming, and carries the accumulated knowledge of what goes
         wrong. This has none of that, so anything worth doing twice is
         worth a tool.
 
-        DESTRUCTIVE METHODS NEED confirm. Any method starting delete,
+        Destructive methods need confirm. Any method starting delete,
         remove, clear, destroy or reset is refused without it, on both
         sides. Otherwise this would be a hole straight through every
         confirm guard in the surface.
@@ -1194,7 +1258,7 @@ def register_easyeda_tools(mcp):
         out["netlist"] = parsed
         out["netlist_raw"] = raw
         if isinstance(parsed, dict):
-            out["part_count"] = len(parsed)
+            out["part_count"] = len(_netlist_parts(parsed))
         return out
 
     def _checker_result(reply: dict, what: str,
@@ -1389,7 +1453,7 @@ def register_easyeda_tools(mcp):
         clearing routing is, but it overwrites human work wholesale and
         an agent should have to mean it.
 
-        KNOWN NOT TO WORK on EasyEDA Pro with pro-api 0.2.29:
+        Known not to work on EasyEDA Pro with pro-api 0.2.29:
         ``pcb_Document.autoRouting`` is declared in the published types
         and absent at runtime, measured and matching
         upstream pro-api-sdk issue #28 (the method is @alpha and
@@ -1538,7 +1602,7 @@ def register_easyeda_tools(mcp):
         create, get, search, modify, copy and delete surface besides.
         Find a model with ``easyeda_search_3d_models``.
 
-        ONLY WHAT YOU NAME IS SENT. The footprint and model slots are
+        Only what you name is sent. The footprint and model slots are
         explicitly nullable in the API, so passing a blank one would
         UNBIND that part while reporting success. Omitted arguments are
         left out of the call entirely rather than sent empty.
@@ -1591,7 +1655,7 @@ def register_easyeda_tools(mcp):
         A footprint without a model leaves a hole in the assembled view,
         which is where mechanical clashes are actually spotted.
 
-        TEN PER PAGE, AND THERE ARE MORE PAGES. Ten is the editor's
+        Ten per page, and there are more pages. Ten is the editor's
         default page size, not a ceiling: the documented signature
         carries ``itemsOfPage`` and ``page``, which this backend never
         used to pass. ``more_likely`` in the reply means a full page
@@ -1682,7 +1746,7 @@ def register_easyeda_tools(mcp):
         reverse. Switching first is the fix for a whole family of
         "returned nothing" results.
 
-        A TAB ID IS NOT A DOCUMENT UUID, and nothing converts one to the
+        A tab id is not a document UUID, and nothing converts one to the
         other. ``easyeda_open_document`` returns ``tab_id``, which is
         the only place in the API one can be obtained; if you have only
         a uuid, open the document instead. This previously passed a
@@ -1715,12 +1779,12 @@ def register_easyeda_tools(mcp):
         equivalent, and it was left unbuilt while its arguments were
         unknown.
 
-        AN OVERLAY, NOT GEOMETRY. Markers draw on top of the design,
+        An overlay, not geometry. Markers draw on top of the design,
         change nothing in it, and ``easyeda_clear_findings`` removes
         them all. That is why this is not confirm-guarded when
         everything else that draws is.
 
-        Each marker needs the fields ITS OWN TYPE uses, and the wrong
+        Each marker needs the fields its own type uses, and the wrong
         ones are refused rather than sent, because a marker the editor
         accepts and draws in the wrong place is a review pointing
         confidently at nothing:
@@ -2061,7 +2125,7 @@ def register_easyeda_tools(mcp):
         review speaks, designators and net names, rather than in
         internal ids.
 
-        NOT BY PRIMITIVE ID. Use ``easyeda_select_primitives`` for
+        Not by primitive id. Use ``easyeda_select_primitives`` for
         those; the two identifier spaces are separate and this call
         matches nothing when handed an id. It previously passed
         primitive ids here and reported a count of whatever it was
@@ -2293,18 +2357,21 @@ def register_easyeda_tools(mcp):
 
         sch_PrimitivePin.getAll() returns only pins placed loose on a
         sheet, which is a symbol-editor thing: a live schematic with 89
-        components reported zero. The per-component route the board
-        side uses does not work here either. Measured:
-        sch_PrimitiveComponent.getAllPinsByPrimitiveId,
-        .getComponentDetail, .get and sch_PrimitivePin.getAllPrimitiveId
-        ALL failed on a live schematic, the last of those taking no
-        argument at all, so it is not a question of passing the wrong
-        id. Only getAll() works on that class.
+        components reported zero.
 
-        The netlist has what those cannot give: each entry carries
-        ``pins`` as pin number to net name, alongside the props that
-        hold the designator. That is the whole of what a connectivity
-        review needs.
+        Pin positions come from the per-component route. Measured on
+        EasyEDA Pro V4.1.128:
+        sch_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)
+        answers every pin of a placed part with its number, name and
+        x/y in schematic units (mils / 10), which is what wiring needs
+        and the netlist does not carry. It is reached through
+        easyeda_invoke; this tool stays on the netlist because the
+        netlist gives every part's connectivity in one read.
+
+        The netlist carries each part's pins as pin number to net name,
+        alongside the props that hold the designator: in version 2.0.0
+        under ``components`` / ``pinInfoMap``, in earlier editors at the
+        top level under ``pins``. Both are read.
 
         A pin on no net is reported with an empty net rather than
         dropped, because an unconnected pin is the finding.
@@ -2345,7 +2412,7 @@ def register_easyeda_tools(mcp):
 
         pins: list[dict[str, Any]] = []
         without_designator = 0
-        for unique_id, entry in raw.items():
+        for unique_id, entry in _netlist_parts(raw).items():
             if not isinstance(entry, dict):
                 continue
             props = entry.get("props") if isinstance(entry.get("props"),
@@ -2372,7 +2439,7 @@ def register_easyeda_tools(mcp):
             "source": "netlist",
             "pins": pins,
             "pin_count": len(pins),
-            "parts_in_netlist": len(raw),
+            "parts_in_netlist": len(_netlist_parts(raw)),
             "unconnected_count": len(unconnected),
             "unconnected": unconnected,
         }
@@ -2389,7 +2456,7 @@ def register_easyeda_tools(mcp):
         Altium variant tools answer, and the reason a BOM alone is not
         enough to order a board.
 
-        KNOWN NOT TO ANSWER. Measured twice against a live schematic
+        Known not to answer. Measured twice against a live schematic
         holding 111 parts: the editor accepts the call and never
         returns. It is not a missing class and not an empty project,
         because the same document answers ``sch.components`` and
@@ -2559,7 +2626,7 @@ def register_easyeda_tools(mcp):
     async def easyeda_list_libraries() -> dict[str, Any]:
         """Libraries available in the editor: system, personal, project.
 
-        THE ENUMERATION IS EMPTY. ``getAllLibrariesList`` returns no
+        The enumeration is empty. ``getAllLibrariesList`` returns no
         entries even against an editor holding a populated system
         library, so ``libraries`` being empty says nothing about what is
         installed. ``enumeration_empty`` flags that, rather than letting
@@ -2587,7 +2654,7 @@ def register_easyeda_tools(mcp):
         you place. Searching symbols alone finds drawings that may have
         no land pattern behind them.
 
-        TEN RESULTS, ALWAYS. See ``easyeda_search_footprints``.
+        At most ten results. See ``easyeda_search_footprints``.
 
         Args:
             query: Substring matched by the editor's own search. Empty
@@ -2611,7 +2678,7 @@ def register_easyeda_tools(mcp):
         The one lookup that starts from a number on a BOM rather than
         from a name someone chose.
 
-        NOT ENOUGH TO PLACE A PART. Measured against a live library:
+        Not enough to place a part. Measured against a live library:
         each entry carries ``uuid``, ``symbolUuid`` and
         ``footprintUuid`` and NO ``libraryUuid``, while placing needs
         the library and device pair. So this identifies a part and
@@ -2668,14 +2735,14 @@ def register_easyeda_tools(mcp):
     ) -> dict[str, Any]:
         """Search the editor's symbol libraries.
 
-        THE ONLY SEARCH THAT NEEDS A QUERY. The device, footprint and 3D
+        The only search that needs a query. The device, footprint and 3D
         model searches answer an empty one with a default page.
         ``lib_Symbol.search`` does not answer it at all: measured twice,
         the editor accepted the call and never returned. So the query is
         required here, and refusing it early is what keeps a blank
         search from hanging the connection.
 
-        TEN RESULTS, ALWAYS. See ``easyeda_search_footprints``.
+        At most ten results. See ``easyeda_search_footprints``.
 
         Args:
             query: What to search for. Required.
@@ -2702,7 +2769,7 @@ def register_easyeda_tools(mcp):
     ) -> dict[str, Any]:
         """Search the editor's footprint libraries.
 
-        TEN PER PAGE, AND THERE ARE MORE PAGES. Ten is the default page
+        Ten per page, and there are more pages. Ten is the default page
         size, not a ceiling. The earlier note that no page argument
         exists came from a numeric SECOND argument matching nothing,
         and the second argument is a library uuid; paging sits further
@@ -2733,7 +2800,7 @@ def register_easyeda_tools(mcp):
         looks wrong is a recurring failure in this project's own library
         work, and a picture is the only thing that catches it.
 
-        BOTH UUIDS ARE REQUIRED. ``getRenderImage`` takes one source
+        Both UUIDs are required. ``getRenderImage`` takes one source
         object, ``{symbolUuid, libraryUuid}``, and cannot resolve a
         symbol from its own uuid alone. Passing a bare uuid was recorded
         as the editor never answering, and the call was written off on
@@ -2768,7 +2835,7 @@ def register_easyeda_tools(mcp):
         Altium side. A rendered footprint is evidence of what was drawn,
         not of what is correct.
 
-        BOTH UUIDS ARE REQUIRED, for the same reason as
+        Both UUIDs are required, for the same reason as
         ``easyeda_get_symbol_image``: the call takes one source object,
         ``{footprintUuid, libraryUuid}``. A bare uuid was mistaken for
         the editor refusing to answer.
@@ -2874,7 +2941,7 @@ def register_easyeda_tools(mcp):
         side, then reports every file with its size and every export
         that did not produce one.
 
-        THE PACKAGE IS NOT REPORTED COMPLETE UNLESS IT IS. A folder
+        The package is not reported complete unless it is. A folder
         missing the pick-and-place looks exactly like a finished one to
         anybody who did not run it, and that is how a board reaches a
         fab house and comes back with questions a week later. If any
@@ -3015,7 +3082,7 @@ def register_easyeda_tools(mcp):
     ) -> dict[str, Any]:
         """Import an autorouter or autolayout result back onto the board.
 
-        CLOSES THE ROUND TRIP that ``easyeda_export_dsn`` opens. The
+        Closes the round trip that ``easyeda_export_dsn`` opens. The
         classic flow is: export a DSN, route it in an external
         autorouter, import the SES back. Only the outward half existed,
         so the loop stopped halfway.
@@ -3033,7 +3100,7 @@ def register_easyeda_tools(mcp):
         on: the wrong format is accepted by the editor and produces a
         board nobody asked for.
 
-        NEVER RUN AGAINST A LIVE EDITOR. Built from the published
+        Not yet run against a live editor. Built from the published
         signatures, which settle what the call expects and not what the
         editor does with it.
 
@@ -3106,7 +3173,7 @@ def register_easyeda_tools(mcp):
     ) -> dict[str, Any]:
         """REPLACE the board's entire connectivity from a netlist.
 
-        THE MOST DESTRUCTIVE OPERATION ON THIS BACKEND. Every net on the
+        The most destructive operation on this backend. Every net on the
         board comes from the text you supply, and whatever it had before
         is gone. Take an ``easyeda_checkpoint`` first.
 
@@ -3118,7 +3185,7 @@ def register_easyeda_tools(mcp):
         STRING, so no file plumbing is involved. It also lives on
         ``pcb_Net`` rather than ``pcb_Document``.
 
-        NEVER RUN AGAINST A LIVE EDITOR. Every argument here comes from
+        Not yet run against a live editor. Every argument here comes from
         the published reference. The reference settles what the call
         expects, not what the editor does with it, and this one
         rewrites a board.
@@ -3395,13 +3462,13 @@ def register_easyeda_tools(mcp):
         current, and they generate DRC noise that hides real findings,
         which is the actual cost: a violation list nobody reads.
 
-        DRY RUN BY DEFAULT, which is the opposite of most tools here and
+        Dry run by default, which is the opposite of most tools here and
         deliberate. This deletes copper. Seeing the list first, and how
         long the "slivers" actually are, is how you find out the
         threshold was wrong BEFORE the tracks are gone rather than
         after. Pass dry_run=False and confirm=True to apply.
 
-        THE THRESHOLD IS CAPPED. Nothing above 10 mils is accepted: at
+        The threshold is capped. Nothing above 10 mils is accepted: at
         that size a segment is real routing, and a cleanup that quietly
         removes real routing is far worse than one that leaves litter.
         A caller who wants to delete longer tracks should select them
@@ -3516,7 +3583,10 @@ def register_easyeda_tools(mcp):
         }, timeout=120.0)
         if not outcome.get("ok"):
             return outcome
-        summary["deleted"] = outcome.get("deleted", len(ids))
+        # The count the extension read back from the board, not the
+        # length of the request: those differed on a live board, where
+        # a delete answered true and removed nothing.
+        summary["deleted"] = outcome.get("count", len(ids))
         summary["delete_result"] = outcome
         return summary
 
@@ -3576,20 +3646,23 @@ def register_easyeda_tools(mcp):
     ) -> dict[str, Any]:
         """Draw a wire on the current schematic.
 
-        THE SCHEMATIC Y AXIS POINTS DOWN. Measured: every wire already
-        on a live sheet reports geometry like
-        ``[[400, -200, 300, -200]]``, and the editor stores exactly what
-        it is given, applying no transformation of its own. So content
-        above the origin has NEGATIVE y, and a wire meant to sit beside
-        existing content needs coordinates in that same space.
+        End a wire on a pin's own position. Measured on EasyEDA Pro
+        V4.1.128: pin positions from
+        ``sch_PrimitiveComponent.getAllPinsByPrimitiveId`` and the wires
+        drawn to them carry the same numbers with the same sign (pin at
+        (180, 305), wire [170, 305, 180, 305]), and the netlist puts each
+        pin on its wire's net. A pin's position, times 10 for mils, is
+        where a wire to it should end.
 
-        This is not converted for you, because
-        ``easyeda_get_schematic_wires`` reports the editor's own
-        geometry and silently flipping the sign here would make a
-        read-modify-write land somewhere else. Note that
-        ``sch_PrimitiveComponent`` reports POSITIVE y, so the two spaces
-        differ and component coordinates cannot be used directly as wire
-        coordinates.
+        A component's own x/y, as the component list reports it, is not
+        a pin position: on a live sheet it read positive y (620) beside
+        wires at negative y (-570). Wire to the pins, not to the part's
+        origin. The editor stores wire geometry exactly as given, so
+        nothing here flips a sign.
+
+        The editor's own units are mils / 10, and both the wire reads
+        and the component reads report them; this tool takes mils and
+        converts.
 
         Args:
             points: the path, as at least two ``[x, y]`` pairs in MILS.
@@ -3750,12 +3823,14 @@ def register_easyeda_tools(mcp):
             changes: properties to set. Recognised: x, y, rotation,
                 mirror, addIntoBom, addIntoPcb, designator, name,
                 uniqueId, manufacturer, manufacturerId, supplier,
-                supplierId, and otherProperty for anything else.
+                supplierId, and otherProperty for anything else. x and
+                y are in mils, like every other schematic tool here; the
+                reply echoes the editor's own units (mils / 10).
         """
         if not changes:
             return {"ok": False, "reason": "changes must not be empty"}
         return _call("sch.set_component_properties", {
-            "primitive_id": primitive_id, "changes": dict(changes),
+            "primitive_id": primitive_id, "changes": _sch_changes(changes),
         })
 
     @mcp.tool()
@@ -3820,7 +3895,7 @@ def register_easyeda_tools(mcp):
         per-component views. Made for mailing to a manufacturer or
         filing with a board release, where the reader has no EDA tool.
 
-        PARTS TICKED OFF THE BOM ARE LEFT OUT, and the count of what was
+        Parts ticked off the BOM are left out, and the count of what was
         left out is reported rather than the list quietly being shorter.
         Mounting holes, fiducials and test points are excluded on
         purpose and are most of what a healthy board excludes.
@@ -3871,7 +3946,7 @@ def register_easyeda_tools(mcp):
                 except (TypeError, ValueError):
                     raw = None
             if isinstance(raw, dict):
-                for entry in raw.values():
+                for entry in _netlist_parts(raw).values():
                     if not isinstance(entry, dict):
                         continue
                     props = entry.get("props")
@@ -4335,7 +4410,7 @@ def register_easyeda_tools(mcp):
         two calls rather than one but avoids a list that goes stale in a
         different way from the editor's own.
 
-        AN EMPTY LIST DOES NOT MEAN NO PROJECTS. Measured on a live
+        An empty list does not mean no projects. Measured on a live
         editor with a team project open and working: the list came back
         empty while the project's own uuid answered
         ``easyeda_get_project`` perfectly. So when the list is empty this
@@ -5032,12 +5107,12 @@ def register_easyeda_tools(mcp):
         keeping parts from overlapping. Only the reading and writing is
         specific to this backend.
 
-        PROPOSES BY DEFAULT. Nothing moves unless ``apply`` is true, so
+        Proposes by default. Nothing moves unless ``apply`` is true, so
         the normal use is to look at the numbers first: hpwl_before
         against hpwl_after says whether the arrangement is actually
         better, and overlap counts say whether it is legal.
 
-        SIZES COME FROM THE BOUNDING BOX WHERE ONE CAN BE READ. A
+        Sizes come from the bounding box where one can be read. A
         measured EasyEDA component reports position, rotation, layer and
         its pads, and no box, so the box is fetched separately. Where
         that fails the extent of the PADS is used instead, and the reply
@@ -5369,19 +5444,19 @@ def register_easyeda_tools(mcp):
         the length you asked for, and the net's length is reported
         before and after.
 
-        OPEN LOOP AND NOT DRC CHECKED, exactly as the Altium
+        Open loop and not DRC checked, exactly as the Altium
         counterpart is, and for the same reason: neither editor offers
         a scriptable interactive tuner, so this is the approximation
         that is available rather than the tool anyone would design. You
         pick the spot; run a DRC afterwards.
 
-        THE LENGTH IT ADDS IS NOT THE LENGTH YOU ASK FOR. A serpentine
+        The length it adds is not the length you ask for. A serpentine
         adds length in whole teeth, so the result is quantised to
         2*amplitude a tooth. Both numbers are reported, requested and
         achieved, because a tuner that silently rounds is a tuner that
         quietly misses a matching window.
 
-        DRY RUN BY DEFAULT. This draws copper on a routed board.
+        Dry run by default. This draws copper on a routed board.
 
         Args:
             net: the net to lengthen.
@@ -5503,13 +5578,13 @@ def register_easyeda_tools(mcp):
         return path that has to go the long way round is what turns a
         working board into one that fails emissions.
 
-        DRY RUN BY DEFAULT, like the sliver cleanup and for the same
+        Dry run by default, like the sliver cleanup and for the same
         reason: this adds copper in bulk, and seeing where before
         committing is how a wrong rectangle gets caught while it is
         still free to fix.
 
-        A GRIDPOINT IS SKIPPED WHEN ANYTHING NOT ON THE NET IS WITHIN
-        REACH. Reach is the via radius plus the clearance, measured
+        A gridpoint is skipped when anything not on the net is within
+        reach. Reach is the via radius plus the clearance, measured
         against pads, other vias and track segments. Placing a ground
         via on top of a signal is not a DRC warning to clean up later;
         it is a short, and it is invisible on a plane pour.
@@ -5517,7 +5592,7 @@ def register_easyeda_tools(mcp):
         Same-net objects do not block, because a ground via next to a
         ground pad is the point of the exercise.
 
-        WHAT THIS CANNOT SEE, and it matters: copper whose layer the
+        What this cannot see, and it matters: copper whose layer the
         editor will not resolve is left out of the check entirely and
         counted. Vias are through-holes and hit every layer, so any
         unchecked copper is a real risk rather than a formality.
@@ -5735,7 +5810,7 @@ def register_easyeda_tools(mcp):
         easyeda_add_track and easyeda_add_via take, so applying it is a
         separate, visible step.
 
-        LAYER SIDES COME FROM THE EDITOR, not from a table here. PCB
+        Layer sides come from the editor, not from a table here. PCB
         reads carry a numeric layer, and which integer is top copper is
         not measured; getting it wrong would route on the wrong side of
         the board. The editor's own layer list is consulted, and
@@ -6317,7 +6392,7 @@ def register_easyeda_tools(mcp):
         re-emit it, and a sequence that was read and a sequence that
         ran would be two different things.
 
-        STOPS AT THE FIRST FAILURE. Continuing would leave a design that
+        Stops at the first failure. Continuing would leave a design that
         is part-built and looks built: the remaining steps would place
         parts around a hole where one is missing, and the result reads
         as a finished schematic with a mistake in it rather than as a
@@ -6669,7 +6744,7 @@ def register_easyeda_tools(mcp):
     ) -> dict[str, Any]:
         """NOT POSSIBLE on EasyEDA. Delete the parts, or use the UI.
 
-        EasyEDA'S API CANNOT DELETE A PROJECT. ``dmt_Project`` offers
+        EasyEDA's API cannot delete a project. ``dmt_Project`` offers
         create, open, move and the info reads, and no other class
         deletes one either: the document tree can remove a board, a
         folder, a panel, a PCB, a schematic and a schematic page, but
@@ -6941,7 +7016,7 @@ def register_easyeda_tools(mcp):
     ) -> dict[str, Any]:
         """One library device: what it is and what it is bound to.
 
-        THE 3D MODEL IS NOT IN THE DEVICE RECORD. ``lib_Device.get``
+        The 3D model is not in the device record. ``lib_Device.get``
         returns an association carrying only symbol, footprint and
         images, while ``lib_Device.search`` reports ``model3DUuid`` for
         the same uuid. Read straight, the record says every device is
@@ -7181,11 +7256,11 @@ def register_easyeda_tools(mcp):
     async def easyeda_get_unrouted_nets() -> dict[str, Any]:
         """Nets with no routed copper at all.
 
-        WHAT THIS CATCHES, precisely: a net that carries zero routed
+        What this catches, precisely: a net that carries zero routed
         length. That is the common case worth finding before ordering,
         a connection nobody drew.
 
-        WHAT IT DOES NOT CATCH: a net that is PARTLY routed. EasyEDA
+        What it does not catch: a net that is partly routed. EasyEDA
         reports a length per net and no ratline list, so a net with one
         segment drawn and one pin still floating measures non-zero and
         reads as routed here. Run the editor's own DRC for that; this is
@@ -7865,15 +7940,21 @@ def register_easyeda_tools(mcp):
                 The inner keys are the same ones
                 ``easyeda_set_schematic_component_properties`` accepts:
                 x, y, rotation, mirror, designator, name, manufacturer
-                and the rest.
+                and the rest. x and y are in mils.
         """
         if not changes:
             return {"ok": False, "reason": "changes must not be empty"}
         problem = _bulk_changes(changes)
         if problem:
             return {"ok": False, "reason": problem}
+        converted = []
+        for change in changes:
+            item = dict(change)
+            if isinstance(item.get("changes"), dict):
+                item["changes"] = _sch_changes(item["changes"])
+            converted.append(item)
         return _call("sch.modify_components",
-                     {"changes": [dict(c) for c in changes]}, timeout=180.0)
+                     {"changes": converted}, timeout=180.0)
 
     @mcp.tool()
     async def easyeda_increment_designators(
@@ -7888,14 +7969,14 @@ def register_easyeda_tools(mcp):
         moving them out of the way is what makes re-annotation possible
         without every part colliding.
 
-        COLLISIONS ARE CHECKED BEFORE ANYTHING IS SENT. A delta that
+        Collisions are checked before anything is sent. A delta that
         lands one part on another leaves two components claiming one
         designator, which the netlist then reads as one part, and it is
         the kind of error that survives to fabrication. If any target
         name is already taken by a part that is not itself moving, the
         whole operation is refused and the clashes are named.
 
-        THE ORDER OF APPLICATION MATTERS and is handled here. Shifting
+        The order of application matters and is handled here. Shifting
         R1 to R5 up by one has to start at R5, or R1 becomes R2 while
         the real R2 still exists. Renames go descending for a positive
         delta and ascending for a negative one, so no intermediate state
@@ -8591,7 +8672,7 @@ def register_easyeda_tools(mcp):
     ) -> dict[str, Any]:
         """Create a COMPLETE IC symbol in one call.
 
-        STANDARD SYMBOLS FIRST: a single op-amp, comparator, current-sense
+        Standard symbols first: a single op-amp, comparator, current-sense
         or instrumentation amplifier is drawn as a TRIANGLE (inputs left
         with + and -, output at the apex, supplies top and bottom) when
         ``body="auto"`` and the pin names form IN+/IN-/OUT. A dual or quad
@@ -8977,7 +9058,7 @@ def register_easyeda_tools(mcp):
         Emits the pads in one batch, then the silkscreen outline and the
         courtyard.
 
-        THIS IS A STARTING POINT, NOT A LAND PATTERN FROM A DATASHEET.
+        This is a starting point, not a land pattern from a datasheet.
         It computes a regular geometry from the numbers given; it does
         not know the part. Check it against the manufacturer's
         recommended land pattern before using it on a board.
@@ -9355,7 +9436,7 @@ def register_easyeda_tools(mcp):
         pad is the direction that is nearly always a fault: it is a
         connection the schematic makes and the board cannot.
 
-        CHANGES THE OPEN DOCUMENT. Counting means opening the symbol and
+        Changes the open document. Counting means opening the symbol and
         then the footprint, and the footprint is left open when this
         returns. That side effect is the reason this is a separate tool
         rather than a check inside create_device.
@@ -10354,7 +10435,7 @@ def register_easyeda_tools(mcp):
         screen at any sane zoom, and the photoplot does not bridge it:
         a real open, found at test rather than at review.
 
-        NETS WITH A POUR ARE SKIPPED, and that decision is what makes
+        Nets with a pour are skipped, and that decision is what makes
         the result readable. A ground track legitimately ends inside
         poured copper, and whether an endpoint lands in a polygon is
         not something this can test from the measured outline, so
@@ -11208,7 +11289,7 @@ def register_easyeda_tools(mcp):
                 "the netlist is empty, so nothing was checked. That is "
                 "not the same as a schematic with no problems")}
         rows = []
-        for unique_id, entry in raw.items():
+        for unique_id, entry in _netlist_parts(raw).items():
             if not isinstance(entry, dict):
                 continue
             props = entry.get("props") if isinstance(entry.get("props"),
@@ -11281,14 +11362,14 @@ def register_easyeda_tools(mcp):
         rather than parts, so an IC with four supply pins and one
         capacitor is reported rather than passed.
 
-        WHAT IS CHECKED. For each IC, every supply net it touches, and
+        What is checked. For each IC, every supply net it touches, and
         whether any capacitor sits on that same net with its other end
         on ground. Values are reported so the split between bulk and
         high-frequency decoupling is visible: a rail with a single 22uF
         and nothing small is a different finding from a rail with
         nothing at all.
 
-        WHAT IS NOT CHECKED. Proximity. A schematic cannot say whether
+        What is not checked. Proximity. A schematic cannot say whether
         the capacitor is near the pin, and on a board it is the loop
         area that matters. This finds the missing capacitor, not the
         badly placed one.
@@ -11751,7 +11832,7 @@ def register_easyeda_tools(mcp):
         one datasheet, so it is a parameter: a tantalum or an
         electrolytic is usually derated harder, a film part less.
 
-        WHAT IS NOT CHECKED. The actual capacitance under bias, which
+        What is not checked. The actual capacitance under bias, which
         needs the manufacturer's bias curve and cannot be derived from
         a description. This flags the parts whose curve is worth
         reading, and does not pretend to have read it.
@@ -11847,12 +11928,12 @@ def register_easyeda_tools(mcp):
         that fails only against certain peers or a clock that drifts
         with temperature.
 
-        WHAT IS CHECKED. Each crystal pin reaches a capacitor to ground,
+        What is checked. Each crystal pin reaches a capacitor to ground,
         and the two capacitors carry the SAME value. An unbalanced pair
         pulls the crystal off frequency and is the commoner mistake,
         because both capacitors are present so nothing looks wrong.
 
-        WHAT IS NOT CHECKED. Whether the value is RIGHT. That needs the
+        What is not checked. Whether the value is right. That needs the
         crystal's specified load capacitance from its datasheet and an
         estimate of stray capacitance, neither of which is in the
         schematic. The arithmetic is CL = (C1 C2)/(C1 + C2) + Cstray, so
@@ -11996,7 +12077,7 @@ def register_easyeda_tools(mcp):
         glance, and one wrong-looking symbol holds the eye long enough
         to hide a real wiring fault underneath it.
 
-        REPORTED AS INCONSISTENCY, NOT AGAINST A FIXED CONVENTION, and
+        Reported as inconsistency, not against a fixed convention, and
         the difference is deliberate. The Altium check asserts absolute
         angles because Altium's power symbols carry a style
         (``ePowerBar``, ``ePowerGndPower``) that says which way each is
@@ -12005,7 +12086,7 @@ def register_easyeda_tools(mcp):
         measured here. Asserting one would be a guess, and a guess in an
         audit produces confident findings about nothing.
 
-        So this compares each glyph against the OTHERS OF ITS OWN KIND
+        So this compares each glyph against the others of its own kind
         on the same sheet. Grounds are judged against grounds and rails
         against rails, because the two point opposite ways by
         convention. Where a group agrees except for one or two, those
@@ -12298,7 +12379,7 @@ def register_easyeda_tools(mcp):
         per-component APIs all fail on a live schematic, while the
         netlist carries pin number to net name for every part.
 
-        GROUPED BY PART, which is what a reviewer acts on: an IC with
+        Grouped by part, which is what a reviewer acts on: an IC with
         four floating pins is one thing to look at, not four.
 
         REPORTS, does not judge. A deliberately unused pin, a no-connect
@@ -12331,7 +12412,7 @@ def register_easyeda_tools(mcp):
         examined = 0
         skipped = 0
         pins_seen = 0
-        for entry in raw.values():
+        for entry in _netlist_parts(raw).values():
             if not isinstance(entry, dict):
                 continue
             table = entry.get("pins")
@@ -13181,7 +13262,7 @@ def register_easyeda_tools(mcp):
         does on the Altium side. Otherwise a reviewer makes eighteen
         separate calls and has to remember which exist.
 
-        THE COUNT IS READ, NEVER GUESSED. Each audit reports
+        The count is read, not guessed. Each audit reports
         ``violation_count``; an audit that answers without it is listed
         under ``unreadable`` rather than counted as zero. That
         distinction is the whole point: a summariser that quietly reads

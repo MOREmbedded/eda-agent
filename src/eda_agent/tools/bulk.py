@@ -37,6 +37,8 @@ NO_BULK = frozenset({
     "sim_run", "sim_run_deck", "review_design", "proj_convert_to_kicad",
     "proj_import_from_kicad",
     "length_units",
+    # Each pick waits for the person at Altium to click.
+    "pcb_pick",
 })
 
 #: Tools that take their list as their own argument and run it as one
@@ -74,10 +76,8 @@ DOCUMENT_ARGS = frozenset({
     "sheet_path", "sheet", "sheet_name", "schlib_path", "pcblib_path",
 })
 
-ITEMS_DESCRIPTION = (
-    "Several at once: a list of this tool's arguments, one dict per item. "
-    "Altium runs up to 200 as one edit (one undo step). Other arguments given "
-    "apply to every item.")
+# The server instructions give the batch size and undo behaviour once.
+ITEMS_DESCRIPTION = "One argument dict per item. Other arguments apply to all."
 
 
 def takes_items(name: str, fn: Callable) -> bool:

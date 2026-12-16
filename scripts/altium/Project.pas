@@ -517,6 +517,79 @@ Begin
     End;
 End;
 
+{ The board projects a project lists, '|' separated ('' when it lists none:  }
+{ only a multi-board project does).                                         }
+Function BoardProjectsOf(Project : IProject) : String;
+Var
+    I : Integer;
+    Doc : IDocument;
+Begin
+    Result := '';
+    If Project = Nil Then Exit;
+    For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+    Begin
+        Doc := Project.DM_LogicalDocuments(I);
+        If Doc = Nil Then Continue;
+        If Doc.DM_DocumentKind <> 'PcbProject' Then Continue;
+        If Result <> '' Then Result := Result + '|';
+        Result := Result + Doc.DM_FullPath;
+    End;
+End;
+
+{ The projects Altium closes together with TargetPath: a multi-board        }
+{ project closes its boards, and a board closes the multi-board project      }
+{ that lists it, with that project's other boards. '|' separated, with a    }
+{ leading and a trailing '|' and upper-cased, for a Pos test.              }
+Function ProjectsClosedWith(Workspace : IWorkspace; TargetPath : String) : String;
+Var
+    I : Integer;
+    Proj : IProject;
+    Boards : String;
+Begin
+    Result := '|';
+    For I := 0 To Workspace.DM_ProjectCount - 1 Do
+    Begin
+        Proj := Workspace.DM_Projects(I);
+        If Proj = Nil Then Continue;
+        Boards := BoardProjectsOf(Proj);
+        If Boards = '' Then Continue;
+        If SameText(Proj.DM_ProjectFullPath, TargetPath)
+            Or (Pos('|' + UpperCase(TargetPath) + '|', '|' + UpperCase(Boards) + '|') > 0) Then
+            Result := Result + UpperCase(Proj.DM_ProjectFullPath) + '|' + UpperCase(Boards) + '|';
+    End;
+End;
+
+{ The '|' separated paths of List that are, or are not, in Linked (as      }
+{ ProjectsClosedWith gives it).                                             }
+Function PathsLinked(List, Linked : String; Wanted : Boolean) : String;
+Var
+    Remaining, P : String;
+    At : Integer;
+Begin
+    Result := '';
+    Remaining := List;
+    While Remaining <> '' Do
+    Begin
+        At := Pos('|', Remaining);
+        If At > 0 Then
+        Begin
+            P := Copy(Remaining, 1, At - 1);
+            Remaining := Copy(Remaining, At + 1, Length(Remaining));
+        End
+        Else
+        Begin
+            P := Remaining;
+            Remaining := '';
+        End;
+        If P = '' Then Continue;
+        If (Pos('|' + UpperCase(P) + '|', Linked) > 0) = Wanted Then
+        Begin
+            If Result <> '' Then Result := Result + '|';
+            Result := Result + P;
+        End;
+    End;
+End;
+
 Function Proj_Save(Params : String; RequestId : String) : String;
 Var
     ProjectPath : String;
@@ -540,6 +613,7 @@ Begin
             { scratch project wrote every dirty document in the workspace,    }
             { client projects included. app_save_all is the tool for that,    }
             { and its name says so.                                           }
+            SavePassSeen := '';
             SaveProjectMembers(Project);
             { The project file too: its document list changes without the }
             { modified flag, so SaveProjectMembers alone left it unwritten. }
@@ -571,7 +645,7 @@ End;
 Function Proj_Close(Params : String; RequestId : String) : String;
 Var
     ProjectPath, Discarded, StillDirty, More, Unwritten, MemberPaths : String;
-    ClosedInstead, BeforeClose, Why : String;
+    ClosedInstead, BeforeClose, Why, Linked, ClosedWith : String;
     SaveFirst, Closed, NoneLoaded : Boolean;
     Attempts : Integer;
     Workspace : IWorkspace;
@@ -614,7 +688,14 @@ Begin
             Unwritten := '';
             If SaveFirst Then
             Begin
+                { A fresh pass: a document written by an earlier save in this }
+                { session was skipped as already seen, and Altium then asked  }
+                { about it on close. The project file is written as proj_save }
+                { writes it: a variant change leaves Altium's modified flag   }
+                { unset, so the close asked about the project too.            }
+                SavePassSeen := '';
                 SaveProjectMembers(Project);
+                SaveProjectFile(Project);
                 Unwritten := UnwrittenProjectMembers(Project);
             End
             Else
@@ -651,6 +732,8 @@ Begin
             Attempts := 0;
             Closed := False;
             ClosedInstead := '';
+            ClosedWith := '';
+            Linked := ProjectsClosedWith(Workspace, ProjectPath);
             While (Not Closed) And (Attempts < 2) Do
             Begin
                 { CloseObject closes the FOCUSED project, whatever FileName  }
@@ -667,6 +750,9 @@ Begin
                 Closed := FindProjectByPath(Workspace, ProjectPath) = Nil;
                 ClosedInstead := PathsGoneOtherThan(BeforeClose,
                     OpenProjectPaths(Workspace), ProjectPath);
+                { Boards of a multi-board design close with it: expected.   }
+                ClosedWith := PathsLinked(ClosedInstead, Linked, True);
+                ClosedInstead := PathsLinked(ClosedInstead, Linked, False);
                 { Never retry after something else closed. The retry is what }
                 { turned one wrong close into two.                            }
                 If ClosedInstead <> '' Then Break;
@@ -695,6 +781,7 @@ Begin
                     + ',"not_shown_written":' + PipePathsToJsonArray(Unwritten)
                     + ',"discarded":' + PipePathsToJsonArray(Discarded)
                     + ',"attempts":' + IntToStr(Attempts)
+                    + ',"closed_with":' + PipePathsToJsonArray(ClosedWith)
                     + ',"closed_instead":[]}')
             Else
             Begin
@@ -713,6 +800,7 @@ Begin
                     + ',"project_path":"' + EscapeJsonString(ProjectPath) + '"'
                     + ',"discarded":' + PipePathsToJsonArray(Discarded)
                     + ',"attempts":' + IntToStr(Attempts)
+                    + ',"closed_with":' + PipePathsToJsonArray(ClosedWith)
                     + ',"closed_instead":' + PipePathsToJsonArray(ClosedInstead)
                     + ',"reason":"' + Why + '"}');
             End;
@@ -769,14 +857,34 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace available');
 End;
 
+{ ADD A DOCUMENT TO A PROJECT. The project's own list is read after the   }
+{ add, and the reply says success only when it names the file. Before,   }
+{ a call with no document_path, or one Altium did not take, answered        }
+{ success and saved the project with nothing added. The path must be full  }
+{ (EnsurePathProblem, the rule of target_document): the read-back compares  }
+{ full paths, and how Altium resolves a relative one was never measured.    }
+{ A file the project already lists is not added a second time (#490).       }
 Function Proj_AddDocument(Params : String; RequestId : String) : String;
 Var
-    ProjectPath, DocumentPath : String;
+    ProjectPath, DocumentPath, Why : String;
     Workspace : IWorkspace;
     Project : IProject;
 Begin
     ProjectPath := ExtractJsonValue(Params, 'project_path');
-    DocumentPath := ExtractJsonValue(Params, 'document_path');
+    DocumentPath := Trim(ExtractJsonValue(Params, 'document_path'));
+    If DocumentPath = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM',
+            'document_path is required: the full path of the file to add. Nothing was added.');
+        Exit;
+    End;
+    Why := EnsurePathProblem(DocumentPath, False);
+    If Why <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM', 'document_path ' + DocumentPath
+            + ': ' + Why + '. Name the file by its full absolute path. Nothing was added.');
+        Exit;
+    End;
 
     Workspace := GetWorkspace;
     If Workspace <> Nil Then
@@ -788,15 +896,29 @@ Begin
 
         If Project <> Nil Then
         Begin
+            If EnsureMember(Project, DocumentPath) Then
+            Begin
+                Result := BuildSuccessResponse(RequestId, '{"success":true,"added":false,'
+                    + '"already_listed":true,"project_saved":false}');
+                Exit;
+            End;
             Project.DM_AddSourceDocument(DocumentPath);
+            If Not EnsureMember(Project, DocumentPath) Then
+            Begin
+                Result := BuildErrorResponse(RequestId, 'NOT_ADDED', DocumentPath
+                    + ' is not in the project''s document list after the add, so the'
+                    + ' project was not saved.');
+                Exit;
+            End;
             { Written now, or the add is gone after a reopen. save_project   }
             { false keeps it in memory only, for a document that is taken    }
             { out again before anything is saved.                            }
             If LowerCase(ExtractJsonValue(Params, 'save_project')) = 'false' Then
-                Result := BuildSuccessResponse(RequestId, '{"success":true,"project_saved":false}')
+                Result := BuildSuccessResponse(RequestId,
+                    '{"success":true,"added":true,"project_saved":false}')
             Else
-                Result := BuildSuccessResponse(RequestId, '{"success":true,"project_saved":'
-                    + BoolToJsonStr(SaveProjectFile(Project)) + '}');
+                Result := BuildSuccessResponse(RequestId, '{"success":true,"added":true,'
+                    + '"project_saved":' + BoolToJsonStr(SaveProjectFile(Project)) + '}');
         End
         Else
             Result := BuildErrorResponse(RequestId, 'PROJECT_NOT_FOUND', 'Project not found');
@@ -814,6 +936,14 @@ End;
 { deleted here. A copy in another folder listed nothing, because Altium      }
 { lists only the documents whose files it finds, so the copy has to sit      }
 { beside the original.                                                       }
+{                                                                             }
+{ THE COPY'S DOCUMENTS ARE THE OPEN PROJECT'S OWN FILES, and closing the     }
+{ hidden project closes them: the sheet in front went, and its unsaved edits }
+{ with it, without a word (AD 23.3.1; a removal with save_project false, as  }
+{ the document export does for its OutJob, lost a moved object). With every  }
+{ document taken out of the hidden project first, the close left the open    }
+{ sheet loaded, modified and in front. The copy is never saved, so taking    }
+{ them out writes nothing.                                                   }
 {                                                                             }
 { ProjectFileDocumentList gives the full path of each document with a file,  }
 { each followed by a tab. Loaded is False when Altium could not load the     }
@@ -852,6 +982,14 @@ Begin
                         If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
                         If (DocPath <> '') And FileExists(DocPath) Then
                             List := List + DocPath + #9;
+                    End;
+                    For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do
+                    Begin
+                        DocPath := '';
+                        Doc := Hidden.DM_LogicalDocuments(I);
+                        If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+                        If DocPath <> '' Then
+                            Try Hidden.DM_RemoveSourceDocument(DocPath); Except { the close below is then as before } End;
                     End;
                     Try Workspace.DM_CloseProject(CopyPath); Except { reported by the count of open projects } End;
                 End;
@@ -2187,7 +2325,7 @@ Var
     BoardIter : IPCB_BoardIterator;
     PcbComp : IPCB_Component;
     I, J, DocCount : Integer;
-    UsePhysical, Found : Boolean;
+    UsePhysical, Found, Hit : Boolean;
     FilterWas : Boolean;
 Begin
     Designator := ExtractJsonValue(Params, 'designator');
@@ -2364,14 +2502,17 @@ Begin
                     SchObj := SchIter.FirstSchObject;
                     While SchObj <> Nil Do
                     Begin
+                        Hit := False;
                         Try
                             SchComp := SchObj;
-                            If SchComp.Designator.Text = Designator Then
-                            Begin
-                                Try SchComp.Selection := True; Except NoteWriteFailed('select the part on the sheet'); End;
-                                Break;
-                            End;
+                            Hit := SchComp.Designator.Text = Designator;
                         Except { not a component: skipped } End;
+                        { A Break inside the Try would not leave the loop. }
+                        If Hit Then
+                        Begin
+                            Try SchComp.Selection := True; Except NoteWriteFailed('select the part on the sheet'); End;
+                            Break;
+                        End;
                         SchObj := SchIter.NextSchObject;
                     End;
                 Finally
@@ -3579,6 +3720,232 @@ Begin
     Finally
         Keys.Free;
         Vals.Free;
+    End;
+End;
+
+{..............................................................................}
+{ PhysWantedRead - the designators asked for, separated by two tildes, into  }
+{ Wanted: trimmed, upper case, each once. An empty text leaves Wanted empty, }
+{ which keeps every component.                                               }
+{..............................................................................}
+Procedure PhysWantedRead(Text : String; Wanted : TStringList);
+Var
+    Remaining, One : String;
+    SepPos : Integer;
+Begin
+    Remaining := Text;
+    While Length(Remaining) > 0 Do
+    Begin
+        SepPos := Pos('~~', Remaining);
+        If SepPos = 0 Then
+        Begin
+            One := Remaining;
+            Remaining := '';
+        End
+        Else
+        Begin
+            One := Copy(Remaining, 1, SepPos - 1);
+            Remaining := Copy(Remaining, SepPos + 2, Length(Remaining));
+        End;
+        One := UpperCase(Trim(One));
+        If (One <> '') And (Wanted.IndexOf(One) < 0) Then Wanted.Add(One);
+    End;
+End;
+
+{..............................................................................}
+{ PhysHit - whether one designator of a component is among those asked for, }
+{ case ignored (Wanted never holds an empty one). A designator that is      }
+{ asked for is added to Hit (once), so the ones no component answered to    }
+{ can be named.                                                              }
+{..............................................................................}
+Function PhysHit(Wanted : TStringList; Hit : TStringList; Designator : String) : Boolean;
+Var
+    Key : String;
+Begin
+    Result := False;
+    Key := UpperCase(Trim(Designator));
+    If Wanted.IndexOf(Key) < 0 Then Exit;
+    Result := True;
+    If Hit.IndexOf(Key) < 0 Then Hit.Add(Key);
+End;
+
+{..............................................................................}
+{ PhysPinsJson - the pins of one compiled component on one physical          }
+{ document: pin number and name, the full pin name the compiler gives it,   }
+{ and the net the pin joins across the project on that copy of the sheet.   }
+{ IComponent.DM_Pins hands out INetItem, which declares all four members;   }
+{ ConnectivityEntries reads the number, name and net of these same pins and }
+{ NetContentsJson the full pin name of a net pin.                            }
+{..............................................................................}
+Function PhysPinsJson(Comp : IComponent; Var Misses : Integer) : String;
+Var
+    Pin : INetItem;
+    K, PinTotal : Integer;
+    PinNum, PinName, FullName, Net : String;
+Begin
+    Result := '';
+    PinTotal := 0;
+    Try PinTotal := Comp.DM_PinCount; Except Inc(Misses); End;
+    For K := 0 To PinTotal - 1 Do
+    Begin
+        Pin := Nil;
+        Try Pin := Comp.DM_Pins(K); Except Pin := Nil; End;
+        If Pin = Nil Then Continue;
+        PinNum := ''; PinName := ''; FullName := ''; Net := '';
+        Try PinNum := Pin.DM_PinNumber; Except Inc(Misses); End;
+        Try PinName := Pin.DM_PinName; Except Inc(Misses); End;
+        Try FullName := Pin.DM_FullPinName; Except Inc(Misses); End;
+        Try Net := Pin.DM_FlattenedNetName; Except Inc(Misses); End;
+        If Result <> '' Then Result := Result + ',';
+        Result := Result + JsonObj(JsonStr('pin', PinNum) + ','
+            + JsonStr('name', PinName) + ','
+            + JsonStr('full_name', FullName) + ','
+            + JsonStr('net', Net));
+    End;
+End;
+
+{..............................................................................}
+{ PhysComponentJson - one compiled component under every designator Altium   }
+{ gives it: physical and logical, each also in full, the calculated          }
+{ designator and the unique id, all IComponent members; with WithPins its    }
+{ pins on this physical document.                                            }
+{..............................................................................}
+Function PhysComponentJson(Comp : IComponent; Physical : String; FullPhysical : String;
+    Logical : String; FullLogical : String; WithPins : Boolean; Var Misses : Integer) : String;
+Var
+    Calculated, UniqueId, Body : String;
+Begin
+    Calculated := ''; UniqueId := '';
+    Try Calculated := Comp.DM_CalculatedDesignator; Except Inc(Misses); End;
+    Try UniqueId := Comp.DM_UniqueId; Except Inc(Misses); End;
+    Body := JsonStr('physical', Physical) + ','
+        + JsonStr('full_physical', FullPhysical) + ','
+        + JsonStr('logical', Logical) + ','
+        + JsonStr('full_logical', FullLogical) + ','
+        + JsonStr('calculated', Calculated) + ','
+        + JsonStr('unique_id', UniqueId);
+    If WithPins Then
+        Body := Body + ',' + JsonRaw('pins', '[' + PhysPinsJson(Comp, Misses) + ']');
+    Result := JsonObj(Body);
+End;
+
+{..............................................................................}
+{ Proj_GetPhysicalDesignators - every compiled component of a project under  }
+{ the designators Altium gives it on each sheet instance. After a compile    }
+{ the project holds one physical document per sheet, and one per channel of }
+{ a repeated sheet (as Proj_GetChannels lists them); each carries its own    }
+{ components, so a part of a repeated sheet is listed once per channel with  }
+{ the physical designator of that channel. Each document gives its instance }
+{ name and path, channel index and prefix and the sheet file. A project not }
+{ compiled to physical documents falls back to its logical ones, as         }
+{ GetCompiledDocs does; physical_documents says which.                      }
+{ Params: project_path (optional), designators (optional, separated by two  }
+{ tildes: only the components that answer to one of them by any of their    }
+{ four designators, case ignored; documents left with none are left out),   }
+{ pins (true: each component with its pins and their nets on that copy).    }
+{..............................................................................}
+Function Proj_GetPhysicalDesignators(Params : String; RequestId : String) : String;
+Var
+    Workspace : IWorkspace;
+    Project : IProject;
+    Doc : IDocument;
+    Comp : IComponent;
+    ProjectPath, PinsText, ProjectFile, Kind, Items, Comps, NotFound : String;
+    Sheet, Instance, InstancePath, Prefix : String;
+    Physical, FullPhysical, Logical, FullLogical : String;
+    I, J, DocCount, CompTotal, ChanIdx, Listed, Documents, Misses : Integer;
+    UsePhysical, WithPins, ByPhysical, ByFullPhysical, ByLogical, ByFullLogical : Boolean;
+    Wanted, Hit : TStringList;
+Begin
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    PinsText := LowerCase(Trim(ExtractJsonValue(Params, 'pins')));
+    WithPins := (PinsText = 'true') Or (PinsText = '1');
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace'); Exit; End;
+    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
+    Else Project := Workspace.DM_FocusedProject;
+    If Project = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found'); Exit; End;
+    SmartCompile(Project);
+    Misses := 0;
+    Listed := 0;
+    Documents := 0;
+    Items := '';
+    ProjectFile := '';
+    Try ProjectFile := Project.DM_ProjectFullPath; Except Inc(Misses); End;
+    Wanted := TStringList.Create;
+    Hit := TStringList.Create;
+    Try
+        PhysWantedRead(ExtractJsonValue(Params, 'designators'), Wanted);
+        GetCompiledDocs(Project, DocCount, UsePhysical);
+        For I := 0 To DocCount - 1 Do
+        Begin
+            Doc := GetCompiledDoc(Project, I, UsePhysical);
+            If Doc = Nil Then Continue;
+            Kind := '';
+            Try Kind := UpperCase(Doc.DM_DocumentKind); Except End;
+            If Kind <> 'SCH' Then Continue;
+            Comps := '';
+            CompTotal := 0;
+            Try CompTotal := Doc.DM_ComponentCount; Except Inc(Misses); End;
+            For J := 0 To CompTotal - 1 Do
+            Begin
+                Comp := Nil;
+                Try Comp := Doc.DM_Components(J); Except Comp := Nil; End;
+                If Comp = Nil Then Continue;
+                Physical := ''; FullPhysical := ''; Logical := ''; FullLogical := '';
+                Try Physical := Comp.DM_PhysicalDesignator; Except Inc(Misses); End;
+                Try FullPhysical := Comp.DM_FullPhysicalDesignator; Except Inc(Misses); End;
+                Try Logical := Comp.DM_LogicalDesignator; Except Inc(Misses); End;
+                Try FullLogical := Comp.DM_FullLogicalDesignator; Except Inc(Misses); End;
+                If Wanted.Count > 0 Then
+                Begin
+                    { Each of the four asked separately, so every designator }
+                    { asked for that a component answers to is recorded.     }
+                    ByPhysical := PhysHit(Wanted, Hit, Physical);
+                    ByFullPhysical := PhysHit(Wanted, Hit, FullPhysical);
+                    ByLogical := PhysHit(Wanted, Hit, Logical);
+                    ByFullLogical := PhysHit(Wanted, Hit, FullLogical);
+                    If Not (ByPhysical Or ByFullPhysical Or ByLogical Or ByFullLogical) Then Continue;
+                End;
+                If Comps <> '' Then Comps := Comps + ',';
+                Comps := Comps + PhysComponentJson(Comp, Physical, FullPhysical,
+                    Logical, FullLogical, WithPins, Misses);
+                Inc(Listed);
+            End;
+            If (Wanted.Count > 0) And (Comps = '') Then Continue;
+            Sheet := ''; Instance := ''; InstancePath := ''; Prefix := ''; ChanIdx := -1;
+            Try Sheet := Doc.DM_FileName; Except Inc(Misses); End;
+            Try Instance := Doc.DM_PhysicalInstanceName; Except Inc(Misses); End;
+            Try InstancePath := Doc.DM_PhysicalInstancePath; Except Inc(Misses); End;
+            Try Prefix := Doc.DM_ChannelPrefix; Except Inc(Misses); End;
+            Try ChanIdx := Doc.DM_ChannelIndex; Except Inc(Misses); End;
+            If Items <> '' Then Items := Items + ',';
+            Items := Items + JsonObj(JsonStr('instance', Instance) + ','
+                + JsonStr('instance_path', InstancePath) + ','
+                + JsonInt('channel_index', ChanIdx) + ','
+                + JsonStr('channel_prefix', Prefix) + ','
+                + JsonStr('sheet', Sheet) + ','
+                + JsonRaw('components', '[' + Comps + ']'));
+            Inc(Documents);
+        End;
+        NotFound := '';
+        For I := 0 To Wanted.Count - 1 Do
+        Begin
+            If Hit.IndexOf(Wanted.Strings[I]) >= 0 Then Continue;
+            If NotFound <> '' Then NotFound := NotFound + ',';
+            NotFound := NotFound + '"' + EscapeJsonString(Wanted.Strings[I]) + '"';
+        End;
+        Result := BuildSuccessResponse(RequestId, JsonObj(
+            JsonStr('project', ProjectFile) + ','
+            + JsonBool('physical_documents', UsePhysical) + ','
+            + JsonInt('document_count', Documents) + ','
+            + JsonInt('component_count', Listed) + ','
+            + JsonInt('read_errors', Misses) + ','
+            + JsonRaw('not_found', '[' + NotFound + ']') + ','
+            + JsonRaw('documents', '[' + Items + ']')));
+    Finally
+        Wanted.Free;
+        Hit.Free;
     End;
 End;
 
@@ -5193,8 +5560,12 @@ Begin
     { that file is written. This saves the project's own members rather   }
     { than the workspace, for the reason proj_close was changed: a        }
     { workspace-wide save can raise an Unsaved Changes prompt naming a    }
-    { project the caller never mentioned.                                 }
+    { project the caller never mentioned. The project file is written    }
+    { even when Altium does not mark it modified, which a variant change }
+    { does not.                                                          }
+    SavePassSeen := '';
     SaveProjectMembers(Project);
+    SaveProjectFile(Project);
 
     Result := BuildSuccessResponse(RequestId,
         JsonObj(
@@ -5298,207 +5669,99 @@ Begin
 End;
 
 {..............................................................................}
-{ Proj_SetComponentVariation - add, change or remove one part's entry in a    }
-{ project variant: IProjectVariant.DM_AddComponentVariation,                  }
-{ DM_RemoveComponentVariation and the IComponentVariation DM_Set* writers     }
-{ The part is found by its physical designator in the         }
-{ compiled project, and its variation by the part's unique id, the way the    }
-{ not-fitted audit reads them. The entry is read back afterwards.             }
-{ Params: variant (name or description, required), designator (required),    }
-{ kind (fitted | not_fitted | alternate | remove), alternate_part,            }
-{ project_path.                                                                }
+{ RefreshVariationDesignator - write Desig into an existing variant entry     }
+{ whose designator text is another. A part renamed after its entry was made   }
+{ keeps the old text, which the variant matrix and ERC read as another part   }
+{ (#543). Returns the old text when it was changed, else ''.                  }
 {..............................................................................}
-Function Proj_SetComponentVariation(Params : String; RequestId : String) : String;
+Function RefreshVariationDesignator(CompVar : IComponentVariation; Desig : String) : String;
 Var
-    ProjectPath, VarWanted, Desig, KindStr, AltPart, UniqueId, Before, After : String;
-    AltLib, AltRef, AltFp, LinkJson : String;
-    Link : IComponentLibraryLink;
-    Workspace : IWorkspace;
-    Project : IProject;
-    Variant, V : IProjectVariant;
-    CompVar, Other : IComponentVariation;
-    FlatDoc : IDocument;
-    Comp : IComponent;
-    I, Kind, Found : Integer;
+    Old : String;
 Begin
-    ProjectPath := ExtractJsonValue(Params, 'project_path');
-    VarWanted := ExtractJsonValue(Params, 'variant');
-    Desig := ExtractJsonValue(Params, 'designator');
-    KindStr := LowerCase(ExtractJsonValue(Params, 'kind'));
-    AltPart := ExtractJsonValue(Params, 'alternate_part');
-    AltLib := ExtractJsonValue(Params, 'alternate_library');
-    AltRef := ExtractJsonValue(Params, 'alternate_lib_ref');
-    AltFp := ExtractJsonValue(Params, 'alternate_footprint');
-    If AltRef = '' Then AltRef := AltPart;
-    If (VarWanted = '') Or (Desig = '') Then
-    Begin
-        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'variant and designator are required');
-        Exit;
-    End;
-    If KindStr = 'fitted' Then Kind := 0
-    Else If KindStr = 'not_fitted' Then Kind := 1
-    Else If KindStr = 'alternate' Then Kind := 2
-    Else If KindStr = 'remove' Then Kind := -1
-    Else
-    Begin
-        Result := BuildErrorResponse(RequestId, 'INVALID_VALUE',
-            'kind is fitted, not_fitted, alternate or remove');
-        Exit;
-    End;
-    Workspace := GetWorkspace;
-    If Workspace = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace'); Exit; End;
-    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
-    Else Project := Workspace.DM_FocusedProject;
-    If Project = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found'); Exit; End;
-    SmartCompile(Project);
-
-    Variant := Nil;
-    For I := 0 To Project.DM_ProjectVariantCount - 1 Do
-    Begin
-        V := Project.DM_ProjectVariants(I);
-        If V = Nil Then Continue;
-        If (UpperCase(V.DM_Name) = UpperCase(VarWanted))
-            Or (UpperCase(V.DM_Description) = UpperCase(VarWanted)) Then
-        Begin
-            Variant := V;
-            Break;
-        End;
-    End;
-    If Variant = Nil Then
-    Begin
-        Result := BuildErrorResponse(RequestId, 'NO_VARIANT', 'No variant named ' + VarWanted);
-        Exit;
-    End;
-
-    UniqueId := '';
-    FlatDoc := Nil;
-    Try FlatDoc := Project.DM_DocumentFlattened; Except End;
-    If FlatDoc <> Nil Then
-    Begin
-        For I := 0 To FlatDoc.DM_ComponentCount - 1 Do
-        Begin
-            Comp := Nil;
-            Try Comp := FlatDoc.DM_Components(I); Except End;
-            If Comp = Nil Then Continue;
-            If UpperCase(Comp.DM_PhysicalDesignator) = UpperCase(Desig) Then
-            Begin
-                UniqueId := Comp.DM_UniqueId;
-                Break;
-            End;
-        End;
-    End;
-    If UniqueId = '' Then
-    Begin
-        Result := BuildErrorResponse(RequestId, 'NO_COMPONENT',
-            'No part ' + Desig + ' in the compiled project');
-        Exit;
-    End;
-
-    CompVar := Nil;
-    Try CompVar := Variant.DM_FindComponentVariationByUniqueId(UniqueId); Except End;
-    Before := 'none';
-    If CompVar <> Nil Then Before := VariationKindWord(CompVar.DM_VariationKind);
-
-    If Kind = -1 Then
-    Begin
-        If CompVar <> Nil Then
-        Begin
-            Found := -1;
-            For I := 0 To Variant.DM_VariationCount - 1 Do
-            Begin
-                Other := Variant.DM_Variations(I);
-                If Other = Nil Then Continue;
-                If Other.DM_UniqueId = UniqueId Then
-                Begin
-                    Found := I;
-                    Break;
-                End;
-            End;
-            If Found >= 0 Then Variant.DM_RemoveComponentVariation(Found);
-        End;
-    End
-    Else
-    Begin
-        If CompVar = Nil Then
-        Begin
-            CompVar := Variant.DM_AddComponentVariation;
-            CompVar.DM_SetUniqueId(UniqueId);
-            CompVar.DM_SetPhysicalDesignator(Desig);
-        End;
-        CompVar.DM_SetVariationKind(Kind);
-        If AltPart <> '' Then CompVar.DM_SetAlternatePart(AltPart);
-        { The alternate's library link. Without one Altium saves the entry
-          as an alternate but loads it back as fitted. Kind 2 is a library
-          named with its extension, as an IntLib or SchLib is. }
-        If (Kind = 2) And (AltLib <> '') Then
-        Begin
-            Link := Nil;
-            Try Link := CompVar.DM_AlternateLibraryLink; Except Link := Nil; End;
-            If Link <> Nil Then
-            Begin
-                Link.DM_SetLibIdentifierKind(2);
-                Link.DM_SetLibraryIdentifier(AltLib);
-                Link.DM_SetSourceLibraryName(AltLib);
-                Link.DM_SetUseLibraryName(True);
-                Link.DM_SetSymbolReference(AltRef);
-                Link.DM_SetDesignItemID(AltRef);
-                If AltFp <> '' Then
-                Begin
-                    Link.DM_SetFootprint(AltFp);
-                    Link.DM_SetIsSameFootprint(False);
-                End
-                Else Link.DM_SetIsSameFootprint(True);
-            End;
-        End;
-    End;
-
-    CompVar := Nil;
-    Try CompVar := Variant.DM_FindComponentVariationByUniqueId(UniqueId); Except End;
-    After := 'none';
-    AltPart := '';
-    LinkJson := '{}';
-    If CompVar <> Nil Then
-    Begin
-        After := VariationKindWord(CompVar.DM_VariationKind);
-        Try AltPart := CompVar.DM_AlternatePart; Except End;
-        If CompVar.DM_VariationKind = 2 Then LinkJson := AltLinkJson(CompVar);
-    End;
-    MarkDocDirtyByPath(Project.DM_ProjectFullPath);
-    Result := BuildSuccessResponse(RequestId, JsonObj(
-        JsonStr('variant', Variant.DM_Description) + ','
-        + JsonStr('designator', Desig) + ','
-        + JsonStr('unique_id', UniqueId) + ','
-        + JsonStr('before', Before) + ','
-        + JsonStr('after', After) + ','
-        + JsonStr('alternate_part', AltPart) + ','
-        + JsonRaw('alternate_link', LinkJson) + ','
-        + JsonBool('applied', ((Kind = -1) And (After = 'none'))
-            Or ((Kind >= 0) And (After = VariationKindWord(Kind))))));
+    Result := '';
+    If (CompVar = Nil) Or (Desig = '') Then Exit;
+    Old := '';
+    Try Old := CompVar.DM_PhysicalDesignator; Except Exit; End;
+    If Old = Desig Then Exit;
+    CompVar.DM_SetPhysicalDesignator(Desig);
+    Result := Old;
 End;
 
 {..............................................................................}
-{ FlatComponentNamed - the compiled project's part with this physical         }
-{ designator, ignoring case. Nil when there is none.                           }
+{ BaseComponentUniqueId - Comp.DM_UniqueId with any '@<Variant>' suffix        }
+{ stripped. When a project variant is active and a part already has an         }
+{ alternate entry, Altium's flattened document appends '@<VariantName>' to     }
+{ DM_UniqueId; variant lookups and writes must use the base unique id so       }
+{ they update the real entry instead of inserting a duplicate.                 }
 {..............................................................................}
-Function FlatComponentNamed(Project : IProject; Desig : String) : IComponent;
+Function BaseComponentUniqueId(RawId : String) : String;
 Var
-    FlatDoc : IDocument;
-    Comp : IComponent;
-    I : Integer;
+    AtPos : Integer;
 Begin
-    Result := Nil;
-    FlatDoc := Nil;
-    Try FlatDoc := Project.DM_DocumentFlattened; Except End;
-    If FlatDoc = Nil Then Exit;
-    For I := 0 To FlatDoc.DM_ComponentCount - 1 Do
+    AtPos := Pos('@', RawId);
+    If AtPos > 0 Then Result := Copy(RawId, 1, AtPos - 1)
+    Else Result := RawId;
+End;
+
+{..............................................................................}
+{ ResolveDbLibPath - resolve a .DbLib path or bare filename to its full path   }
+{ using the project's documents and the installed/available libraries.         }
+{..............................................................................}
+Function ResolveDbLibPath(Project : IProject; LibName : String) : String;
+Var
+    Want, Candidate : String;
+    Doc : IDocument;
+    I, Cnt : Integer;
+Begin
+    Result := '';
+    If LibName = '' Then Exit;
+    If FileExists(LibName) Then
     Begin
-        Comp := Nil;
-        Try Comp := FlatDoc.DM_Components(I); Except End;
-        If Comp = Nil Then Continue;
-        If UpperCase(Comp.DM_PhysicalDesignator) = UpperCase(Desig) Then
+        Result := LibName;
+        Exit;
+    End;
+    Want := UpperCase(ExtractFileName(LibName));
+    If Project <> Nil Then
+    Begin
+        For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
         Begin
-            Result := Comp;
-            Exit;
+            Doc := Nil;
+            Try Doc := Project.DM_LogicalDocuments(I); Except End;
+            If Doc = Nil Then Continue;
+            Candidate := '';
+            Try Candidate := Doc.DM_FullPath; Except End;
+            If (Candidate <> '') And (UpperCase(ExtractFileName(Candidate)) = Want) Then
+            Begin
+                Result := Candidate;
+                Exit;
+            End;
+        End;
+    End;
+    If IntegratedLibraryManager <> Nil Then
+    Begin
+        Cnt := 0;
+        Try Cnt := IntegratedLibraryManager.AvailableLibraryCount; Except Cnt := 0; End;
+        For I := 0 To Cnt - 1 Do
+        Begin
+            Candidate := '';
+            Try Candidate := IntegratedLibraryManager.AvailableLibraryPath(I); Except End;
+            If (Candidate <> '') And (UpperCase(ExtractFileName(Candidate)) = Want) Then
+            Begin
+                Result := Candidate;
+                Exit;
+            End;
+        End;
+        Cnt := 0;
+        Try Cnt := IntegratedLibraryManager.InstalledLibraryCount; Except Cnt := 0; End;
+        For I := 0 To Cnt - 1 Do
+        Begin
+            Candidate := '';
+            Try Candidate := IntegratedLibraryManager.InstalledLibraryPath(I); Except End;
+            If (Candidate <> '') And (UpperCase(ExtractFileName(Candidate)) = Want) Then
+            Begin
+                Result := Candidate;
+                Exit;
+            End;
         End;
     End;
 End;
@@ -5552,6 +5815,282 @@ Begin
 End;
 
 {..............................................................................}
+{ Proj_SetComponentVariation - add, change or remove one part's entry in a    }
+{ project variant: IProjectVariant.DM_AddComponentVariation,                  }
+{ DM_RemoveComponentVariation and the IComponentVariation DM_Set* writers     }
+{ The part is found by its physical designator in the         }
+{ compiled project, and its variation by the part's unique id, the way the    }
+{ not-fitted audit reads them. The entry is read back afterwards.             }
+{ Params: variant (name or description, required), designator (required),    }
+{ kind (fitted | not_fitted | alternate | remove), alternate_part,            }
+{ alternate_library, alternate_db_table, alternate_lib_ref,                   }
+{ alternate_footprint, set_parameters, project_path.                          }
+{..............................................................................}
+Function Proj_SetComponentVariation(Params : String; RequestId : String) : String;
+Var
+    ProjectPath, VarWanted, Desig, KindStr, AltPart, UniqueId, Before, After : String;
+    AltLib, AltDbTable, FullDbLib, AltRef, AltFp, SetParamsStr, LinkJson : String;
+    CompDesig, WasDesig, EmptyStr, Item, PName, PValue : String;
+    Link : IComponentLibraryLink;
+    Workspace : IWorkspace;
+    Project : IProject;
+    Variant, V : IProjectVariant;
+    CompVar, Other : IComponentVariation;
+    PV : IParameterVariation;
+    SetItems : TStringList;
+    FlatDoc : IDocument;
+    Comp : IComponent;
+    I, K, EqPos, Kind, Found : Integer;
+Begin
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    VarWanted := ExtractJsonValue(Params, 'variant');
+    Desig := ExtractJsonValue(Params, 'designator');
+    KindStr := LowerCase(ExtractJsonValue(Params, 'kind'));
+    AltPart := ExtractJsonValue(Params, 'alternate_part');
+    AltLib := ExtractJsonValue(Params, 'alternate_library');
+    AltDbTable := ExtractJsonValue(Params, 'alternate_db_table');
+    AltRef := ExtractJsonValue(Params, 'alternate_lib_ref');
+    AltFp := ExtractJsonValue(Params, 'alternate_footprint');
+    SetParamsStr := ExtractJsonValue(Params, 'set_parameters');
+    If AltRef = '' Then AltRef := AltPart;
+    If (VarWanted = '') Or (Desig = '') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'variant and designator are required');
+        Exit;
+    End;
+    If KindStr = 'fitted' Then Kind := 0
+    Else If KindStr = 'not_fitted' Then Kind := 1
+    Else If KindStr = 'alternate' Then Kind := 2
+    Else If KindStr = 'remove' Then Kind := -1
+    Else
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_VALUE',
+            'kind is fitted, not_fitted, alternate or remove');
+        Exit;
+    End;
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace'); Exit; End;
+    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
+    Else Project := Workspace.DM_FocusedProject;
+    If Project = Nil Then Begin Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found'); Exit; End;
+    SmartCompile(Project);
+
+    FullDbLib := '';
+    If (Kind = 2) And (AltDbTable <> '') Then
+    Begin
+        If AltLib = '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MISSING_PARAM',
+                'alternate_db_table requires alternate_library');
+            Exit;
+        End;
+        FullDbLib := ResolveDbLibPath(Project, AltLib);
+        If FullDbLib = '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'DBLIB_NOT_FOUND',
+                'Database library not found in project or installed libraries: ' + AltLib);
+            Exit;
+        End;
+    End;
+
+    Variant := Nil;
+    For I := 0 To Project.DM_ProjectVariantCount - 1 Do
+    Begin
+        V := Project.DM_ProjectVariants(I);
+        If V = Nil Then Continue;
+        If (UpperCase(V.DM_Name) = UpperCase(VarWanted))
+            Or (UpperCase(V.DM_Description) = UpperCase(VarWanted)) Then
+        Begin
+            Variant := V;
+            Break;
+        End;
+    End;
+    If Variant = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_VARIANT', 'No variant named ' + VarWanted);
+        Exit;
+    End;
+
+    UniqueId := '';
+    CompDesig := '';
+    WasDesig := '';
+    FlatDoc := Nil;
+    Try FlatDoc := Project.DM_DocumentFlattened; Except End;
+    If FlatDoc <> Nil Then
+    Begin
+        For I := 0 To FlatDoc.DM_ComponentCount - 1 Do
+        Begin
+            Comp := Nil;
+            Try Comp := FlatDoc.DM_Components(I); Except End;
+            If Comp = Nil Then Continue;
+            If UpperCase(Comp.DM_PhysicalDesignator) = UpperCase(Desig) Then
+            Begin
+                UniqueId := BaseComponentUniqueId(Comp.DM_UniqueId);
+                CompDesig := Comp.DM_PhysicalDesignator;
+                Break;
+            End;
+        End;
+    End;
+    If UniqueId = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_COMPONENT',
+            'No part ' + Desig + ' in the compiled project');
+        Exit;
+    End;
+
+    CompVar := Nil;
+    Try CompVar := Variant.DM_FindComponentVariationByUniqueId(UniqueId); Except End;
+    Before := 'none';
+    If CompVar <> Nil Then Before := VariationKindWord(CompVar.DM_VariationKind);
+
+    If Kind = -1 Then
+    Begin
+        If CompVar <> Nil Then
+        Begin
+            Found := -1;
+            For I := 0 To Variant.DM_VariationCount - 1 Do
+            Begin
+                Other := Variant.DM_Variations(I);
+                If Other = Nil Then Continue;
+                If Other.DM_UniqueId = UniqueId Then
+                Begin
+                    Found := I;
+                    Break;
+                End;
+            End;
+            If Found >= 0 Then Variant.DM_RemoveComponentVariation(Found);
+        End;
+    End
+    Else
+    Begin
+        If CompVar = Nil Then
+        Begin
+            CompVar := Variant.DM_AddComponentVariation;
+            CompVar.DM_SetUniqueId(UniqueId);
+            CompVar.DM_SetPhysicalDesignator(CompDesig);
+        End
+        Else WasDesig := RefreshVariationDesignator(CompVar, CompDesig);
+        CompVar.DM_SetVariationKind(Kind);
+        If AltPart <> '' Then CompVar.DM_SetAlternatePart(AltPart);
+        { The alternate's library link. Without one Altium saves the entry
+          as an alternate but loads it back as fitted. Kind 2 is a file
+          library (IntLib/SchLib); kind 3 is a database library (DbLib)
+          whose identifier is '<FullDbLibPath>/<TableName>'. }
+        If (Kind = 2) And (AltLib <> '') Then
+        Begin
+            Link := Nil;
+            Try Link := CompVar.DM_AlternateLibraryLink; Except Link := Nil; End;
+            If Link <> Nil Then
+            Begin
+                If AltDbTable <> '' Then
+                Begin
+                    EmptyStr := '';
+                    Link.DM_SetLibIdentifierKind(3);
+                    Link.DM_SetLibraryIdentifier(FullDbLib + '/' + AltDbTable);
+                    Link.DM_SetSourceLibraryName(ExtractFileName(FullDbLib));
+                    Link.DM_SetDatabaseTableName(AltDbTable);
+                    Link.DM_SetUseLibraryName(False);
+                    Link.DM_SetUseDBTableName(False);
+                    Link.DM_SetSymbolReference(EmptyStr);
+                    Link.DM_SetDesignItemID(AltRef);
+                End
+                Else
+                Begin
+                    Link.DM_SetLibIdentifierKind(2);
+                    Link.DM_SetLibraryIdentifier(AltLib);
+                    Link.DM_SetSourceLibraryName(AltLib);
+                    Link.DM_SetUseLibraryName(True);
+                    Link.DM_SetSymbolReference(AltRef);
+                    Link.DM_SetDesignItemID(AltRef);
+                End;
+                If AltFp <> '' Then
+                Begin
+                    Link.DM_SetFootprint(AltFp);
+                    Link.DM_SetIsSameFootprint(False);
+                End
+                Else Link.DM_SetIsSameFootprint(True);
+            End;
+        End;
+        If (Kind = 2) And (SetParamsStr <> '') Then
+        Begin
+            SetItems := TStringList.Create;
+            Try
+                SplitTildes(SetParamsStr, SetItems);
+                For I := 0 To SetItems.Count - 1 Do
+                Begin
+                    Item := SetItems[I];
+                    EqPos := Pos('=', Item);
+                    If EqPos < 2 Then Continue;
+                    PName := Copy(Item, 1, EqPos - 1);
+                    PValue := Copy(Item, EqPos + 1, Length(Item));
+                    K := ParamVariationIndex(CompVar, PName);
+                    If K >= 0 Then PV := CompVar.DM_Variations(K)
+                    Else
+                    Begin
+                        PV := CompVar.DM_AddParameterVariation;
+                        PV.DM_SetParameterName(PName);
+                    End;
+                    PV.DM_SetVariedValue(PValue);
+                End;
+            Finally
+                SetItems.Free;
+            End;
+        End;
+    End;
+
+    CompVar := Nil;
+    Try CompVar := Variant.DM_FindComponentVariationByUniqueId(UniqueId); Except End;
+    After := 'none';
+    AltPart := '';
+    LinkJson := '{}';
+    If CompVar <> Nil Then
+    Begin
+        After := VariationKindWord(CompVar.DM_VariationKind);
+        Try AltPart := CompVar.DM_AlternatePart; Except End;
+        If CompVar.DM_VariationKind = 2 Then LinkJson := AltLinkJson(CompVar);
+    End;
+    MarkDocDirtyByPath(Project.DM_ProjectFullPath);
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('variant', Variant.DM_Description) + ','
+        + JsonStr('designator', CompDesig) + ','
+        + JsonStr('unique_id', UniqueId) + ','
+        + JsonStr('designator_was', WasDesig) + ','
+        + JsonStr('before', Before) + ','
+        + JsonStr('after', After) + ','
+        + JsonStr('alternate_part', AltPart) + ','
+        + JsonRaw('alternate_link', LinkJson) + ','
+        + JsonBool('applied', ((Kind = -1) And (After = 'none'))
+            Or ((Kind >= 0) And (After = VariationKindWord(Kind))))));
+End;
+
+{..............................................................................}
+{ FlatComponentNamed - the compiled project's part with this physical         }
+{ designator, ignoring case. Nil when there is none.                           }
+{..............................................................................}
+Function FlatComponentNamed(Project : IProject; Desig : String) : IComponent;
+Var
+    FlatDoc : IDocument;
+    Comp : IComponent;
+    I : Integer;
+Begin
+    Result := Nil;
+    FlatDoc := Nil;
+    Try FlatDoc := Project.DM_DocumentFlattened; Except End;
+    If FlatDoc = Nil Then Exit;
+    For I := 0 To FlatDoc.DM_ComponentCount - 1 Do
+    Begin
+        Comp := Nil;
+        Try Comp := FlatDoc.DM_Components(I); Except End;
+        If Comp = Nil Then Continue;
+        If UpperCase(Comp.DM_PhysicalDesignator) = UpperCase(Desig) Then
+        Begin
+            Result := Comp;
+            Exit;
+        End;
+    End;
+End;
+
+{..............................................................................}
 { ParamVariationsJson - a variation's parameter variations as a JSON array.  }
 {..............................................................................}
 Function ParamVariationsJson(CompVar : IComponentVariation) : String;
@@ -5583,10 +6122,12 @@ Function FindVariationFor(Variant : IProjectVariant; Comp : IComponent) : ICompo
 Var
     I : Integer;
     CV : IComponentVariation;
+    BaseId : String;
 Begin
     Result := Nil;
     CV := Nil;
-    Try CV := Variant.DM_FindComponentVariationByUniqueId(Comp.DM_UniqueId); Except CV := Nil; End;
+    BaseId := BaseComponentUniqueId(Comp.DM_UniqueId);
+    Try CV := Variant.DM_FindComponentVariationByUniqueId(BaseId); Except CV := Nil; End;
     If CV <> Nil Then
     Begin
         Result := CV;
@@ -5697,7 +6238,7 @@ End;
 Function Proj_SetParameterVariation(Params : String; RequestId : String) : String;
 Var
     ProjectPath, VarWanted, Desig, SetStr, ClearStr, Item, PName, PValue : String;
-    Unknown, Missed, Response : String;
+    Unknown, Missed, Response, WasDesig : String;
     Workspace : IWorkspace;
     Project : IProject;
     Variant : IProjectVariant;
@@ -5749,6 +6290,12 @@ Begin
         Exit;
     End;
 
+    { Only an entry found by the part's own unique id is the part's: one    }
+    { found by designator text may be the entry of a part renamed away.    }
+    WasDesig := '';
+    If (CompVar <> Nil) And (CompVar.DM_UniqueId = BaseComponentUniqueId(Comp.DM_UniqueId)) Then
+        WasDesig := RefreshVariationDesignator(CompVar, Comp.DM_PhysicalDesignator);
+
     SetItems := TStringList.Create;
     ClearItems := TStringList.Create;
     Known := TStringList.Create;
@@ -5773,7 +6320,7 @@ Begin
         If (CompVar = Nil) And (SetItems.Count > 0) Then
         Begin
             CompVar := Variant.DM_AddComponentVariation;
-            CompVar.DM_SetUniqueId(Comp.DM_UniqueId);
+            CompVar.DM_SetUniqueId(BaseComponentUniqueId(Comp.DM_UniqueId));
             CompVar.DM_SetPhysicalDesignator(Comp.DM_PhysicalDesignator);
             CompVar.DM_SetVariationKind(0);
             Created := True;
@@ -5854,6 +6401,7 @@ Begin
         JsonStr('variant', VariantLabel(Variant)) + ','
         + JsonStr('designator', Comp.DM_PhysicalDesignator) + ','
         + JsonStr('unique_id', Comp.DM_UniqueId) + ','
+        + JsonStr('designator_was', WasDesig) + ','
         + JsonBool('entry_created', Created) + ','
         + JsonRaw('parameters', ParamVariationsJson(CompVar)) + ','
         + JsonRaw('not_on_part', '[' + Unknown + ']') + ','
@@ -8984,7 +9532,13 @@ Begin
     NeedsCompile := False;
     Try NeedsCompile := Project.DM_NeedsCompile; Except End;
     Violations := -1;
-    Try Violations := Project.DM_ExistingViolationCount; Except End;
+    { AD 25.7 and AD 26.1.1.7 do not declare DM_ExistingViolationCount, and   }
+    { an undeclared member stops the script past any Try, so check the full   }
+    { major/minor version first (confirmed present from AD 26.11 on).         }
+    If AltiumVersionCode(0) >= 2611 Then
+    Begin
+        Try Violations := Project.DM_ExistingViolationCount; Except End;
+    End;
 
     Result := BuildSuccessResponse(RequestId,
         '{"compile_age_ms":' + IntToStr(AgeMs) + ','
@@ -9395,6 +9949,155 @@ Begin
         + ',"note":"' + EscapeJsonString(Note) + '"}');
 End;
 
+{..............................................................................}
+{ The connections of a multi-board design (.PrjMbd): its multi-board           }
+{ schematic's connectors and the nets that join their pins, and the board     }
+{ projects it is built from. Read through Altium's compiled model only; the   }
+{ boards' own nets are read per board project by the caller.                 }
+{ Params: project_path (else the focused project)                            }
+{..............................................................................}
+
+Function Proj_MultiboardConnections(Params : String; RequestId : String) : String;
+Var
+    ProjectPath, Kind, CompsJson, NetsJson, BoardsJson, DocsJson, PinsJson, Sep : String;
+    Workspace : IWorkspace;
+    Project : IProject;
+    Doc : IDocument;
+    Comp : IComponent;
+    Net : INet;
+    Pin : INetItem;
+    I, J, K, SdDocs : Integer;
+Begin
+    ProjectPath := ExtractJsonValue(Params, 'project_path');
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace');
+        Exit;
+    End;
+    If ProjectPath <> '' Then Project := FindProjectByPath(Workspace, ProjectPath)
+    Else Project := Workspace.DM_FocusedProject;
+    If Project = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT',
+            'No open project ' + ProjectPath + '; open it with proj_open first');
+        Exit;
+    End;
+    SmartCompile(Project);
+
+    CompsJson := '';
+    NetsJson := '';
+    BoardsJson := '';
+    DocsJson := '';
+    SdDocs := 0;
+    For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+    Begin
+        Doc := Project.DM_LogicalDocuments(I);
+        If Doc = Nil Then Continue;
+        Kind := Doc.DM_DocumentKind;
+        If Kind = 'PcbProject' Then
+        Begin
+            If BoardsJson <> '' Then BoardsJson := BoardsJson + ',';
+            BoardsJson := BoardsJson + '"' + EscapeJsonString(Doc.DM_FullPath) + '"';
+            Continue;
+        End;
+        If Kind <> 'SdDoc' Then Continue;
+        Inc(SdDocs);
+        If DocsJson <> '' Then DocsJson := DocsJson + ',';
+        DocsJson := DocsJson + '"' + EscapeJsonString(Doc.DM_FullPath) + '"';
+        For J := 0 To Doc.DM_ComponentCount - 1 Do
+        Begin
+            Comp := Doc.DM_Components(J);
+            If Comp = Nil Then Continue;
+            If CompsJson <> '' Then CompsJson := CompsJson + ',';
+            CompsJson := CompsJson + '{' + JsonStr('designator', Comp.DM_PhysicalDesignator)
+                + ',' + JsonStr('comment', Comp.DM_Comment)
+                + ',' + JsonStr('unique_id', Comp.DM_UniqueId)
+                + ',' + JsonInt('pin_count', Comp.DM_PinCount) + ',"parameters":{';
+            Sep := '';
+            For K := 0 To Comp.DM_ParameterCount - 1 Do
+            Begin
+                CompsJson := CompsJson + Sep + '"' + EscapeJsonString(Comp.DM_Parameters(K).DM_Name)
+                    + '":"' + EscapeJsonString(Comp.DM_Parameters(K).DM_Value) + '"';
+                Sep := ',';
+            End;
+            CompsJson := CompsJson + '}}';
+        End;
+        For J := 0 To Doc.DM_NetCount - 1 Do
+        Begin
+            Net := Doc.DM_Nets(J);
+            If Net = Nil Then Continue;
+            PinsJson := '';
+            For K := 0 To Net.DM_PinCount - 1 Do
+            Begin
+                Pin := Net.DM_Pins(K);
+                If Pin = Nil Then Continue;
+                If PinsJson <> '' Then PinsJson := PinsJson + ',';
+                PinsJson := PinsJson + '[' + '"' + EscapeJsonString(Pin.DM_LogicalPartDesignator)
+                    + '","' + EscapeJsonString(Pin.DM_PinNumber)
+                    + '","' + EscapeJsonString(Pin.DM_PinName)
+                    + '","' + EscapeJsonString(Pin.DM_PartUniqueId) + '"]';
+            End;
+            If NetsJson <> '' Then NetsJson := NetsJson + ',';
+            NetsJson := NetsJson + '{' + JsonStr('name', Net.DM_NetName)
+                + ',"pins":[' + PinsJson + ']}';
+        End;
+    End;
+
+    Result := BuildSuccessResponse(RequestId, '{'
+        + JsonStr('project', Project.DM_ProjectFullPath)
+        + ',' + JsonStr('kind', Project.DM_ObjectKindString)
+        + ',"documents":[' + DocsJson + ']'
+        + ',"boards":[' + BoardsJson + ']'
+        + ',"components":[' + CompsJson + ']'
+        + ',"nets":[' + NetsJson + ']'
+        + ',"pin_fields":["designator","pin","name","part_unique_id"]}');
+End;
+
+{..............................................................................}
+{ Export the multi-board assembly in front to STEP or Parasolid with Altium's }
+{ own exporter, the route its Export menu takes. With a file name given it    }
+{ writes there and shows no dialog (measured on AD 26.12).                   }
+{ Params: output_path, format ('step' or 'xt')                                }
+{..............................................................................}
+
+Function Proj_ExportMultiboard(Params : String; RequestId : String) : String;
+Var
+    OutputPath, Format, Kind : String;
+    View : IServerDocumentView;
+Begin
+    OutputPath := ExtractJsonValue(Params, 'output_path');
+    Format := LowerCase(ExtractJsonValue(Params, 'format'));
+    If OutputPath = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAMS', 'output_path is required');
+        Exit;
+    End;
+    If (Format <> 'step') And (Format <> 'xt') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_PARAM', 'format is step or xt');
+        Exit;
+    End;
+    Kind := '';
+    View := Client.GetCurrentView;
+    If View <> Nil Then
+        If View.OwnerDocument <> Nil Then Kind := View.OwnerDocument.Kind;
+    If Not SameText(Kind, 'MultiBoardAssembly') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_AN_ASSEMBLY',
+            'The document in front is not a multi-board assembly (' + Kind + '); nothing was exported');
+        Exit;
+    End;
+    ResetParameters;
+    If Format = 'step' Then AddStringParameter('Action', 'ExportToSTEP')
+    Else AddStringParameter('Action', 'ExportToXT');
+    AddStringParameter('FileName', OutputPath);
+    RunProcess('MultiBoardAssembly:ExportPart');
+    Result := BuildSuccessResponse(RequestId, '{' + JsonStr('output_path', OutputPath)
+        + ',' + JsonStr('format', Format)
+        + ',' + JsonStr('document', View.OwnerDocument.FileName) + '}');
+End;
+
 Function HandleProjectCommand(Action : String; Params : String; RequestId : String) : String;
 Begin
     Case Action Of
@@ -9415,6 +10118,8 @@ Begin
         'compile':           Result := Proj_Compile(Params, RequestId);
         'get_focused':       Result := Proj_GetFocused(RequestId);
         'get_nets':          Result := Proj_GetNets(Params, RequestId);
+        'multiboard_connections': Result := Proj_MultiboardConnections(Params, RequestId);
+        'export_multiboard': Result := Proj_ExportMultiboard(Params, RequestId);
         'get_bom':           Result := Proj_GetBOM(Params, RequestId);
         'get_component_info': Result := Proj_GetComponentInfo(Params, RequestId);
         'get_component_info_batch': Result := Proj_GetComponentInfoBatch(Params, RequestId);
@@ -9441,6 +10146,7 @@ Begin
         'step_options':      Result := Proj_StepOptions(Params, RequestId);
         'get_channels':      Result := Proj_GetChannels(Params, RequestId);
         'get_hierarchy':     Result := Proj_GetHierarchy(Params, RequestId);
+        'get_physical_designators': Result := Proj_GetPhysicalDesignators(Params, RequestId);
         'component_models':  Result := Proj_ComponentModels(Params, RequestId);
         'library_lookup':    Result := Proj_LibraryLookup(Params, RequestId);
         'output_panel':      Result := Proj_OutputPanel(Params, RequestId);

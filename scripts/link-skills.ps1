@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 <#
 .SYNOPSIS
   Link the generic and the client skills into one design workspace.
@@ -53,4 +54,8 @@ foreach ($name in $wanted.Keys) {
 Get-ChildItem -Force $target | Where-Object { $_.LinkType -eq 'Junction' -and -not $wanted.Contains($_.Name) } |
     ForEach-Object { $_.Delete(); "removed $($_.Name) (source gone)" }
 
+# The rule gate's Stop hook: a session cannot hand over library items that
+# were edited and not checked against the rules (src/eda_agent/rules_gate.py).
+& eda-agent skills install-hooks --workspace $ws
+if ($LASTEXITCODE) { $failed++ }
 if ($failed) { exit 1 }

@@ -215,6 +215,19 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "the nearest `.eda` folder above the current directory",
            "Design workspace (or its `.eda` folder) that `part_fetch_docs` "
            "keeps documents in when no workspace is passed."),
+    EnvVar("EDA_AGENT_DESIGN_WORKSPACE", "Parts, libraries and datasheets",
+           "`EDA_AGENT_DOCS_ROOT`, else the nearest folder with `.eda-agent` or "
+           "`.eda` above the current directory",
+           "Design workspace whose client rules the library rule gate "
+           "(`lib_get_rules`) loads and whose `.eda/rules-gate.json` it keeps."),
+    EnvVar("EDA_AGENT_RULE_GATE", "Parts, libraries and datasheets",
+           "on",
+           "`off` only in the test suite. The gate refuses library edits until "
+           "the rules are loaded; people never switch it off."),
+    EnvVar("EDA_AGENT_SKILLS_DIR", "Parts, libraries and datasheets",
+           "this checkout's `skills` folder",
+           "Folder of the generic skills (`SKILL.md`, `rules.yaml`, "
+           "`categories.yaml`) that `eda-agent skills` reads."),
     EnvVar("EDA_AGENT_BROWSER_PROFILE", "Parts, libraries and datasheets",
            "`<workspace>/.eda/browser-profile`",
            "Profile folder of the browser `part_fetch_docs` opens for sites "
@@ -314,7 +327,14 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar("EDA_AGENT_EASYEDA_VERIFIED", "KiCad and EasyEDA Pro",
            "next to the extension build",
            "The file that records which EasyEDA tools were verified live."),
+    EnvVar("EDA_AGENT_DBLIB_DIRECT", "Parts, libraries and datasheets", "1",
+           "`0` sends every DbLib search and record lookup to Altium instead "
+           "of reading the database directly from Python over ADO (Windows)."),
     # ---- Updates and development ----------------------------------------
+    EnvVar("EDA_AGENT_SCRIPTS_DIR", "Updates and development",
+           "the folder Altium loads the scripts from",
+           "The one folder `install-scripts` and `update` deploy the Altium "
+           "scripts to, in place of every folder Altium registers."),
     EnvVar("EDA_AGENT_UPDATE_CHECK", "Updates and development", "1",
            "`0` stops the hourly background check for new commits from "
            "reaching the network."),

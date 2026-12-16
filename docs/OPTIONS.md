@@ -96,12 +96,16 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 | `EDA_AGENT_CACHE_DIR` | `%LOCALAPPDATA%\eda-agent\parts-cache` | Where provider indexes and cached datasheets are kept. |
 | `EDA_AGENT_DATASHEET_HOSTS` | none (deny by default) | Comma-separated hosts `part_cache_datasheet` may download from. |
 | `EDA_AGENT_DOCS_ROOT` | the nearest `.eda` folder above the current directory | Design workspace (or its `.eda` folder) that `part_fetch_docs` keeps documents in when no workspace is passed. |
+| `EDA_AGENT_DESIGN_WORKSPACE` | `EDA_AGENT_DOCS_ROOT`, else the nearest folder with `.eda-agent` or `.eda` above the current directory | Design workspace whose client rules the library rule gate (`lib_get_rules`) loads and whose `.eda/rules-gate.json` it keeps. |
+| `EDA_AGENT_RULE_GATE` | on | `off` only in the test suite. The gate refuses library edits until the rules are loaded; people never switch it off. |
+| `EDA_AGENT_SKILLS_DIR` | this checkout's `skills` folder | Folder of the generic skills (`SKILL.md`, `rules.yaml`, `categories.yaml`) that `eda-agent skills` reads. |
 | `EDA_AGENT_BROWSER_PROFILE` | `<workspace>/.eda/browser-profile` | Profile folder of the browser `part_fetch_docs` opens for sites that refuse plain HTTP. Never the person's own profile. |
 | `EDA_AGENT_BROWSER` | Edge, then Chrome or Chromium on PATH | Browser executable `part_fetch_docs` drives. |
 | `EDA_AGENT_ALTIUM_LIBRARIES` | `%PUBLIC%\Documents\Altium\Library` and the Library and Projects folders under `%USERPROFILE%\Documents\Altium` | Folders the `altium_local` provider searches, separated by `;` on Windows. |
 | `EDA_AGENT_KICAD_SYMBOL_DIR` | `KICAD_SYMBOL_DIR`, then the KiCad install | KiCad symbol libraries for the `kicad_local` provider. |
 | `EDA_AGENT_KICAD_FOOTPRINT_DIR` | `KICAD_FOOTPRINT_DIR`, then the KiCad install | KiCad footprint libraries for the `kicad_local` provider. |
 | `EDA_AGENT_KICAD_3DMODEL_DIR` | `KICAD_3DMODEL_DIR`, then the KiCad install | KiCad 3D models for the `kicad_local` provider. |
+| `EDA_AGENT_DBLIB_DIRECT` | 1 | `0` sends every DbLib search and record lookup to Altium instead of reading the database directly from Python over ADO (Windows). |
 | `KICAD_SYMBOL_DIR` | KiCad's own | KiCad's standard variable, used when the `EDA_AGENT_` one is unset. |
 | `KICAD_FOOTPRINT_DIR` | KiCad's own | KiCad's standard variable, used when the `EDA_AGENT_` one is unset. |
 | `KICAD_3DMODEL_DIR` | KiCad's own | KiCad's standard variable, used when the `EDA_AGENT_` one is unset. |
@@ -148,6 +152,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 
 | Variable | Default | What it does |
 |---|---|---|
+| `EDA_AGENT_SCRIPTS_DIR` | the folder Altium loads the scripts from | The one folder `install-scripts` and `update` deploy the Altium scripts to, in place of every folder Altium registers. |
 | `EDA_AGENT_UPDATE_CHECK` | 1 | `0` stops the hourly background check for new commits from reaching the network. |
 | `EDA_AGENT_ASSUME_YES` | off | `1` answers yes to overwrite prompts in the CLI, like `--force`. |
 | `EDA_AGENT_RELOAD` | off | `1` runs the server behind a reloading proxy, so Python edits take effect without reconnecting the client. |
@@ -864,6 +869,24 @@ Download a part's datasheet, package drawing, app notes and STEP model from its 
 | `--browser` | `auto`, `always`, `never` | When to use a real browser. |
 | `--browser-mode` | `offscreen`, `visible`, `headless` | How the browser window is shown. |
 | `--json` | switch | Print the full result as JSON. |
+
+### Skills and rules
+
+#### `eda-agent skills`
+
+List skills, query their structured rules, validate and render them
+
+| Argument | Takes | What it does |
+|---|---|---|
+| `action` | `list`, `rules`, `check`, `render`, `categories`, `stop-check`, `install-hooks`, `gate-status` | list: skills and their metadata; rules: query rules; check: validate; render: write RULES.md from rules.yaml; categories: the vocabulary; stop-check: the Claude Code Stop hook (reads its JSON on stdin); install-hooks: add that hook to the workspace's .claude/settings.json; gate-status: what is edited and not verified. |
+| `--workspace` | `WORKSPACE` | Design workspace whose client skills are added. |
+| `--category` | `CATEGORY` | Only this category. |
+| `--applies-to` | `APPLIES_TO` | Only rules for this object (symbol, footprint, ...). |
+| `--severity` | `SEVERITY` | must, should or info (should includes must). |
+| `--tag` | `TAG` | Only rules with this tag. |
+| `--backend` | `altium`, `kicad`, `easyeda`, `both` | Only rules for this backend. |
+| `--text` | `TEXT` | Substring search in rules. |
+| `--json` | switch | Print as JSON. |
 
 ### Altium 365
 

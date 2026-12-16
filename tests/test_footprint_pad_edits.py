@@ -76,9 +76,9 @@ def test_a_pad_delete_names_its_designator_and_nothing_else(monkeypatch):
     assert "If Prim.ObjectId = ePadObject Then" in picked
     assert "Result := UpperCase(Name) = UpperCase(PadName);" in picked
     count = _routine("CountFootprintMatches")
-    assert "FootprintPrimPicked(Prim, IdentStr, PadName)" in count
+    assert "FootprintPrimPicked(Prim, IdentStr, PadName, TextStr)" in count
     delete = _routine("Lib_DeleteFootprintPrimitives")
-    assert delete.count("FootprintPrimPicked(Prim, IdentStr, PadName)") == 1
+    assert delete.count("FootprintPrimPicked(Prim, IdentStr, PadName, TextStr)") == 1
     assert "IncludePads := True;" in delete and "If ObjTypeStr = '' Then ObjTypeStr := 'pad';" in delete
     tools, bridge = _tools(monkeypatch)
     asyncio.run(tools["lib_delete_footprint_primitives"](

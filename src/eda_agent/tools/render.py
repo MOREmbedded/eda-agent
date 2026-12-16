@@ -38,6 +38,27 @@ from ..render import (
 from ..render.bom_html import render_bom_html
 
 
+def _absolute_step_positions(positions, info):
+    """Translate STEP XY from the user's origin into board coordinates.
+
+    Board origins are in mils, while STEP vertices are in millimetres.
+    Leave the source mesh in its export frame for subsequent renders.
+    """
+    import math
+
+    x = float(info.get("origin_x") or 0)
+    y = float(info.get("origin_y") or 0)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise ValueError("non-finite PCB origin")
+    if not (x or y):
+        return positions
+    translated = positions.copy()
+    from ..units import MM_PER_MIL
+    translated[:, 0] += x * MM_PER_MIL
+    translated[:, 1] += y * MM_PER_MIL
+    return translated
+
+
 def _renders_dir() -> Path:
     """Transient render-output directory, kept OUT of the workspace root so
     renders don't pile up in (any) user's folder. Created on demand."""
@@ -75,6 +96,18 @@ BACKDROP_CHOICES = {
     "transparent": "no background, for placing the board on a page",
     "#rrggbb": "a flat colour of the user's choosing",
 }
+
+
+def model_report(parts, designators: list, notes: list[str]) -> dict:
+    """Which parts have no 3D model or a placeholder one. With no parts mesh
+    the parts' STEP was not read, so the check did not run: that is said,
+    rather than every part being listed as having no model."""
+    if parts is None:
+        return {"checked": False, "parts_without_a_model": None,
+                "placeholder_models": None,
+                "reason": "; ".join(notes) or "the parts' STEP was not read"}
+    from .. import render3d
+    return {"checked": True, **render3d.parts.model_findings(parts, designators)}
 
 
 def register_render_tools(mcp):
@@ -264,6 +297,8 @@ def register_render_tools(mcp):
         backdrop_width_mm: float = 300.0,
         show_components: bool = True,
         depth_of_field: float = 0.15,
+        silk_text: bool = True,
+        scene_out: str = "",
     ) -> dict[str, Any]:
         """A photographic picture of the active board, raytraced: solder
         mask over raised copper, finish, silkscreen, drills, edges, the
@@ -302,6 +337,10 @@ def register_render_tools(mcp):
                 surface, seen from above.
             backdrop_width_mm: How wide the area in that photo is, so it
                 is laid at its real size.
+            silk_text: Set False to hide overlay lettering on both faces
+                while keeping silkscreen lines, arcs and outlines.
+            scene_out: Optional .npz file for the board and fitted parts,
+                without the backdrop. See docs/render-scene.md.
             show_components: Draw the fitted parts and their solder.
             depth_of_field: 0 all sharp; 0.15 (default) as a phone
                 camera sees a board, and up to 2 blur what
@@ -342,11 +381,21 @@ def register_render_tools(mcp):
             render3d.engine.background_settings(background, backdrop_width_mm)
         except ValueError as e:
             return {"ok": False, "reason": str(e)}
+        target = Path(output_path) if output_path else _renders_dir() / f"board_{view}.png"
+        if scene_out:
+            archive = Path(scene_out)
+            if archive.suffix.lower() != ".npz":
+                return {"ok": False, "reason": "scene_out must end in .npz"}
+            if archive.resolve() == target.resolve():
+                return {"ok": False, "reason": "scene_out and output_path must differ"}
         started = time.monotonic()
         bridge = get_bridge()
         geometry = await bridge.send_command_async("generic.get_pcb_geometry", {}, timeout=180.0)
         if not isinstance(geometry, dict) or not geometry.get("outline"):
             return {"ok": False, "reason": "the active board gave no outline"}
+        if not silk_text:
+            # Only overlay text is consumed by the 3D texture builder.
+            geometry = {**geometry, "texts": []}
         from ..bridge.stackup import layer_stackup
         stackup = await layer_stackup(bridge, timeout=60.0)
         polygons = await bridge.send_command_async("pcb.get_polygons", {}, timeout=60.0)
@@ -357,42 +406,58 @@ def register_render_tools(mcp):
                     "pcb.pour_copper", {"index": str(p["index"])}, timeout=120.0))
         notes: list[str] = []
         step_path: Optional[Path] = None
+        origin_info = {}
         if show_components:
             step_path, why = await _export_parts(bridge)
             if why:
                 notes.append(why)
+            if step_path is not None:
+                from ..bridge.exceptions import AltiumError
+
+                try:
+                    origin_info = await bridge.send_command_async(
+                        "generic.get_document_info", {}, timeout=60.0) or {}
+                except AltiumError:
+                    origin_info = {}
+                if not {"origin_x", "origin_y"}.issubset(origin_info):
+                    notes.append("Incomplete board origin: missing offsets default to zero.")
 
         def work():
             parts = None
             if step_path is not None:
                 parts = render3d.parts.load(str(step_path))
+                try:
+                    parts.positions = _absolute_step_positions(parts.positions, origin_info)
+                except (TypeError, ValueError, OverflowError):
+                    notes.append("Invalid board origin: showing STEP positions without offsets.")
                 _prune_part_caches(step_path)
             scene = render3d.build(geometry, stackup, pours, look,
-                                   soldered=parts.designators if parts else ())
+                                   soldered=parts.designators if parts else (), parts=parts)
             scene.parts = parts
             img, info = render3d.render(
                 scene, render3d.view_for(view, azimuth, elevation, zoom, depth_of_field),
-                width, height, quality, background, backdrop_width_mm=backdrop_width_mm)
+                width, height, quality, background, backdrop_width_mm=backdrop_width_mm,
+                scene_out=scene_out)
             return scene, img, info
 
         try:
             scene, img, info = await asyncio.to_thread(work)
-        except (RuntimeError, ValueError) as e:
+        except (RuntimeError, ValueError, OSError) as e:
             return {"ok": False, "reason": str(e)}
-        target = Path(output_path) if output_path else _renders_dir() / f"board_{view}.png"
         target.parent.mkdir(parents=True, exist_ok=True)
         img.save(target)
         return {
             "ok": True, "path": str(target), **info,
+            **({"scene_out": scene_out} if scene_out else {}),
             "seconds": round(time.monotonic() - started, 1),
             "board_mm": [round(v, 2) for v in scene.size_mm],
             "thickness_mm": round(scene.thickness_mm, 3),
             "parts": len(scene.parts.designators) if scene.parts is not None else 0,
             "notes": notes + scene.notes + ([info["note"]] if info.get("note") else []),
             "realism_checks": REALISM_CHECKS,
-            "models": render3d.parts.model_findings(
-                scene.parts, [c.get("des") for c in geometry.get("components") or []])
-            if show_components else {},
+            "models": model_report(
+                scene.parts, [c.get("des") for c in geometry.get("components") or []],
+                notes) if show_components else {},
             "next_step": (f"Read {target} and judge it against realism_checks as a photo "
                           "of the assembled board. Propose what would make it more real: "
                           "render options, and better 3D models for the parts in models. "

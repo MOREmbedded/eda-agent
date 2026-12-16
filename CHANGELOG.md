@@ -16,6 +16,38 @@ maturity classification for every tool.
 
 ### Added
 
+- **Name and Description for API-made library items.** `desCreateSymbol` /
+  `desCreateFootprint` cannot carry an item's Comment (Explorer's Name) or
+  Description, so `altium365_create_draft_from_file` now sends them right
+  after through `desUpdateSymbol` / `desUpdateFootprint`, and
+  `altium365_set_item_text` sets them on an item made earlier. UNVERIFIED
+  live: the update may add a revision.
+- **Pinouts from machine-readable sources.** `part_get_pinout` gives a
+  part's pin list from ST's open pin data for STM32 MPNs (cached), or from
+  an AMD/Xilinx package file, a BSDL file, a CubeMX XML or a CSV, instead
+  of a datasheet table.
+- **One-call finishing recipes.** `lib_finish_footprint` copies the
+  pin-1 assembly triangle and circle, the silk pin-1 dot and the
+  `.Designator` style from a reviewed reference footprint onto a new one
+  (placed at its own pin-1 corner, mirrored where needed, the dot refused
+  near copper), and `lib_finish_symbol` fills empty pin descriptions and
+  functions from a pin table and sets the pin colour; both re-run the
+  library gate and never save. `lib_add_footprint_text` gains
+  `single_line` (a justified String rather than a Frame) and
+  `lib_delete_footprint_primitives` gains `text` (delete only the texts
+  with that string). UNVERIFIED live: whether Altium keeps a String's
+  centre justification with Location reading 0, 0.
+- **One gate for library items.** `lib_verify_item` runs every automatic
+  house-rule check on a footprint or symbol in one read-only call, keyed by
+  rule id with values from the skills rules files, and hands the verdicts
+  to the rules gate. UNVERIFIED live.
+- **Plan a new library part from the library's patterns.** New tools
+  `lib_plan_part` and `lib_learn_patterns` read a scanned library offline:
+  exists-check by MPN (packaging suffix ignored), closest MPN siblings,
+  and a proposal for type, folder, symbol and footprint to reuse, Comment,
+  Description and the type's parameter set, each with its evidence.
+  `lib_plan_batch` plans a whole BOM or list at once, sorted by the work
+  each part needs, with a review page.
 - **Calculators tab redesign.** Full-width layout, searchable
   navigator with group icons, grouped inputs with unit controls, large
   primary results, and engineering drawings with dimension lines tied

@@ -191,6 +191,8 @@ READ_FIELDS = (("Query", "desWorkspaceInfos"), ("Query", "desProjects"),
 #: Each change and the schema field it needs before it is sent.
 CHANGES = {"publish_symbol": ("Mutation", "desCreateSymbol"),
            "publish_footprint": ("Mutation", "desCreateFootprint"),
+           "update_symbol": ("Mutation", "desUpdateSymbol"),
+           "update_footprint": ("Mutation", "desUpdateFootprint"),
            "release_component": ("Mutation", "desReleaseComponent"),
            "set_parameters": ("Mutation", "desUpdateComponentRevisionParameters")}
 
@@ -264,6 +266,25 @@ def publish_operation(kind: str) -> tuple[str, str, str]:
         "$ws: String!, $name: String) { " + name + "(input: { files: { fileId: "
         "$fileId, relativePath: $relativePath }, folderId: $folderId, name: $name, "
         "workspaceUrl: $ws }) { errors { message } " + id_field + " } }")
+
+
+#: The update per kind and the input field naming the item. Measured from
+#: the published schema (DesUpdateSymbolInput / DesUpdateFootprintInput:
+#: comment, description, releaseNote, optional files); NOT yet run live.
+UPDATE = {"symbol": ("desUpdateSymbol", "symbolId"),
+          "footprint": ("desUpdateFootprint", "footprintId")}
+
+
+def update_text_operation(kind: str, with_errors: bool = True) -> tuple[str, str]:
+    """(schema field, operation) setting a symbol's or footprint's Comment
+    (the Name Explorer shows) and Description, with a release note. No
+    files: the content stays as it is."""
+    name, id_field = UPDATE[kind]
+    answer = "errors { message }" if with_errors else "__typename"
+    return name, (
+        "mutation($id: ID!, $comment: String, $description: String, $note: String) { "
+        + name + "(input: { " + id_field + ": $id, comment: $comment, "
+        "description: $description, releaseNote: $note }) { " + answer + " } }")
 
 
 def release_operation(spec: dict) -> str:
@@ -733,6 +754,15 @@ class Altium365Session:
         if field_name not in offered:
             raise Altium365Error(f"the schema has no {type_name}.{field_name}, so "
                                  f"{name} is not sent")
+
+    def payload_has_errors(self, field_name: str) -> bool:
+        """Whether a mutation's payload type lists ``errors``."""
+        fields = {f["name"]: f for f in self.describe_type("Mutation").get("fields") or []}
+        if field_name not in fields:
+            return False
+        payload = self._base_type(fields[field_name]["type"]).get("name") or ""
+        members = self.describe_type(payload).get("fields") or [] if payload else []
+        return any(m.get("name") == "errors" for m in members)
 
     def run_change(self, operation: str, variables: Optional[dict] = None) -> dict:
         """One of the fixed operations above, never answered from memory."""

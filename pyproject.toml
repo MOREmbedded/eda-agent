@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "eda-agent"
-version = "0.8.3"
-description = "MCP server for EDA tool automation, currently supports Altium Designer. Around 770 tools for schematic, PCB, and library ops via DelphiScript bridge."
+version = "0.8.6.dev0"
+description = "MCP server for EDA tool automation, currently supports Altium Designer. Around 800 tools for schematic, PCB, and library ops via DelphiScript bridge."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -44,6 +44,9 @@ dependencies = [
     # comtypes turned every dialog read into "unavailable" rather than a
     # failure, which is the quietest way for a capability to go missing.
     "comtypes>=1.2,<2; sys_platform == 'win32'",
+    # Skill metadata and structured rules (skills/*/rules.yaml,
+    # skills_catalog.py): YAML is the format people edit by hand.
+    "PyYAML>=6.0,<7",
     "networkx>=3.0,<4",
     "numpy>=1.24,<3",
     # The board layout engine (layout/): distance transforms, sparse
@@ -204,6 +207,8 @@ exclude = [
 "scripts/altium/RowsPadVia.pas" = "eda_agent/scripts/RowsPadVia.pas"
 "scripts/altium/RowsSchLib.pas" = "eda_agent/scripts/RowsSchLib.pas"
 "scripts/altium/RowsSchGraph.pas" = "eda_agent/scripts/RowsSchGraph.pas"
+"scripts/altium/RowsCreate.pas" = "eda_agent/scripts/RowsCreate.pas"
+"scripts/altium/AnnotationMatrix.pas" = "eda_agent/scripts/AnnotationMatrix.pas"
 "scripts/altium/Rows.pas" = "eda_agent/scripts/Rows.pas"
 "scripts/altium/Audit.pas" = "eda_agent/scripts/Audit.pas"
 "scripts/altium/StatusForm.pas" = "eda_agent/scripts/StatusForm.pas"
