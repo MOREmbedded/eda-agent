@@ -115,6 +115,7 @@ The full guide, with updates, workspaces and profiles, is in [Getting started](d
 | 🔋 **Power integrity (PDN)** | DC IR drop and current density on the real copper (`sim_pdn_ir_drop`), AC impedance against a target with a field-solved plane pair and every capacitor's mounting (`sim_pdn_impedance`). See [PDN analysis](docs/PDN.md) |
 | 🤖 **Guided design runs** | Spec to board, reference redraw, dev-kit derivative. See [Design modes](docs/DESIGN_MODES.md) and [Autonomous design](docs/AUTONOMOUS_DESIGN.md) |
 | 🚦 **NPI phase gates** | EVT, DVT and PVT checklists, answered by tools where possible. See [NPI phase gates](docs/NPI_PHASE_GATES.md) |
+| 📐 **Skills and house rules** | Agent skills with category metadata and binding rules in `rules.yaml`: generic ones ship here, each workspace adds its own house rules, and a client rule with the same id replaces the generic one. A rule gate makes library edits wait until the rules are loaded and holds the hand-over until every MUST rule is checked (`eda-agent skills list|rules|check|render`, `lib_get_rules`, `lib_check_rules`). See [Skills](skills/README.md) |
 | 🔌 **Altium's MCP server** | Finds and uses Altium's own MCP Server extension (AD 26.5+) for native schematic reads, ERC and symbols, with eda-agent's own tools as the fallback. See [Altium's MCP server](docs/ALTIUM_MCP.md) |
 | ☁️ **Altium 365** | Workspaces, the managed library and releases, through Nexar or directly, plus an offline copy of the managed library. See [Engineering tools](docs/ENGINEERING_TOOLS.md) |
 
@@ -161,6 +162,7 @@ The same documents, with search and navigation, are on the [website](https://mor
 
 | Document | What it covers |
 |---|---|
+| [Skills and rules](skills/README.md) | Skill format, `rules.yaml` and categories, client house rules, the rule gate and its Stop hook, linking skills into a workspace |
 | [Profiles](docs/PROFILES.md) | Per-workspace house style: naming, rules, fab profiles, templates |
 | [Fab output, stackups and calculators](docs/FAB_AND_CALCULATORS.md) | Checking the fab package, bundled fab data, laminates, calculators |
 | [IPC standards and rule values](docs/IPC_STANDARDS.md) | Catalogue of IPC standards, rule definitions, your licensed values per profile |
