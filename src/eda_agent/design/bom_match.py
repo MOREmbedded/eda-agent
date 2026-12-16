@@ -19,7 +19,7 @@ into tiers:
     component by kind, value and package, with the ratings that the BOM
     states checked in the safe direction (voltage and power equal or
     higher, tolerance equal or tighter, dielectric equal or better). This
-    IS a substitution: it is listed for approval, never applied silently.
+    is a substitution: it is listed for approval, never applied silently.
 ``reuse_models``
     No component, but footprints (or, for simple kinds, symbols) for the
     same package already exist. Only the component item is new; the

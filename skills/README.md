@@ -10,6 +10,8 @@ so a fix made here reaches every workspace at once.
 | [autodesign](autodesign/SKILL.md) | workflow | Drives an autonomous spec-to-board PCB design run with the eda-agent MCP server. |
 | [part-docs](part-docs/SKILL.md) | research | Fetches a part's official documents (datasheet, package drawing, app notes, STEP model) from the manufacturer's own site, unattended, with `part_fetch_docs` or `eda-agent part-fetch-docs`. |
 | [altium-library-authoring](altium-library-authoring/SKILL.md) | library | Tool gotchas, recipes and checks for building Altium symbols, footprints, 3D models and A365 components. |
+| [pcb-layout](pcb-layout/SKILL.md) | pcb | Placement and routing strategy: floorplan first, reference layout as seed, routing order, fan-out, return paths. |
+| [schematic-style](schematic-style/SKILL.md) | schematic | Schematic drawing rules and porting a vendor reference design onto your own library (`altium365_match_bom`). |
 
 ## Skill format
 

@@ -1,0 +1,84 @@
+# Generic schematic rules. Client house rules live in
+# <workspace>/.eda-agent/skills/*/rules.yaml and replace a rule here by id.
+schema: eda-agent/skill-rules/v1
+defaults:
+  category: schematic
+  applies_to: schematic
+  backends: altium
+
+rules:
+  # ---- drawing ------------------------------------------------------------
+  - id: schematic.flow-left-to-right
+    severity: should
+    rule: Signals flow left to right; inputs on the left, outputs on the right.
+    source: Altium resources, creating elegant and readable schematics
+    tags: readability
+
+  - id: schematic.power-up-ground-down
+    severity: must
+    rule: >
+      Supply ports point up and sit above their symbol, ground ports point down and sit
+      below; power ports are never drawn sideways or upside down.
+    source: Altium resources, creating elegant and readable schematics
+    tags: readability, power
+
+  - id: schematic.one-function-per-sheet
+    severity: should
+    rule: >
+      Each sheet holds one function (power, MCU, one interface); the top sheet is a
+      block diagram of sheet symbols.
+    tags: structure
+
+  - id: schematic.decap-at-pin
+    severity: should
+    rule: >
+      Decoupling capacitors are drawn next to the supply pin they serve, carrying that
+      pin's net, not collected in a corner.
+    tags: readability, decoupling
+
+  - id: schematic.net-labels-between-blocks
+    severity: should
+    rule: >
+      Nets that leave a block use net labels or ports; wires stay inside a block; no
+      four-way junctions.
+    tags: readability
+
+  - id: schematic.part-values-visible
+    severity: must
+    rule: >
+      Every part shows its designator, value and the ratings that matter for it
+      (voltage, tolerance, dielectric, power).
+    tags: readability, bom
+
+  - id: schematic.unused-pins-terminated
+    severity: must
+    rule: >
+      Unused IC pins are terminated as the datasheet asks (tied, pulled or left open
+      with a no-connect marker), never left floating by accident.
+    tags: erc
+
+  # ---- reference-design porting --------------------------------------------
+  - id: reference.match-bom-first
+    applies_to: bom
+    severity: must
+    rule: >
+      Before creating any part for a ported design, match the reference BOM against the
+      managed library with altium365_match_bom; create only the lines it puts in tiers
+      reuse_models and create.
+    check: {tool: altium365_match_bom, automated: "yes"}
+    tags: reference-design, duplicates
+
+  - id: reference.substitution-needs-yes
+    applies_to: bom
+    severity: must
+    rule: >
+      A generic or other substitute for a reference part is used only after the user
+      approves it; generic matches are put to the user as one batch.
+    tags: reference-design
+
+  - id: reference.keep-nets-sheets-dnp
+    severity: must
+    rule: >
+      A ported design keeps the reference's net names, sheet split and designators
+      (every rename recorded), and keeps DNP parts drawn and marked not fitted.
+    tags: reference-design
