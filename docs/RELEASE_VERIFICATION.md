@@ -679,7 +679,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.14.1`, `version_match` =
+Expect `altium_script_version` = `2026.12.21.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.6.dev0`.
 
 Those are two different versions and they fail differently.
