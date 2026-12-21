@@ -2718,6 +2718,82 @@ async def _move_body_to_kind_layer(bridge, footprint_name: str) -> Optional[dict
         return {"layer": None, "note": f"the body was left where Altium put it: {e}"}
 
 
+
+def _designator_rule_params() -> dict[str, Any]:
+    """The workspace's footprint.designator-string values (generic rule
+    replaced by the workspace's own), with the gate's defaults."""
+    from ..library_verify import DEFAULTS, Rule, _params
+    try:
+        from .. import rules_gate
+        from .library_verify import load_rules
+        rules, _src = load_rules("footprint", rules_gate.workspace())
+        found = [r for r in rules if r.id == "footprint.designator-string"]
+    except Exception:  # noqa: BLE001  no rules file: the built-in values
+        found = []
+    rule = found[0] if found else Rule(id="footprint.designator-string",
+                                       params=dict(DEFAULTS["footprint.designator-string"]))
+    return _params(rule)
+
+
+def _designator_plan(layer: str, x: float, y: float, units: str, justification: str,
+                     single_line: Optional[bool], frame_width: Optional[float]) -> dict:
+    """How a .Designator must be placed, or a refusal saying why not."""
+    from ..library_verify import justification_code, same_layer
+    p = _designator_rule_params()
+    want_x, want_y = float(p.get("x_mm") or 0.0), float(p.get("y_mm") or 0.0)
+    tol = float(p.get("tol_mm") or 0.01)
+    rule_layer = str(p.get("layer") or "")
+    out: dict[str, Any] = {
+        "params": {k: p.get(k) for k in ("layer", "x_mm", "y_mm", "justification",
+                                         "text_kind")},
+        "x_mm": want_x, "y_mm": want_y, "tol_mm": tol}
+    problems = []
+    if single_line is False or frame_width is not None:
+        problems.append("a .Designator is never a Frame (no single_line=False, no "
+                        "frame_width)")
+    if justification.strip() and justification_code(justification) != 5:
+        problems.append(f"a .Designator is justified center/center, not {justification!r}")
+    if str(p.get("text_kind") or "string").lower() != "string":
+        problems.append("the rule asks for a non-String .Designator; fix the rule")
+    to_mm = 0.0254 if (units or "mil").strip().lower() == "mil" else 1.0
+    if abs(float(x) * to_mm - want_x) > tol or abs(float(y) * to_mm - want_y) > tol:
+        problems.append(f"a .Designator goes at ({want_x}, {want_y}) mm, not "
+                        f"({x}, {y}) {units}")
+    if layer and rule_layer and not same_layer(layer, rule_layer):
+        problems.append(f"a .Designator goes on {rule_layer} only (rule "
+                        f"footprint.designator-string), not {layer}")
+    if problems:
+        out["refusal"] = "Nothing was changed. " + "; ".join(problems) + "."
+        return out
+    out["layer"] = layer or rule_layer or "TopOverlay"
+    return out
+
+
+def _designator_readback(reply: dict, plan: dict) -> list[str]:
+    """What Altium kept that breaks the .Designator rule (empty when right)."""
+    from ..library_verify import justification_name
+    if reply.get("success") is False or reply.get("error"):
+        return []
+    problems = []
+    if reply.get("multiline") is True:
+        problems.append("Altium kept a FRAME, must be a STRING")
+    just = reply.get("justification_read")
+    if just is None or just == -1:
+        problems.append("justification not read back (deploy the current script and "
+                        "reload it in Altium); check Properties > Justification by hand")
+    elif int(just) != 5:
+        problems.append(f"justification is {justification_name(just)}, must be center")
+    tol = plan["tol_mm"]
+    for axis in ("x", "y"):
+        got = reply.get(f"{axis}_read_mm")
+        want = plan[f"{axis}_mm"]
+        if got is None:
+            problems.append(f"Location {axis.upper()} not read back")
+        elif abs(float(got) - want) > tol:
+            problems.append(f"Location {axis.upper()} reads {got} mm, must be {want}")
+    return problems
+
+
 def register_library_tools(mcp):
     """Register library tools with the MCP server."""
 
@@ -5309,7 +5385,7 @@ def register_library_tools(mcp):
         size: Optional[float] = None,
         width: Optional[float] = None,
         rotation: int = 0,
-        layer: str = "TopOverlay",
+        layer: str = "",
         use_ttfont: bool = False,
         mirror: bool = False,
         library_path: Optional[str] = None,
@@ -5318,7 +5394,7 @@ def register_library_tools(mcp):
         font_name: str = "",
         justification: str = "",
         frame_width: Optional[float] = None,
-        single_line: bool = False,
+        single_line: Optional[bool] = None,
     ) -> dict[str, Any]:
         """Add a text primitive to a PcbLib footprint.
 
@@ -5329,7 +5405,9 @@ def register_library_tools(mcp):
             width: Stroke width (default 8 mil); scale with ``size``.
             rotation: Degrees.
             layer: Layer name (``TopOverlay``, ``BottomOverlay``,
-                ``Mechanical1`` ...).
+                ``Mechanical1`` ...). Default ``TopOverlay``; for a
+                ``.Designator`` the layer of the workspace's
+                footprint.designator-string rule.
             use_ttfont: TrueType instead of the stroke font.
             font_name: A TrueType font ("Consolas"); implies use_ttfont.
             justification: top_left .. bottom_right, or center: x, y is
@@ -5348,8 +5426,19 @@ def register_library_tools(mcp):
                 current one.
             units: "mil" (default) or "mm", kept exact.
 
+        A ``.Designator`` is always made one way, whatever is passed: a
+        String (never a Frame), justification center, at the rule's
+        Location (x_mm / y_mm, normally 0, 0) and on the rule's layer
+        (workspace rule footprint.designator-string). Anything else is
+        refused before Altium is touched, and the result is read back:
+        a text that is a Frame, not centred, or off its Location comes
+        back ``ok: False`` with ``designator_problems``. Fix it before
+        anything else and re-run ``lib_verify_item``.
+
         Returns:
-            ``success``, ``footprint``, ``text``, ``layer``, ``x``, ``y``.
+            ``success``, ``footprint``, ``text``, ``layer``, ``x``, ``y``,
+            ``multiline``, ``justification_read``, ``x_read_mm``,
+            ``y_read_mm``.
         """
         if not text:
             return {"ok": False,
@@ -5357,6 +5446,17 @@ def register_library_tools(mcp):
         refusal = _units_refusal(units)
         if refusal:
             return refusal
+        designator = None
+        if text.strip().lower() == ".designator":
+            designator = _designator_plan(layer, x, y, units, justification,
+                                          single_line, frame_width)
+            if designator.get("refusal"):
+                return {"ok": False, "reason": designator["refusal"],
+                        "rule": "footprint.designator-string",
+                        "rule_params": designator.get("params", {})}
+            layer, justification, single_line = (designator["layer"], "center", True)
+        if not layer:
+            layer = "TopOverlay"
         bridge = get_bridge()
         params: dict[str, Any] = _with_units({
             "text": text,
@@ -5387,6 +5487,15 @@ def register_library_tools(mcp):
         result = await bridge.send_command_async(
             "library.add_footprint_text", params,
         )
+        if designator is not None and isinstance(result, dict):
+            problems = _designator_readback(result, designator)
+            if problems:
+                result = {**result, "ok": False, "designator_problems": problems,
+                          "next": "the .Designator Altium kept breaks rule "
+                                  "footprint.designator-string: fix it (String, "
+                                  "Justification center/center, Location "
+                                  f"{designator['x_mm']}, {designator['y_mm']}) "
+                                  "before anything else, then lib_verify_item"}
         return result
 
     @mcp.tool()

@@ -1,10 +1,21 @@
-# Release verification: 2026.12.14.1
+# Release verification: 2026.12.21.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
 same: each accepts identifiers the other rejects, and an undeclared one
 faults at runtime where `Try/Except` cannot catch it, halting the
 polling loop.
+
+## 2026.12.21.1 - the centred .Designator
+
+**NOT VERIFIED LIVE.** `Lib_AddFootprintText` reads back
+`Text.MultilineTextAutoPosition` as `justification_read`, and the pcblib
+text rows gain a read-only `justification` field from the same property.
+Both only read a property `PCBGeneric.pas` already reads and writes for
+texts. The open question: whether Altium reports a String's (not a
+Frame's) Properties-panel justification through that property. If it
+does not, a correct `.Designator` reads as not centred and the gate
+refuses it: a false refusal, never a false pass.
 
 ## 2026.12.14.1 - library finishing recipes
 

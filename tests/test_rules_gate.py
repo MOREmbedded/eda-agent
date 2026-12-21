@@ -9,6 +9,7 @@ import json
 import pytest
 
 from eda_agent import rules_gate as rg
+from eda_agent.library_verify import AUTOMATIC_ONLY
 
 
 @pytest.fixture
@@ -79,21 +80,47 @@ def test_edit_tracked_until_every_must_rule_is_answered(ws):
     # stop hook never loops
     assert rg.stop_check({"stop_hook_active": True}, ws)[0] == 0
 
-    must = [r["id"] for r in rg.rules_for("footprint", ws) if r["severity"] == "must"]
-    partial = rg.check_results("footprint", "PCC-1", {must[0]: "pass"}, ws)
+    must = [r["id"] for r in rg.rules_for("footprint", ws) if r["severity"] == "must"
+            and r["id"] not in AUTOMATIC_ONLY]
+    machine = {"footprint.designator-string": "pass"}
+    partial = rg.check_results("footprint", "PCC-1", {must[0]: "pass"}, ws, machine=machine)
     assert not partial["ok"] and partial["missing"]
     failed = rg.check_results("footprint", "PCC-1",
-                              {**{m: "pass" for m in must}, must[0]: "fail: overlap"}, ws)
+                              {**{m: "pass" for m in must}, must[0]: "fail: overlap"}, ws,
+                              machine=machine)
     assert not failed["ok"] and must[0] in failed["failed"]
     bare_na = rg.check_results("footprint", "PCC-1",
-                               {**{m: "pass" for m in must}, must[0]: "n/a"}, ws)
+                               {**{m: "pass" for m in must}, must[0]: "n/a"}, ws,
+                               machine=machine)
     assert not bare_na["ok"]
     good = rg.check_results("footprint", "PCC-1",
-                            {**{m: "pass" for m in must}, must[0]: "n/a: no pegs"}, ws)
+                            {**{m: "pass" for m in must}, must[0]: "n/a: no pegs"}, ws,
+                            machine=machine)
     assert good["ok"]
     assert rg.stop_check({}, ws) == (0, "")
     state = json.loads((ws / ".eda" / "rules-gate.json").read_text())
     assert state["verified"][-1]["item"] == "PCC-1"
+
+
+def test_a_typed_pass_never_clears_the_designator_rule(ws):
+    """The .Designator went out left-bottom justified three times with the
+    rule answered "pass" by hand; only lib_verify_item may pass it."""
+    must = [r["id"] for r in rg.rules_for("footprint", ws) if r["severity"] == "must"]
+    assert "footprint.designator-string" in must
+    typed = rg.check_results("footprint", "PCC-2", {m: "pass" for m in must}, ws)
+    assert not typed["ok"]
+    assert typed["needs_automatic_check"] == ["footprint.designator-string"]
+    assert typed["typed_answers_ignored"] == ["footprint.designator-string"]
+    assert "lib_verify_item" in typed["next"]
+
+
+def test_an_automatic_fail_beats_a_typed_pass(ws):
+    must = [r["id"] for r in rg.rules_for("footprint", ws) if r["severity"] == "must"]
+    out = rg.check_results(
+        "footprint", "PCC-3", {m: "pass" for m in must}, ws,
+        machine={"footprint.designator-string": "fail: justification is bottom_left"})
+    assert not out["ok"]
+    assert out["failed"] == {"footprint.designator-string": "fail: justification is bottom_left"}
 
 
 def test_client_rule_reaches_the_refusal(ws):

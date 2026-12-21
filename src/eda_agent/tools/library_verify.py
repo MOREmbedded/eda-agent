@@ -56,7 +56,8 @@ async def footprint_snapshot(bridge, name: str, library_path: str) -> dict:
         "library.get_pad_geometry", {"footprint_name": name, "library_path": library_path})
     types = await field_types(bridge, "pcblib", "text")
     params = {"doc": "pcblib", "kind": "text", "layer": "", "where": "",
-              "fields": "text,layer,multiline,x,y,height,stroke_width,font_name,text_kind,rotation",
+              "fields": "text,layer,multiline,justification,x,y,height,stroke_width,font_name,"
+                        "text_kind,rotation",
               "offset": "0", "limit": "0",
               "library_path": library_path, **_scope_wire({"footprint": name}, "mm")}
     texts = decode_reply(await bridge.send_command_async("rows.read_rows", params), types, "mm")
@@ -150,15 +151,18 @@ def register_library_verify_tools(mcp) -> None:
                 snapshot["pin_table"] = pin_table
         found, source = load_rules(kind, _workspace(workspace), rules)
         report = verify(kind, snapshot, found)
-        verdicts = gate_verdicts(report)
-        verdicts.update({k: str(v) for k, v in (answers or {}).items()})
+        machine = gate_verdicts(report)
+        # A typed answer fills in the manual rules; it never replaces what
+        # an automatic check found.
+        verdicts = {k: str(v) for k, v in (answers or {}).items()}
+        verdicts.update(machine)
         answer = {"ok": True, "name": name, "rules_from": source, **report,
                   "verdicts": verdicts}
         try:
             from .. import rules_gate
         except ImportError:
             return answer
-        answer["gate"] = rules_gate.check_results(kind, name, verdicts)
+        answer["gate"] = rules_gate.check_results(kind, name, verdicts, machine=machine)
         return answer
 
 

@@ -14,6 +14,24 @@ maturity classification for every tool.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The footprint `.Designator` is always a centred String.**
+  `lib_add_footprint_text` makes a `.Designator` one way only: a String
+  (never a Frame), Justification center/center, at the Location and on
+  the layer of the workspace's `footprint.designator-string` rule. Any
+  other `.Designator` is refused before Altium is touched, and what
+  Altium kept (`multiline`, the new `justification_read`, `x_read_mm`,
+  `y_read_mm`) is read back: a wrong one comes back `ok: False` with
+  `designator_problems`. The pcblib text rows gain a read-only
+  `justification` field, and `lib_verify_item` now fails a `.Designator`
+  that is not centre justified (it checked type and Location only, and a
+  left-bottom String at 0, 0 passed). The rules gate takes
+  `footprint.designator-string` only from that automatic check: a typed
+  "pass" is ignored, and an automatic fail can no longer be overridden
+  by an answer. Script 2026.12.21.1. UNVERIFIED live: that Altium
+  reports a String's justification through `MultilineTextAutoPosition`.
+
 ### Added
 
 - **Name and Description for API-made library items.** `desCreateSymbol` /
