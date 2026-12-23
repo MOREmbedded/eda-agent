@@ -33,14 +33,15 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 import zipfile
 from pathlib import Path
 from typing import Any, Optional
 
+from . import program
+from .program import child_env
+
 ENV_CLI = "EDA_AGENT_HERTZON_CLI"
 CLI_SCHEMA = 1
-RUNNER = Path(__file__).with_name("hertzon_runner.py")
 SWEEP_TYPES = ("discrete", "interpolating", "fast")
 #: ``describe`` loads the project only; the first call after an install
 #: can still take a while to import Hertzon's environment.
@@ -127,17 +128,6 @@ def _cli_or_raise(cli: str = "") -> str:
     return found["cli"]
 
 
-def child_env() -> dict[str, str]:
-    """The environment for ``hertzon-cli``: this one, without what points a
-    Python at this process's packages. Hertzon runs its own Python in its
-    own environment, which a PYTHONPATH or PYTHONHOME from here would break."""
-    env = {k: v for k, v in os.environ.items()
-           if k.upper() not in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP",
-                                "PYTHONEXECUTABLE", "__PYVENV_LAUNCHER__", "VIRTUAL_ENV")}
-    env.setdefault("PYTHONIOENCODING", "utf-8")
-    return env
-
-
 def _run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
     from ..noconsole import no_window
     try:
@@ -147,31 +137,6 @@ def _run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
         raise HertzonError(f"hertzon-cli {cmd[1]} did not answer within {timeout:g} s") from exc
     except OSError as exc:
         raise HertzonError(f"hertzon-cli could not be started: {exc}") from exc
-
-
-def _text(data: bytes) -> str:
-    return data.decode("utf-8", errors="replace") if data else ""
-
-
-def _json_from(text: str) -> Optional[dict]:
-    """The JSON object a command printed; a line of other output before it
-    (a warning from the environment) is skipped."""
-    text = text.strip()
-    if not text:
-        return None
-    try:
-        data = json.loads(text)
-        return data if isinstance(data, dict) else None
-    except ValueError:
-        pass
-    start = text.find("{")
-    if start > 0:
-        try:
-            data = json.loads(text[start:])
-            return data if isinstance(data, dict) else None
-        except ValueError:
-            return None
-    return None
 
 
 _version_cache: dict[tuple[str, float], str] = {}
@@ -192,10 +157,10 @@ def cli_version(cli: str = "", timeout: float = VERSION_TIMEOUT_S) -> str:
         cp = _run([cli, "version", "--json"], timeout)
     except HertzonError:
         return ""
-    data = _json_from(_text(cp.stdout)) or {}
+    data = program.json_from(program.text(cp.stdout)) or {}
     ver = str(data.get("hertzon") or data.get("version") or "").strip()
     if not ver and cp.returncode == 0:
-        m = re.search(r"\d+\.\d+(?:\.\d+)?\S*", _text(cp.stdout))
+        m = re.search(r"\d+\.\d+(?:\.\d+)?\S*", program.text(cp.stdout))
         ver = m.group(0) if m else ""
     _version_cache[key] = ver
     return ver
@@ -218,11 +183,11 @@ def describe(project: str | Path, design: str = "", cli: str = "",
         cmd += ["--design", str(design)]
     cp = _run(cmd, timeout)
     if cp.returncode != 0:
-        raise HertzonError(_failure(cp.returncode, _text(cp.stderr) or _text(cp.stdout)))
-    data = _json_from(_text(cp.stdout))
+        raise HertzonError(_failure(cp.returncode, program.text(cp.stderr) or program.text(cp.stdout)))
+    data = program.json_from(program.text(cp.stdout))
     if data is None:
         raise HertzonError("hertzon-cli describe printed no JSON: "
-                           + _text(cp.stdout)[-400:].strip())
+                           + program.text(cp.stdout)[-400:].strip())
     out = {"ok": True, **data}
     schema = data.get("cli_schema")
     if schema != CLI_SCHEMA:
@@ -239,7 +204,7 @@ def _failure(code: int, text: str) -> str:
         line = line.strip()
         if not line:
             continue
-        ev = _json_from(line)
+        ev = program.json_from(line)
         if ev and ev.get("event") == "error":
             detail = str(ev.get("message", "")).strip()
             break
@@ -429,46 +394,16 @@ def prepare_project(source: str | Path, folder: str | Path, project_file: str = 
 
 # -------------------------------------------------------------------- runs
 
-def _read(path: Path) -> Optional[dict]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
-        return None
-
-
 def start_solve(project: str | Path, spec: dict[str, Any], folder: str | Path,
                 cli: str = "", python: str = "") -> dict[str, Any]:
     """Start ``hertzon-cli solve`` on ``project`` as a detached process
-    watched by ``hertzon_runner.py``; the Touchstone lands in ``folder``."""
+    watched by ``program_runner.py``; the Touchstone lands in ``folder``."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     cli = _cli_or_raise(cli)
     args = solve_args(project, spec, folder)
-    for stale in ("exit.json", "summary.json", "progress.jsonl", "run.json"):
-        (folder / stale).unlink(missing_ok=True)
-    from ..noconsole import no_window
-    cmd = [python or sys.executable, "-I", str(RUNNER), str(folder), "--", cli, *args]
-    with open(folder / "runner.log", "w", encoding="utf-8") as log:
-        proc = subprocess.Popen(cmd, cwd=str(folder), stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT, env=child_env(),
-                                **no_window())
-    (folder / "run.json").write_text(json.dumps(
-        {"pid": proc.pid, "started": time.time(), "cli": cli, "args": args}, indent=1),
-        encoding="utf-8")
-    return {"ok": True, "pid": proc.pid, "cli": cli, "args": args}
-
-
-def _alive(pid: int) -> bool:
-    import psutil
-    if pid <= 0 or not psutil.pid_exists(pid):
-        return False
-    try:
-        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
-    except psutil.NoSuchProcess:
-        return False
-    except Exception:  # noqa: BLE001 - cannot inspect it: count it as running
-        return True
+    pid = program.start(folder, [cli, *args], python)
+    return {"ok": True, "pid": pid, "cli": cli, "args": args}
 
 
 def progress_events(folder: str | Path) -> dict[str, Any]:
@@ -485,7 +420,7 @@ def progress_events(folder: str | Path) -> dict[str, Any]:
         line = line.strip()
         if not line:
             continue
-        ev = _json_from(line) if line.startswith("{") else None
+        ev = program.json_from(line) if line.startswith("{") else None
         if not ev:
             out["text"].append(line)
             continue
@@ -513,62 +448,38 @@ def progress_events(folder: str | Path) -> dict[str, Any]:
 def solve_status(folder: str | Path) -> dict[str, Any]:
     """``running`` (with progress), ``done``, ``failed`` or ``not_started``."""
     folder = Path(folder)
-    run = _read(folder / "run.json")
-    if not run:
-        return {"state": "not_started"}
+    st = program.ended(folder)
+    if st["state"] == "not_started":
+        return st
     ev = progress_events(folder)
-    ended = _read(folder / "exit.json")
-    if ended is None:
-        if _alive(int(run.get("pid") or 0)):
-            msg = ev["message"] or "starting Hertzon"
-            if ev["passes"]:
-                p = ev["passes"][-1]
-                msg += f" (adaptive pass {p.get('pass')}, {p.get('tets')} tetrahedra"
-                msg += f", delta S {p['delta_s']:.3g})" if _finite(p.get("delta_s")) else ")"
-            out: dict[str, Any] = {"state": "running", "message": msg,
-                                   "elapsed_s": round(time.time() - float(run.get("started")
-                                                                          or time.time()))}
-            if ev["percent"] is not None:
-                out["progress"] = max(0.0, min(1.0, ev["percent"] / 100.0))
-            return out
-        # Read once more: the runner may have finished between the two reads.
-        ended = _read(folder / "exit.json")
-        if ended is None:
-            return {"state": "failed", "error": "the Hertzon run stopped without saying how "
-                                                "it ended", "log_tail": _tail(folder)}
-    code = int(ended.get("code", -1))
+    if st["state"] == "running":
+        msg = ev["message"] or "starting Hertzon"
+        if ev["passes"]:
+            p = ev["passes"][-1]
+            msg += f" (adaptive pass {p.get('pass')}, {p.get('tets')} tetrahedra"
+            msg += f", delta S {p['delta_s']:.3g})" if _finite(p.get("delta_s")) else ")"
+        out: dict[str, Any] = {"state": "running", "message": msg, "elapsed_s": st["elapsed_s"]}
+        if ev["percent"] is not None:
+            out["progress"] = max(0.0, min(1.0, ev["percent"] / 100.0))
+        return out
+    if st["state"] == "vanished":
+        return {"state": "failed", "error": "the Hertzon run stopped without saying how "
+                                            "it ended", "log_tail": program.tail(folder)}
+    code = st["code"]
     if code in (0, 5):
         return {"state": "done", "code": code}
     text = "\n".join(ev["text"])
     if ev["errors"]:
         text += "\n" + json.dumps({"event": "error", "message": ev["errors"][-1]})
-    error = ended.get("error") or _failure(code, text)
-    return {"state": "failed", "code": code, "error": error, "log_tail": _tail(folder)}
-
-
-def _tail(folder: Path, size: int = 1500) -> str:
-    parts = []
-    for name in ("progress.jsonl", "runner.log"):
-        try:
-            t = (folder / name).read_text(encoding="utf-8", errors="replace").strip()
-        except OSError:
-            continue
-        if t:
-            parts.append(f"--- {name}\n{t[-size:]}")
-    return "\n".join(parts)
+    error = st["error"] or _failure(code, text)
+    return {"state": "failed", "code": code, "error": error, "log_tail": program.tail(folder)}
 
 
 def solve_results(folder: str | Path) -> dict[str, Any]:
     """The summary and Touchstone file of a finished solve."""
     folder = Path(folder)
-    ended = _read(folder / "exit.json") or {}
-    summary = _read(folder / "summary.json")
-    if summary is None:
-        try:
-            summary = _json_from((folder / "summary.json").read_text(
-                encoding="utf-8", errors="replace")) or {}
-        except OSError:
-            summary = {}
+    ended = program.read_json(folder / "exit.json") or {}
+    summary = program.read_json(folder / "summary.json") or {}
     ts = None
     named = str(summary.get("touchstone") or "")
     if named and named != "-":
@@ -582,28 +493,24 @@ def solve_results(folder: str | Path) -> dict[str, Any]:
         ts = found[-1] if found else None
     if ts is None:
         return {"ok": False, "error": "Hertzon finished but wrote no Touchstone file",
-                "log_tail": _tail(folder)}
+                "log_tail": program.tail(folder)}
     ev = progress_events(folder)
     return {"ok": True, "touchstone": ts, "summary": summary, "code": int(ended.get("code", 0)),
-            "warnings": ev["warnings"], "passes": ev["passes"]}
+            "warnings": ev["warnings"], "passes": ev["passes"], "planar": planar_solve(summary)}
+
+
+def planar_solve(summary: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """``{"unknowns", "mesh_level"}`` when Hertzon (0.4.22 or later) solved
+    the design with its Planar MoM, else None. The summary counts planar
+    unknowns as tetrahedra and calls the one solve a converged pass, so this
+    is read from the convergence record of the results folder."""
+    named = str(summary.get("results") or "")
+    conv = program.read_json(Path(named) / "convergence.json") if named else None
+    if not conv or not conv.get("planar"):
+        return None
+    return {"unknowns": conv.get("unknowns"), "mesh_level": str(conv.get("mesh_level") or "")}
 
 
 def cancel_solve(folder: str | Path) -> bool:
     """Stop the runner and the Hertzon processes under it."""
-    run = _read(Path(folder) / "run.json") or {}
-    pid = int(run.get("pid") or 0)
-    if pid <= 0:
-        return False
-    import psutil
-    try:
-        root = psutil.Process(pid)
-        procs = root.children(recursive=True) + [root]
-    except psutil.Error:
-        return False
-    for p in procs:
-        try:
-            p.terminate()
-        except psutil.Error:
-            pass
-    psutil.wait_procs(procs, timeout=5)
-    return True
+    return program.stop(folder)

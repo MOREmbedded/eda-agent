@@ -39,7 +39,7 @@ def register_thermal_tools(mcp) -> None:
         limit: int = 15,
     ) -> dict[str, Any]:
         """Steady-state temperatures of a board from the power its parts
-        dissipate. Offline, changes nothing, needs no external program.
+        dissipate. Offline, changes nothing.
 
         Solves 3D heat conduction in the real copper (pours, planes with
         their antipads, tracks, pads), the laminate and every plated hole,
@@ -49,6 +49,7 @@ def register_thermal_tools(mcp) -> None:
         and case temperature against ``tj_max_c``, the hottest unpowered
         parts, the heat balance, and (``refine``) a grid-convergence error
         estimate. Writes a heat map per layer.
+        sim_job_run kind "board-thermal" compares with FYTA.
 
         Reads the whole board: on a very large board ask the user first.
 

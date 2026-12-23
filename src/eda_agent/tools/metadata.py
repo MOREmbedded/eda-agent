@@ -187,6 +187,8 @@ _OFFLINE_TOOLS = frozenset({
     # The SPICE model library: index files on disk, search the index,
     # save a pin map. None of them reaches Altium.
     "sim_scan_models", "sim_find_models", "sim_set_pin_map",
+    # Run altium-cruncher on a copy of the saved files.
+    "proj_export_offline", "proj_export_offline_status",
 })
 
 _ENGINEERING_EXTERNAL = frozenset({
@@ -246,6 +248,9 @@ _DESIGN_BRIDGE = frozenset(
 # --- explicit interaction overrides (from the DelphiScript bridge audit) ----
 # Only tools that are NOT plain readonly/silent under the default rules.
 INTERACTION_OVERRIDES = {
+    # Offline, but it writes the export into the folder it was given.
+    "proj_export_offline": SILENT,
+    "proj_export_offline_status": READONLY,
     # Pure geometry computed in DelphiScript; no document state is read or
     # changed. Its verb does not match the generic readonly name rules.
     "obj_measure_distance": READONLY,

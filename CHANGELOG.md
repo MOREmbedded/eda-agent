@@ -36,6 +36,22 @@ maturity classification for every tool.
 - **Plan first, checked.** The rules gate asks for `lib_plan_part` before a
   new library item is drawn and names `part_get_pinout` and the
   `lib_finish_*` recipes for the steps they replace.
+- **Exports without Altium.** `proj_export_offline` makes a review bundle,
+  BOM, placement list, netlist, drawings, Gerber or IPC-2581 from a saved
+  project through altium_monkey's command line, a separate AGPL program the
+  user installs, on a copy of the files ([guide](docs/ALTIUM_MONKEY.md)).
+- **Second opinions on supply drop and board temperature.** The job kinds
+  `pdn-dc` and `board-thermal` run eda-agent's own solvers beside FYPA and
+  FYTA, separate finite-element programs that read the `.PcbDoc` by
+  themselves, and compare the answers.
+- **openEMS engine choice.** `sim_em_run(engine=...)`, the `em-3d` key
+  `solver_engine` and `EDA_AGENT_OPENEMS_ENGINE` pick openEMS's `gpu`, `cpu`,
+  `multithreaded` or `basic` engine. An engine the installed openEMS lacks
+  is named in the results, and the default runs.
+- **Hertzon planar designs.** Results of Hertzon's planar method of moments
+  (0.4.22 and later) are reported with their unknowns and mesh instead of
+  tetrahedra and adaptive passes.
+
 - **Name and Description for API-made library items.** `desCreateSymbol` /
   `desCreateFootprint` cannot carry an item's Comment (Explorer's Name) or
   Description, so `altium365_create_draft_from_file` now sends them right

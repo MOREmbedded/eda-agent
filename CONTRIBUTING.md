@@ -27,6 +27,12 @@ tool's name, that conversation comes first.
   is accepted only in conjunction with Altium: Altium writes the export
   from what it holds, at the bridge's request, just before it is read,
   and the export is never written back or used in place of Altium.
+- A separate program that the user installs may read a copy of a saved
+  design, for a second opinion or with Altium closed: FYPA, FYTA and
+  altium-cruncher do. eda-agent hands it the copy and never the design,
+  runs only its commands that export or solve, and reports the answer as
+  that program's, read from the last saved file. Nothing it writes goes
+  back into a design.
 - **Direct file writes are not accepted.** A change that writes,
   patches or rewrites an Altium file itself (a file stream, a text or
   INI rewrite, a binary edit, a copy over the original) is declined,
@@ -121,8 +127,9 @@ reason behind it.
   changed. Opening the file directly is not the route, whether from Python
   or from the bridge's own Pascal (a file stream, a text read or rewrite
   of a .SchDoc or .PrjPcb): the bridge asks Altium to read it, or to make
-  the change and save it. The exception is an ASCII export Altium has
-  just written for a read.
+  the change and save it. The exceptions are an ASCII export Altium has
+  just written for a read, and a copy handed to a separate program (see
+  Ground rules).
 - **API first.** The scripting API is preferred over an editor process
   (`RunProcess`), and a process over driving a dialog. When a process is
   the only route, a comment saying why and a read-back of the result help

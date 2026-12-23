@@ -171,6 +171,7 @@ The same documents, with search and navigation, are on the [website](https://mor
 | [Thermal analysis](docs/THERMAL.md) | Board temperatures, hotspots and junction margins from part powers, with the model and its validation |
 | [Simulation engines](docs/SIMULATION.md) | Engines, jobs, comparing answers, writing an engine plugin |
 | [Hertzon 3D FEM](docs/HERTZON.md) | Solving Hertzon projects full-wave from eda-agent: install, options, results |
+| [Exports without Altium](docs/ALTIUM_MONKEY.md) | Review bundle, BOM, netlist, drawings and Gerbers from a saved project through altium_monkey |
 | [Altium's MCP server](docs/ALTIUM_MCP.md) | Using Altium's own MCP server (AD 26.5+) next to eda-agent: setup, what each covers, safety |
 | [Transmission lines](docs/SI_LINES.md) | Wideband line models (eddy-current R and L, causal dielectrics, roughness, coupled lines) and the stackup planner |
 | [Features and dependencies](docs/FEATURES_AND_DEPENDENCIES.md) | What each optional part offers and needs, the one-command installer, the Features page |

@@ -110,6 +110,28 @@ which is how a PCB antenna is usually drawn.
 - Antipads in a plane layer that has no split-plane objects are not cut.
   Pour and split-plane holes are cut.
 
+### CPU and GPU engines
+
+openEMS versions after 0.37.0 add two solver engines: `gpu` (NVIDIA, AMD,
+Intel and Apple graphics) and `cpu` (a faster multi-core engine, marked
+experimental by its authors). Choose one per run
+(`sim_em_run(folder, engine="cpu")`, or `solver_engine` in an `em-3d` job),
+or for every run with `EDA_AGENT_OPENEMS_ENGINE`. `multithreaded` and
+`basic` exist in every version.
+
+openEMS 0.37.0 ignores an engine name it does not know and solves with its
+default without saying so. eda-agent therefore asks the installed openEMS
+what it has before it passes a name on, and the results always give the
+engine that ran (`engine`) and, when it is not the one you asked for, why
+(`engine_note`). A computer without a usable graphics card finishes the run
+on the default engine.
+
+One small microstrip model on two threads, openEMS built from its main
+branch: default 88.9 s, `multithreaded` 85.3 s, `cpu` 76.9 s, with
+S-parameters equal to within 2e-6. The `gpu`
+engine has not been run here on a graphics card, only its fallback. As of
+December 2026 there is no Windows download with these engines.
+
 ### Installing openEMS (Windows)
 
 Installing is your decision; eda-agent never installs it. Download the

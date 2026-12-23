@@ -2,7 +2,7 @@
 """Run one eda-agent openEMS model. Copied beside ``model.json`` and run by
 openEMS's own Python as a separate process:
 
-    python openems_runner.py model.json [--threads N]
+    python openems_runner.py model.json [--threads N] [--engine NAME]
 
 Nothing in eda-agent imports this file; it imports openEMS (GPL-3) only
 inside ``main`` and needs nothing from eda-agent, only numpy and openEMS.
@@ -143,6 +143,7 @@ def main(argv):
     threads = 0
     if "--threads" in argv:
         threads = int(argv[argv.index("--threads") + 1])
+    asked = argv[argv.index("--engine") + 1] if "--engine" in argv else ""
     folder = os.path.dirname(model_path)
     status_path = os.path.join(folder, "status.json")
     t0 = time.time()
@@ -162,12 +163,24 @@ def main(argv):
         s = [[None] * n for _ in range(n)]
         antenna = None
         decay = []
+        engine, engine_note = engine_choice(asked, openEMS)
         for exc in range(1, n + 1):
             _write(status_path, {"excitation": exc, "of": n,
                                  "elapsed_s": round(time.time() - t0)})
             _csx, fdtd, ports, nf2ff = build(model, exc, np, ContinuousStructure, openEMS)
             sim_path = os.path.join(folder, f"exc{exc}")
-            fdtd.Run(sim_path, cleanup=True, verbose=0, numThreads=threads)
+            try:
+                solve(fdtd, sim_path, threads, engine)
+            except SetupFailed:
+                if engine not in NEW_ENGINES:
+                    raise
+                # No usable graphics card, or a model too big for it: the
+                # default engine solves the same equations, only slower.
+                engine_note = (f"openEMS could not start its {engine} engine (see run.log): "
+                               "ran its own default")
+                engine = ""
+                _csx, fdtd, ports, nf2ff = build(model, exc, np, ContinuousStructure, openEMS)
+                solve(fdtd, sim_path, threads, engine)
             for p, row in zip(ports, model["ports"]):
                 p.CalcPort(sim_path, freq, ref_impedance=row["ohms"])
             decay.append(port_decay(sim_path, n))
@@ -182,9 +195,12 @@ def main(argv):
                             for p in model["ports"]],
                   "s": s,  # s[i][j][k] = [re, im] of S(i+1)(j+1) at freq[k]
                   "elapsed_s": round(time.time() - t0, 1),
+                  "engine": engine or "default",
                   "port_decay_db": decay,
                   "settled": (None if any(d is None for d in decay)
                               else all(d <= -40 for d in decay))}
+        if engine_note:
+            result["engine_note"] = engine_note
         if antenna:
             result["antenna"] = antenna
         _write(os.path.join(folder, "results.json"), result)
@@ -195,6 +211,38 @@ def main(argv):
                 "traceback": traceback.format_exc()[-4000:],
                 "elapsed_s": round(time.time() - t0, 1)})
         return 1
+
+
+#: The openEMS engines this runner can ask for. "gpu" and "cpu" came after
+#: openEMS 0.37.0, which ignores an engine name it does not know.
+ENGINES = ("fastest", "multithreaded", "basic", "cpu", "gpu")
+NEW_ENGINES = ("cpu", "gpu")
+
+
+class SetupFailed(RuntimeError):
+    """openEMS refused the set-up (its own message is in run.log)."""
+
+
+def engine_choice(asked, openEMS):
+    """``(engine, note)``: the engine to pass to openEMS, "" for its own
+    default, and what to tell the user when that is not the one asked for."""
+    asked = (asked or "").strip().lower()
+    if asked in ("", "fastest", "auto"):
+        return "", ""
+    if asked not in ENGINES:
+        return "", f"unknown openEMS engine {asked!r}: ran openEMS's own default"
+    if asked in NEW_ENGINES and "gpu_device" not in (openEMS.Run.__doc__ or ""):
+        return "", (f"this openEMS has no {asked} engine (it needs a version after 0.37.0): "
+                    "ran its own default")
+    return asked, ""
+
+
+def solve(fdtd, sim_path, threads, engine):
+    """One openEMS run; a set-up it refuses raises :class:`SetupFailed`."""
+    kw = {"engine": engine} if engine else {}
+    code = fdtd.Run(sim_path, cleanup=True, verbose=0, numThreads=threads, **kw)
+    if code:
+        raise SetupFailed(f"openEMS stopped in its set-up (code {code}); see run.log")
 
 
 def _far_field(np, port, nf2ff, sim_path, freq):

@@ -13,6 +13,7 @@ from ..si.jobs import LINE_SPEC, PLAN_SPEC
 from ..si.board_jobs import BOARD_SPEC
 from ..si.eye_jobs import EYE_SPEC
 from ..si.net_jobs import NET_SPEC
+from .board_checks import BOARD_INPUTS, PDN_SPEC, THERMAL_SPEC
 from .engine import JobKind
 from .hertzon import SOLVE_SPEC as HERTZON_SPEC
 
@@ -47,7 +48,9 @@ KINDS: dict[str, JobKind] = {k.id: k for k in (
               "port_ohms": ("number", False, "port impedance (default 50)"),
               "max_cells_m": ("number", False, "refuse models above this many "
                               "million cells (default 20)"),
-              "threads": ("number", False, "solver threads; 0 lets it choose")}),
+              "threads": ("number", False, "solver threads; 0 lets it choose"),
+              "solver_engine": ("text", False, "the openEMS engine: gpu, cpu, multithreaded "
+                                "or basic; empty for its own default")}),
     JobKind(
         "line-model", "Transmission line, wideband",
         "Frequency-dependent RLGC of one trace or coupled traces (eddy-current R and L, "
@@ -86,6 +89,20 @@ KINDS: dict[str, JobKind] = {k.id: k for k in (
         inputs={"board": "a saved LayoutBoard (.json), e.g. from si_board_snapshot",
                 "stackup": "the board's pcb_get_layer_stackup reply (.json)"},
         spec=BOARD_SPEC),
+    JobKind(
+        "pdn-dc", "Supply rail, DC drop",
+        "The voltage a supply rail loses in its copper and its return, at every "
+        "load: eda-agent's own solver, and FYPA reading the board by itself.",
+        inputs={**BOARD_INPUTS, "pcbdoc": "the same board as a saved .PcbDoc, optional: "
+                                          "FYPA needs it"},
+        spec=PDN_SPEC, agree_within=0.10),
+    JobKind(
+        "board-thermal", "Board temperature",
+        "The steady temperature of the board under the heat of its parts: eda-agent's "
+        "own solver, and FYTA reading the board by itself.",
+        inputs={**BOARD_INPUTS, "pcbdoc": "the same board as a saved .PcbDoc, optional: "
+                                          "FYTA needs it"},
+        spec=THERMAL_SPEC, agree_within=0.20),
     JobKind(
         "hertzon-solve", "Hertzon project, 3D FEM",
         "S-parameters of a design in a Hertzon project (antenna, filter, waveguide, "

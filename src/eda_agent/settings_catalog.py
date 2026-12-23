@@ -291,12 +291,27 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "the solver run, so the bindings find their DLLs."),
     EnvVar("EDA_AGENT_OPENEMS_PYTHON", "Simulation", "this Python, then `python` on PATH",
            "A Python that can `import openEMS`, used to run the solver."),
+    EnvVar("EDA_AGENT_OPENEMS_ENGINE", "Simulation", "openEMS's own default",
+           "The engine openEMS solves with: `gpu`, `cpu` (both need a version "
+           "after 0.37.0), `multithreaded` or `basic`. When openEMS has no such "
+           "engine, or no usable graphics card, its default runs and the "
+           "results say so."),
     EnvVar("EDA_AGENT_HERTZON_CLI", "Simulation",
            r"`hertzon-cli` on `PATH`, then `%LOCALAPPDATA%\Programs\Hertzon`, "
            "then `~/.local/share/hertzon`",
            "Hertzon's command line (`hertzon-cli`), or a Hertzon folder that "
            "holds it (directly or in `.venv`), for the `hertzon` simulation "
            "engine and `sim_hertzon_solve`."),
+    EnvVar("EDA_AGENT_FYPA", "Simulation", "`FYPA` on `PATH`",
+           "The FYPA folder (a source checkout with its `.venv`) or its program, for the "
+           "`fypa` engine: a second opinion on a supply rail's DC drop."),
+    EnvVar("EDA_AGENT_FYTA", "Simulation", "`FYTA` on `PATH`",
+           "The FYTA folder (a source checkout with its `.venv`), for the `fyta` engine: "
+           "a second opinion on the board's temperature."),
+    EnvVar("EDA_AGENT_ALTIUM_CRUNCHER", "3D models and Altium SDK",
+           "`altium-cruncher` or `acr` on `PATH`",
+           "The altium-cruncher program (the command line of altium_monkey) or the folder "
+           "that holds it, for `proj_export_offline`."),
     # ---- 3D and SDK -----------------------------------------------------
     EnvVar("EDA_AGENT_STEP_WRITER", "3D models and Altium SDK", "cadquery",
            "`freecad` tries FreeCAD before CadQuery when building a STEP "
@@ -431,12 +446,6 @@ PROFILE_KEYS: dict[str, dict[str, str]] = {
                      "its own).",
         "schematic_snap_grid_mil": "Schematic snap grid, in mils.",
         "schematic_visible_grid_mil": "Schematic visible grid, in mils.",
-    },
-    "phase_gates.json": {
-        "stages": "The NPI stages this owner runs, e.g. `[\"evt\", \"dvt\", "
-                  "\"pvt\"]`. Absent means none.",
-    },
-}
         "symbol_units": "Units `lib_open_library` sets on a symbol library "
                         "(default: `schematic_units`).",
         "symbol_snap_grid_mil": "Its snap grid, in mils (default: the "
@@ -454,3 +463,9 @@ PROFILE_KEYS: dict[str, dict[str, str]] = {
                                       "set by hand.",
         "footprint_axis_snap_range_mm": "Its Axis Snap Range, in mm; listed "
                                         "to be set by hand.",
+    },
+    "phase_gates.json": {
+        "stages": "The NPI stages this owner runs, e.g. `[\"evt\", \"dvt\", "
+                  "\"pvt\"]`. Absent means none.",
+    },
+}

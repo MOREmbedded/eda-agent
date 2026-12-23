@@ -718,6 +718,8 @@ GAPS: dict[str, str] = {
     "proj_annotation_matrix_set_state": "built on the Altium rows commands; not written for KiCad",
     "proj_multiboard_connections": "Altium multi-board designs (.PrjMbd); KiCad has none",
     "proj_multiboard_audit": "Altium multi-board designs (.PrjMbd); KiCad has none",
+    "proj_export_offline": "altium_monkey reads Altium files; kicad-cli exports KiCad's",
+    "proj_export_offline_status": "as proj_export_offline",
     "proj_export_multiboard_step": "Altium multi-board assemblies (.MbaDoc); KiCad has none",
     "rows_create": "the rows commands are Altium bridge commands; not written for KiCad",
     "rows_delete": "the rows commands are Altium bridge commands; not written for KiCad",

@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Watch one ``hertzon-cli`` run and record how it ended.
+"""Watch one run of another program and record how it ended.
 
-Started by ``eda_agent.simulation.hertzon.start_solve`` as its own process
-(``python -I hertzon_runner.py FOLDER -- CMD ...``), so a solve outlives
-the eda-agent session that started it. Hertzon is GPL-2.0-or-later: it is
-only ever run as a program, never imported, and this file uses the
-standard library alone.
+Started by ``eda_agent.simulation.program.start`` as its own process
+(``python -I program_runner.py FOLDER -- CMD ...``), so a solve outlives
+the eda-agent session that started it. The programs are GPL or AGPL
+(Hertzon, FYPA, FYTA): they are only ever run as programs, never
+imported, and this file uses the standard library alone.
 
 In ``FOLDER`` it writes:
 
-- ``progress.jsonl``: Hertzon's progress events (its stderr, one JSON
-  object per line with ``--progress json``),
-- ``summary.json``: Hertzon's summary (its stdout with ``--json``),
+- ``progress.jsonl``: what the program says on stderr (Hertzon's progress
+  events, one JSON object per line; the others' log lines),
+- ``summary.json``: what it prints on stdout (its JSON answer),
 - ``exit.json``: ``{"code": <exit code>, "finished": <time>}`` once the
   program has ended. Its presence is what marks the run as over.
 """
@@ -49,7 +49,7 @@ def _write_exit(folder: str, code: int, error: str = "") -> None:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 3 or argv[1] != "--":
-        print("usage: hertzon_runner.py FOLDER -- CMD [ARGS...]", file=sys.stderr)
+        print("usage: program_runner.py FOLDER -- CMD [ARGS...]", file=sys.stderr)
         return 2
     folder, cmd = argv[0], argv[2:]
     # No console window on Windows (0 elsewhere, where the flag does not exist).

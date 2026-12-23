@@ -1399,6 +1399,23 @@ _RECIPES: tuple[dict[str, Any], ...] = (
                  "whole design."),
     },
     {
+        "task": "Export from a saved Altium project with Altium closed, or hold Altium's own "
+                "BOM, netlist or Gerbers against an independent reading",
+        "keywords": ("offline", "closed", "monkey", "altium_monkey", "cruncher",
+                     "independent", "without altium", "ipc-2581", "ipc2581", "review bundle"),
+        "when": (("without", "altium"), ("altium", "closed"), ("monkey",), ("cruncher",),
+                 ("independent", "netlist"), ("independent", "bom"), ("ipc2581",),
+                 ("ipc-2581",), ("review", "bundle")),
+        "document_kind": "project",
+        "backends": ("altium",),
+        "use": ["proj_export_offline", "proj_export_offline_status"],
+        "avoid": [("proj_open", "opens the project in Altium, which an export from the "
+                                "saved files does not need")],
+        "note": ("Reads the files as last saved. For an open design with unsaved edits, and "
+                 "for the files a board is ordered from, use the tools that ask Altium. "
+                 "Needs the altium-monkey feature (eda-agent features)."),
+    },
+    {
         "task": "Check how the boards of a multi-board design connect (power, ground, shorts, unmated connectors)",
         "keywords": ("multi-board", "multiboard", "mbsdoc", "prjmbd", "system",
                      "boards", "connector", "mating", "interconnect", "harness"),
