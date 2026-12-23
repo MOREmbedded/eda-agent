@@ -151,6 +151,22 @@ The Touchstone file can go straight on to the other tools:
 passive SPICE macromodel), `sim_read_touchstone`, or a `touchstone-check`
 job on the `scikit-rf` engine for an independent second opinion.
 
+### Planar MoM
+
+Hertzon 0.4.22 and later also solve planar designs (patches, microstrip,
+stacked layers) with a 2.5D method of moments instead of finite elements,
+marked experimental by its authors. Such a design is solved the same way.
+It meshes surfaces once and has no adaptive passes, so the results give
+`unknowns` instead of `tetrahedra` and `adaptive_passes`, there is no
+convergence verdict, and a note says which mesh was used.
+
+## Checked with
+
+Hertzon 0.4.23 on Linux: its four-patch array example (planar, 21
+frequencies) solved in 35 s through the engine and passed the passivity
+check. A finite-element design has so far been run only against the
+documented command line, with a stand-in for the solver.
+
 ## Limits
 
 - eda-agent solves projects made in Hertzon. It does not yet build a

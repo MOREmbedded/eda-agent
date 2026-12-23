@@ -164,7 +164,9 @@ def test_the_both_backend_lower_bound_is_still_true():
     actual = _registered("both")
     readme = README.read_text(encoding="utf-8", errors="replace")
 
-    bounds = [int(m) for m in re.findall(r"(\d{3})\+\s*with both", readme, re.I)]
+    bounds = [int(m.replace(",", "")) for m in
+              re.findall(r"(?<![\d,])(\d{1,3}(?:,\d{3})+|\d{3,})\+\s*with both",
+                         readme, re.I)]
     assert bounds, (
         "the README no longer states a '<N>+ with both' lower bound; if "
         "the wording changed, update this test to match it")

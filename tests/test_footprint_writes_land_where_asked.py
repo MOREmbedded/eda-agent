@@ -119,6 +119,10 @@ def test_the_realignment_moves_by_the_origin_difference_once_each():
     body = _routine("AlignCopiedFootprint")
     assert "DX := FootprintOriginX(Dest) - FootprintOriginX(Src)" in body
     assert "DY := FootprintOriginY(Dest) - FootprintOriginY(Src)" in body
-    assert "Seen.IndexOf(Addr) < 0" in body, "a primitive the iterator yields twice moves once"
+    # The address alone made every object look the same on AD 26.12.2, so the
+    # key also carries what the primitive is and where it is.
+    assert "Seen.IndexOf(Addr + PrimKeyTail(Prim)) < 0" in body, (
+        "a primitive the iterator yields twice moves once")
+    assert "Seen.Add(Addr + PrimKeyTail(Prim))" in body
     assert "Prims.Free" not in body
     assert body.index("Dest.GroupIterator_Destroy(Iter)") < body.index("Prim.MoveByXY(DX, DY)")

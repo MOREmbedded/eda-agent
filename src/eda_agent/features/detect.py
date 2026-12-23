@@ -261,6 +261,21 @@ def _program_hertzon(deep: bool) -> tuple[str, str]:
     return found["cli"], (cli_version(found["cli"]) if deep else "")
 
 
+def _program_altium_solver(name: str) -> Callable[[bool], tuple[str, str]]:
+    """FYPA or FYTA; ``deep`` also asks it its version."""
+    def look(deep: bool) -> tuple[str, str]:
+        from ..simulation.altium_solvers import find, version
+        found = find(name)
+        return found["path"], (version(name) if deep and found["available"] else "")
+    return look
+
+
+def _program_altium_cruncher(deep: bool) -> tuple[str, str]:
+    from ..altium_monkey import find, version
+    found = find()
+    return found["path"], (version() if deep and found["available"] else "")
+
+
 PROGRAMS: dict[str, Callable[[bool], tuple[str, str]]] = {
     "ngspice": _program_ngspice,
     "ltspice": _program_ltspice,
@@ -269,6 +284,9 @@ PROGRAMS: dict[str, Callable[[bool], tuple[str, str]]] = {
     "kicad": _program_kicad,
     "openems": _program_openems,
     "hertzon": _program_hertzon,
+    "fypa": _program_altium_solver("fypa"),
+    "fyta": _program_altium_solver("fyta"),
+    "altium-cruncher": _program_altium_cruncher,
 }
 
 

@@ -97,6 +97,7 @@ COVERED: dict[str, str] = {
     "pcb_measure_clearance": "kicad_measure_clearance",
     "pcb_check_placement_collision": "kicad_check_placement_collision",
     "pcb_save_board_text": "kicad_get_board_text",
+    "lib_render_symbol": "kicad_export_symbol_svg",
     "pcb_file_info": "kicad_get_board_summary",
     "pcb_get_design_rules": "kicad_get_design_rules",
     "pcb_get_rule_properties": "kicad_get_design_rules",
@@ -332,7 +333,8 @@ NOT_APPLICABLE: dict[str, str] = {
         "app_restart_mcp_server")},
     # Altium document and library bookkeeping.
     **{name: _ALT_DOC for name in (
-        "app_open_document", "app_reload_document", "lib_set_active_part",
+        "app_open_document", "app_reload_document", "lib_open_library",
+        "lib_set_active_part",
         "sch_get_component_models")},
     **{name: _DBLIB for name in (
         "lib_backup_library", "lib_extract_step_models",
@@ -357,6 +359,13 @@ NOT_APPLICABLE: dict[str, str] = {
         "eng_compare_live_ipc_footprint", "eng_eco_preview_live",
         "eng_ltspice_deck_from_schematic", "eng_validate_library_live",
         "eng_ltspice_compare_schematic")},
+    # Altium documents and project settings with no KiCad counterpart.
+    "proj_outjob_outputs": _OUTJOB,
+    "proj_device_sheet_folders": "Altium device sheets; KiCad reuses sheets as plain hierarchical files",
+    "sch_place_device_sheet": "Altium device sheets; KiCad reuses sheets as plain hierarchical files",
+    "proj_vcs_status": "Altium's own version control binding; a KiCad project is plain files",
+    "proj_update_drawing": "Altium Draftsman drawings",
+    "lib_bodies_to_generic": "Altium extruded, cylinder and sphere 3D bodies; KiCad footprints link model files",
     # A KiCad dimension's ends are plain points: nothing binds them.
     "pcb_dimension_bindings": "Altium binds a dimension's ends to pads and arcs; KiCad does not",
     # Altium's own MCP server lives inside Altium Designer.
@@ -368,8 +377,8 @@ NOT_APPLICABLE: dict[str, str] = {
         "altium365_get_project", "altium365_list_components",
         "altium365_list_library_folders", "altium365_list_projects",
         "altium365_list_workspaces", "altium365_publish_library_file",
-        "altium365_create_draft_from_file", "altium365_create_draft_item",
-        "altium365_set_item_text",
+        "altium365_create_draft_from_file", "altium365_set_item_text",
+        "altium365_scan_where_used", "altium365_where_used",
         "altium365_read_object", "altium365_release_component", "altium365_run_query",
         "altium365_set_component_parameters", "altium365_scan_library",
         "altium365_update_library", "altium365_search_library",
@@ -648,6 +657,9 @@ GAPS: dict[str, str] = {
     "pcb_route_diff_pair": "not written",
     "route_audit_plan": "not ported",
     "route_build_offline_package": "not ported",
+    "pcb_compare_boards": "the comparison reads Altium boards; no KiCad board is read into it yet",
+    "sch_compare_sheets": "the comparison reads Altium sheets; no KiCad sheet is read into it yet",
+    "pcb_import_dxf": "KiCad imports DXF through its Import Graphics dialog; no tool drives it yet",
     "pcb_fanout_pads": "the fan-out plan reads an Altium board; no KiCad board is read into it yet",
     "pcb_route_path": "the waypoint route reads an Altium board; no KiCad board is read into it yet",
     "pcb_drag_copper": "the drag reads an Altium board; no KiCad board is read into it yet",
@@ -717,6 +729,8 @@ GAPS: dict[str, str] = {
     "proj_annotation_matrix_set_state": "built on the Altium rows commands; not written for KiCad",
     "proj_multiboard_connections": "Altium multi-board designs (.PrjMbd); KiCad has none",
     "proj_multiboard_audit": "Altium multi-board designs (.PrjMbd); KiCad has none",
+    "proj_export_offline": "altium_monkey reads Altium files; kicad-cli exports KiCad's",
+    "proj_export_offline_status": "as proj_export_offline",
     "proj_export_multiboard_step": "Altium multi-board assemblies (.MbaDoc); KiCad has none",
     "rows_create": "the rows commands are Altium bridge commands; not written for KiCad",
     "rows_delete": "the rows commands are Altium bridge commands; not written for KiCad",

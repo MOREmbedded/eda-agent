@@ -29,6 +29,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 |---|---|---|
 | `EDA_AGENT_WORKSPACE` | `%USERPROFILE%\EDA Agent\workspace` | The folder Python and the Altium script exchange request and response files through. Must agree on both sides; `eda-agent health` checks it. |
 | `EDA_AGENT_POINTER_FILE` | `C:\ProgramData\eda-agent\workspace-path.txt` | Where Python writes the resolved workspace path for the Altium script to read (DelphiScript cannot read environment variables). Mainly for tests. |
+| `EDA_AGENT_ALTIUM_SCRIPT_PROJECT` | off | Full path of the installed `Altium_API.PrjScr`. When set, the first design command starts the polling loop in the open Altium if it is not running. |
 | `EDA_AGENT_ALTIUM_PROCESS` | `X2.exe`, then `DXP.exe` | The Altium process name `doctor` and the bridge look for, if yours differs. |
 | `EDA_AGENT_ALTIUM_DIR` | found from the registry | Altium's install folder, used to read its translated menu and dialog captions. Set it to aim at a second Altium version. |
 | `EDA_AGENT_KEEP_BOARD_IN_VIEW` | off | `1` fits the board or sheet in view after each edit, at most every two seconds. Same as Keep board in view on the Config tab; either one turns it on. |
@@ -58,6 +59,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 | Variable | Default | What it does |
 |---|---|---|
 | `EDA_AGENT_LOG_DIR` | `%USERPROFILE%\EDA Agent\logs` | Folder of the rotating, secret-redacting server log. |
+| `EDA_AGENT_REPLY_DIR` | off | A folder that keeps every bridge reply whole, one JSON file per call with its command and parameters, for debugging. The files hold design data and are never cleared. |
 | `EDA_AGENT_LOG_MAX_MB` | 10 | Rotate a log file at this size. |
 | `EDA_AGENT_LOG_BACKUPS` | 5 | Rotated log files kept. |
 | `EDA_AGENT_LOG_TOTAL_MAX_MB` | 200 | Hard cap for the whole log folder. The oldest rotated files go first. |
@@ -127,12 +129,16 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 | `EDA_AGENT_NGSPICE` | `ngspice_con` or `ngspice` on `PATH`, then `C:\Spice64\bin` | The ngspice console program, or the folder it was unzipped to. |
 | `EDA_AGENT_OPENEMS_DIR` | none | The unzipped openEMS folder (Windows build). Added to `PATH` for the solver run, so the bindings find their DLLs. |
 | `EDA_AGENT_OPENEMS_PYTHON` | this Python, then `python` on PATH | A Python that can `import openEMS`, used to run the solver. |
+| `EDA_AGENT_OPENEMS_ENGINE` | openEMS's own default | The engine openEMS solves with: `gpu`, `cpu` (both need a version after 0.37.0), `multithreaded` or `basic`. When openEMS has no such engine, or no usable graphics card, its default runs and the results say so. |
 | `EDA_AGENT_HERTZON_CLI` | `hertzon-cli` on `PATH`, then `%LOCALAPPDATA%\Programs\Hertzon`, then `~/.local/share/hertzon` | Hertzon's command line (`hertzon-cli`), or a Hertzon folder that holds it (directly or in `.venv`), for the `hertzon` simulation engine and `sim_hertzon_solve`. |
+| `EDA_AGENT_FYPA` | `FYPA` on `PATH` | The FYPA folder (a source checkout with its `.venv`) or its program, for the `fypa` engine: a second opinion on a supply rail's DC drop. |
+| `EDA_AGENT_FYTA` | `FYTA` on `PATH` | The FYTA folder (a source checkout with its `.venv`), for the `fyta` engine: a second opinion on the board's temperature. |
 
 ### 3D models and Altium SDK
 
 | Variable | Default | What it does |
 |---|---|---|
+| `EDA_AGENT_ALTIUM_CRUNCHER` | `altium-cruncher` or `acr` on `PATH` | The altium-cruncher program (the command line of altium_monkey) or the folder that holds it, for `proj_export_offline`. |
 | `EDA_AGENT_STEP_WRITER` | cadquery | `freecad` tries FreeCAD before CadQuery when building a STEP model. With neither, the body is extruded and the reply says so. |
 | `EDA_AGENT_SDK_JSON` | `reference/altium_sdk.json` | The reflected Altium SDK that `sdk-coverage` reads. |
 | `EDA_AGENT_SDK_SYMBOLS` | Altium's scripting engine library | The scripting DLL `sdk-symbols` reads its symbol table from. |
@@ -215,10 +221,19 @@ A profile also holds naming, design rules, ERC levels, fab profiles, modes and t
 
 | Key | What it does |
 |---|---|
-| `pcb_units` | Units for new boards (documentation only: no bridge command sets them on a live board). |
+| `footprint_axis_snap_range_mm` | Its Axis Snap Range, in mm; listed to be set by hand. |
+| `footprint_snap_distance_mm` | Its Snap Distance, in mm; listed to be set by hand. |
+| `footprint_snap_grid_mm` | Its Global Board Snap Grid step, in mm. |
+| `footprint_units` | Units `lib_open_library` sets on a footprint library, `mm` or `mil` (default: `pcb_units`). |
+| `pcb_units` | Units for new boards (documentation only for a board; a footprint library follows them when it has none of its own). |
 | `schematic_snap_grid_mil` | Schematic snap grid, in mils. |
 | `schematic_units` | Units for new schematic documents. |
 | `schematic_visible_grid_mil` | Schematic visible grid, in mils. |
+| `symbol_show_comment_designator` | Whether it shows Comment and Designator; no script can set it, so it is listed to be ticked by hand. |
+| `symbol_show_hidden_pins` | Whether it shows hidden pins. |
+| `symbol_snap_grid_mil` | Its snap grid, in mils (default: the schematic's). |
+| `symbol_units` | Units `lib_open_library` sets on a symbol library (default: `schematic_units`). |
+| `symbol_visible_grid_mil` | Its visible grid, in mils (default: the schematic's). |
 
 ### `phase_gates.json`
 
@@ -921,6 +936,17 @@ Refresh a scanned library: reread all but its bulk block, and say whether a full
 |---|---|---|
 | `--workspace` | `WORKSPACE` | Workspace URL (default: the profile's one). |
 | `--database-dir` | `DATABASE_DIR` | Keep the database here instead of in the profile. |
+
+#### `eda-agent altium365-scan-where-used`
+
+Read which managed parts every project and release of a workspace uses, for altium365_where_used; continues an unfinished scan, then rereads only what changed.
+
+| Argument | Takes | What it does |
+|---|---|---|
+| `--workspace` | `WORKSPACE` | Workspace URL (default: the profile's one). |
+| `--database-dir` | `DATABASE_DIR` | Keep the database here instead of in the profile. |
+| `--workers` | `WORKERS` | Projects read at once (1-8). |
+| `--max-age-hours` | `MAX_AGE_HOURS` | Read a project again when older than this. |
 
 ### Experimental
 

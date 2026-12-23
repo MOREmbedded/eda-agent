@@ -74,7 +74,10 @@ from .altium365 import register_altium365_tools
 from .pinouts import register_pinout_tools
 from .library_verify import register_library_verify_tools
 from .library_finish import register_library_finish_tools
+from .library_open import register_library_open_tools
+from .offline_export import register_offline_export_tools
 from .library_patterns import register_library_pattern_tools
+from .documents import register_document_tools
 from .altium_mcp import register_altium_mcp_tools
 from .requests import register_mode_prompts, register_request_prompts
 
@@ -262,8 +265,11 @@ def register_all_tools(mcp):
     register_altium365_tools(mcp)
     register_library_verify_tools(mcp)
     register_library_finish_tools(mcp)
+    register_library_open_tools(mcp)
+    register_offline_export_tools(mcp)
     register_library_pattern_tools(mcp)
     register_altium_mcp_tools(mcp)
+    register_document_tools(mcp)
 
 
 def register_backend(
@@ -352,6 +358,19 @@ def _register_minimal(mcp, backend: str) -> str:
         # across everything captured above even though the client sees
         # only these two.
         mcp.tool()(registry.get(tool_name).fn)
+    # THE SERVER HAS TO KNOW THE TOOLS IT DOES NOT LIST. It converts a
+    # call's lengths, reads lists given as text and refuses unknown
+    # arguments by the signature of the tool tool_invoke names, and finds
+    # that through its own tools and ``hidden``. Without this the registry
+    # was the only place they lived: the arguments went through as given
+    # while the reply was still converted, so footprint_check_3d_model in a
+    # mil session read mils as millimetres and answered 39.37 times off.
+    hidden = dict(getattr(mcp, "hidden", None) or {})
+    hidden.update(getattr(registry, "hidden", None) or {})
+    for tool_name in registry.names:
+        if tool_name not in MINIMAL_TOOLS:
+            hidden[tool_name] = registry.get(tool_name)
+    mcp.hidden = hidden
     return name
 
 
@@ -491,8 +510,11 @@ __all__ = [
     "register_pinout_tools",
     "register_library_verify_tools",
     "register_library_finish_tools",
+    "register_library_open_tools",
+    "register_offline_export_tools",
     "register_library_pattern_tools",
     "register_altium_mcp_tools",
+    "register_document_tools",
     "register_request_prompts",
     "register_mode_prompts",
     "register_project_tools",

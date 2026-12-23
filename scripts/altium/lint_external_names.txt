@@ -245,6 +245,7 @@ eNoDielectric
 eNoDimension
 eNoERC
 eNoLayer
+eNoShape
 eNote
 eOctagonal
 Eof
@@ -364,11 +365,13 @@ ExtractFilePath
 FileAge
 FileClose
 FileExists
+FileGetAttr
 FileOpen
 FindFiles
 fmOpenRead
 fmShareDenyNone
 ForceDirectories
+RemoveDir
 FormatDateTime
 fsNormal
 fsStayOnTop

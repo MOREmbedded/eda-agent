@@ -191,7 +191,8 @@ def register_emc_tools(mcp) -> None:
         }
 
     @mcp.tool()
-    async def sim_em_run(folder: str, threads: int = 0) -> dict[str, Any]:
+    async def sim_em_run(folder: str, threads: int = 0,
+                         engine: str = "") -> dict[str, Any]:
         """Start openEMS on a model folder from sim_em_build_model.
 
         Returns at once; the solve runs as its own process and can take
@@ -201,9 +202,13 @@ def register_emc_tools(mcp) -> None:
         Args:
             folder: the model folder.
             threads: solver threads; 0 lets openEMS choose.
+            engine: empty for EDA_AGENT_OPENEMS_ENGINE, else openEMS's own
+                default. "gpu" (a graphics card) and "cpu" (experimental, fast)
+                need an openEMS after 0.37.0; without them the default engine
+                runs and the results say so. Also "multithreaded", "basic".
         """
         from ..emc.openems import start_run
-        return await asyncio.to_thread(start_run, folder, "", int(threads))
+        return await asyncio.to_thread(start_run, folder, "", int(threads), str(engine or ""))
 
     @mcp.tool()
     async def sim_em_results(folder: str, wait_s: float = 0.0,

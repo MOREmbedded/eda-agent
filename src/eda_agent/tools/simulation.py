@@ -181,13 +181,15 @@ def register_simulation_tools(mcp) -> None:
             return {"ok": False, "error": str(exc.args[0])}
 
     @mcp.tool()
-    async def sim_job_compare(job: str, rel_tol: float = 0.02) -> dict[str, Any]:
+    async def sim_job_compare(job: str, rel_tol: float = 0.0) -> dict[str, Any]:
         """Set the engines' answers on one job side by side: every metric two
         or more engines gave, its spread, and any check they disagree on.
 
         Args:
             job: the job id.
-            rel_tol: relative spread still counted as agreement (0.02 = 2 %).
+            rel_tol: relative spread still counted as agreement (0.05 = 5 %);
+                0 takes the job kind's own (2 %; pdn-dc 10 %, board-thermal
+                20 %).
         """
         from .. import simulation as sim
         try:

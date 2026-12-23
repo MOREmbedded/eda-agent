@@ -182,6 +182,35 @@ Expect the result to be within a few kelvin of a careful measurement when
 the powers and the air are known, and to rank design changes (more vias, a
 bigger pour, a different orientation) reliably.
 
+## A second opinion from FYTA
+
+[FYTA](https://github.com/anarthrous-eda/FYTA) is a separate
+finite-element solver of board temperature (AGPL-3.0-or-later). It reads the
+saved `.PcbDoc` by itself and shares no code with eda-agent. The
+`board-thermal` job runs both and compares the rise above the air:
+
+```json
+sim_job_run(kind="board-thermal", engines=["eda-agent", "fyta"],
+            inputs={"board": "D:/run/board.json", "stackup": "D:/run/stackup.json",
+                    "pcbdoc": "D:/work/Board.PcbDoc"},
+            spec={"powers": {"U1": 3.0}, "ambient_c": 25})
+```
+
+Measured on FYTA's example board, 3 W in one QFN: the mean board
+temperature agreed within 1 %, and the rise at the hottest spot, the board
+under the part and the junction differed by 16 to 17 % (37.8 K against
+45.0 K at the peak). The difference is local to the package, where the two
+programs spread the part's heat into the copper differently. The job allows
+20 %, which is about what either program can promise there.
+
+FYTA takes package resistances from the design's own parameters; `packages`
+in the job is for eda-agent.
+
+Install: clone FYTA, run `uv sync` in it, then
+`eda-agent features --set-path EDA_AGENT_FYTA=D:\Tools\FYTA`. Use the
+source folder: the Windows program `FYTA.exe` has no console, so it cannot
+give its answer back.
+
 ## What is not modelled
 
 - Transients: the result is the temperature the board settles at.

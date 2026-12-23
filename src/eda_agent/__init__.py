@@ -2,7 +2,7 @@
 # Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """EDA Agent - MCP server bridging Altium Designer to MCP clients."""
 
-__version__ = "0.8.6.dev0"
+__version__ = "0.8.7.dev0"
 
 
 def _let_go_of_the_launcher() -> None:

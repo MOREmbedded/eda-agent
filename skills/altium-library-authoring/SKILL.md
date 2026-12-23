@@ -26,11 +26,25 @@ The binding rules for this skill are in [RULES.md](RULES.md), generated from
 - Client skills: `<workspace>\.eda-agent\skills`. Working data: `<workspace>\.eda`.
 - Nothing goes on the system drive. The Altium tool `lib_generate_ipc_batch` leaves a STEP copy in the user's Temp folder: delete it.
 
+## The fast path, one call per step
+
+| Step | Call | Instead of |
+| --- | --- | --- |
+| 1. Is it there already, what to copy | `lib_plan_part`, `lib_plan_batch` | searching the library word by word |
+| 2. Pin list | `part_get_pinout` | reading a PDF table |
+| 3. New item in a `__Draft` folder | `altium365_create_draft_from_file` | clicking through Explorer |
+| 4. Open, with units, grids, hidden pins | `lib_open_library` (every library in one call) | `sch_set_units`, `obj_set_grid`, `pcb_set_grids` |
+| 5. House markings | `lib_finish_footprint`, `lib_finish_symbol` | texts, arcs and regions one at a time |
+| 6. Check | `lib_verify_item`, then `lib_check_rules` | reading objects back by hand |
+
+Changing an existing item: `altium365_where_used` first, for all items at once.
+
 ## Before creating anything in Altium
 - Load the rules first: `lib_get_rules` with the object kind (symbol, footprint, model3d, a365-item). Altium edit tools
   refuse their first call until they are loaded. Before handing an item over, answer every MUST rule with `lib_check_rules`.
 - Check the library first (the workspace's library database / A365 search): MPN, family, package. Reuse, never duplicate.
-- A365 opens every item with its own defaults: set document options first (units, grids, visibility), then draw.
+- A365 opens every item with its own defaults: `lib_open_library` first, then draw. The values are the profile's
+  (`document_settings.json`: `symbol_*`, `footprint_*`).
 - A new A365 footprint item has only Mechanical1: define the layer set (`lib_set_mech_layers`, library focused) before drawing.
 
 ## Altium SchLib
@@ -50,12 +64,20 @@ The binding rules for this skill are in [RULES.md](RULES.md), generated from
   then `obj_zoom point` + `app_screenshot`. Look at every part after editing.
 - `lib_create_symbol_in_parts` on an Explorer-created symbol makes NAME_1 beside the empty NAME: save, delete the empty one
   (by index), rename NAME_1.
-- `obj_set_grid` writes the grids, but the status bar updates only on the next redraw. Tools|Document Options checkboxes:
-  click the label, verify by screenshot.
+- No-connect mark on a pin (Properties > Symbols > Outside = "Not Logic Connection", an X at the pin root):
+  `obj_modify ePin`, filter `Designator=..`, set `Symbol_Outer=6`. There is no separate checkbox.
+- Hide a pin name: `obj_modify ePin` set `ShowName=false`. With Show Hidden Pins on, the library editor still draws it;
+  it is hidden on the sheet.
+- `lib_add_symbol_rectangle` can come back with Location and Corner swapped: set both, then read them back.
+- The grids are written at once, but the status bar shows them only after the next redraw. "Show Comment/Designator" in
+  Tools|Document Options cannot be set by a script: click the label, verify by screenshot.
 
 ## Altium PcbLib
 - `.Designator` text: Text type STRING, never Frame. A Frame's Location is its lower-left corner, so it never reads 0,0.
   `lib_add_footprint_text(justification="center", frame_width=...)` makes a Frame: convert it and read it back.
+- Silkscreen check on every footprint created or touched, existing ones included: read TopOverlay and BottomOverlay back;
+  no track, arc or region on a pad or inside its mask clearance. Corner triangles and fills left by a wizard or an older
+  footprint are the usual leftover.
 - Two texts on the same spot: a click picks only the top one; move one aside, fix, move back.
 - `pcb_get_mech_layer_names` does not work on a PcbLib; `lib_count_layer_objects` shows occupied layers.
 - Component Rule Check: `lib_check_pcblib` (or `obj_run_process PCB:ComponentRuleCheck`). "duplicate primitives/pads" on a
@@ -67,6 +89,11 @@ The binding rules for this skill are in [RULES.md](RULES.md), generated from
 ## Altium 3D models
 - Order: ready model (A365, existing footprint, maker's STEP) -> Altium IPC wizard STEP via `lib_generate_ipc_batch`
   (`lib_ipc_batch_template` gives the CSV columns) -> never hand-built boxes.
+- BGA is the exception to the wizard STEP: it draws every ball as a 0.60 mm sphere at z 0 to 0.60 whatever b and A1 are.
+  Without a maker's STEP use `lib_create_3d_model` with substrate and mold boxes, a pin-1 dot and
+  `terminals {"kind": "ball", "height": A1, "diameter": b}`. Before linking, read one ball's bounding box: b wide, A1 high.
+- `lib_create_3d_model` reads `terminals` in the session unit and the solids in mm: call `length_units("mm")` first,
+  otherwise a 0.4 ball becomes 0.4 mil.
 - Link with `lib_link_3d_model` + `lib_set_3d_body`; Override Color off so STEP colours show; check in 3D.
 
 ## Altium 365 component editor (UI, no API route)

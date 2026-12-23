@@ -413,3 +413,18 @@ def test_the_tools_describe_and_solve(cli, project):
     assert not bad["ok"] and "sweep_type" in bad["error"]
     missing = call("sim_hertzon_describe", {"project": str(project.parent / "x.hzn")})
     assert not missing["ok"] and missing["feature"] == "hertzon"
+
+
+def test_a_planar_design_is_not_reported_as_an_adaptive_mesh(cli, project, monkeypatch):
+    """Hertzon's summary counts Planar MoM unknowns as tetrahedra and calls
+    the single solve converged; neither says anything about the accuracy."""
+    monkeypatch.setenv("FAKE_HERTZON_MODE", "planar")
+    r = sim.submit("hertzon-solve", "hertzon", {"design": "Line50"}, {"project": str(project)})
+    st = wait_done(r["job"])
+    assert st["state"] == "done", st
+    res = st["results"]
+    assert res["metrics"]["unknowns"]["value"] == 3000
+    assert "tetrahedra" not in res["metrics"] and "adaptive_passes" not in res["metrics"]
+    assert "convergence" not in {v["check"] for v in res["verdicts"]}
+    note = next(n for n in res["notes"] if n.startswith("Planar MoM"))
+    assert "fast mesh" in note and "experimental" in note

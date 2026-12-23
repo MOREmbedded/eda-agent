@@ -110,6 +110,7 @@ def register_pdn_tools(mcp) -> None:
         worst tracks and vias by current (flagged against IPC-2221), loss
         per layer, and a grid-convergence error estimate. With
         ``return_net`` the ground rise is solved too and added.
+        sim_job_run kind "pdn-dc" sets this beside FYPA, an independent solver.
 
         Reads the whole board: on a very large board ask the user first.
 

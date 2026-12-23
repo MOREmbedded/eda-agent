@@ -29,7 +29,8 @@ MANUAL = "manual"     # no automatic check for this rule
 #: the rule's params the check answers manual instead of guessing.
 DEFAULTS: dict[str, dict[str, Any]] = {
     "footprint.designator-string": {"text_kind": "string", "x_mm": 0.0, "y_mm": 0.0,
-                                    "tol_mm": 0.01, "layer": "", "only_one": True},
+                                    "tol_mm": 0.01, "layer": "", "only_one": True,
+                                    "justification": "center"},
     "footprint.silk-not-on-pads": {"clearance_mm": 0.0},
     "footprint.mm-on-grid": {"grid_mm": None, "tol_mm": 0.0005},
     "footprint.pin1-assembly-marker": {"layer": "", "triangle_leg_mm": None,
@@ -42,6 +43,53 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "symbol.pins-on-grid": {"grid_mil": 100},
     "symbol.pins-match-table": {},
 }
+
+#: Rules the rules gate takes only from an automatic check: a verdict typed
+#: by the agent ("pass") does not count for them. The .Designator was
+#: handed over left-bottom justified, with the rule "answered", three
+#: times.
+AUTOMATIC_ONLY = frozenset({"footprint.designator-string"})
+
+#: Text justification names -> Altium's MultilineTextAutoPosition number
+#: (the ``justification`` field of the pcblib text rows).
+JUSTIFICATION_CODES = {
+    "top_left": 1, "center_left": 2, "bottom_left": 3,
+    "top_center": 4, "center": 5, "bottom_center": 6,
+    "top_right": 7, "center_right": 8, "bottom_right": 9,
+}
+_JUSTIFICATION_NAMES = {v: k for k, v in JUSTIFICATION_CODES.items()}
+_JUSTIFICATION_NAMES[0] = "none (anchor = lower-left of the baseline)"
+
+
+def justification_code(name: Any) -> Optional[int]:
+    """The Altium number for a justification name ("center", "Center",
+    "center/center", "middle" ...); None when it is not one."""
+    if isinstance(name, int):
+        return name if name in _JUSTIFICATION_NAMES else None
+    key = re.sub(r"[\s\-/]+", "_", str(name or "").strip().lower())
+    key = key.replace("centre", "center").replace("middle", "center")
+    if key in ("center_center", "center"):
+        return 5
+    return JUSTIFICATION_CODES.get(key)
+
+
+def justification_name(code: Any) -> str:
+    try:
+        return _JUSTIFICATION_NAMES.get(int(code), f"unknown ({code})")
+    except (TypeError, ValueError):
+        return f"unknown ({code})"
+
+
+def same_layer(a: Any, b: Any) -> bool:
+    """Two layer names for the same layer, loosely: case, spaces and
+    "Mechanical 19" / "M19" / "Mechanical Layer 19" spellings folded."""
+    def norm(name: Any) -> str:
+        key = _layer_key(name)
+        m = re.fullmatch(r"(?:m|mech|mechanical|mechanicallayer)(\d+)", key)
+        return f"mechanical{int(m.group(1))}" if m else key
+    na, nb = norm(a), norm(b)
+    return bool(na) and bool(nb) and (na == nb or na in nb or nb in na)
+
 
 #: Layer-name hints, case folded with spaces removed.
 _SILK = ("overlay", "silk")
@@ -260,28 +308,45 @@ def check_designator(rule: Rule, snap: dict) -> dict:
             problems.append(f"Location ({x:.3f}, {y:.3f}) mm, wanted "
                             f"({p['x_mm']}, {p['y_mm']}) +- {tol}")
     multiline = None
+    just_read: Optional[int] = None
     for row in snap.get("text_rows") or []:
         if str(row.get("text", "")).strip().lower() == ".designator" and \
                 (not layer or _on_layer(row, layer)):
             multiline = _bool(row.get("multiline"))
+            try:
+                just_read = int(row.get("justification"))
+            except (TypeError, ValueError):
+                just_read = None
             break
+    unknown = []
     kind = str(p.get("text_kind") or "").lower()
     if kind:
         if multiline is None:
-            problems_unknown = "text type (String/Frame) not read"
+            unknown.append("text type (String/Frame) not read")
         else:
-            problems_unknown = ""
             actual = "frame" if multiline else "string"
             if actual != kind:
                 problems.append(f".Designator is a {actual.upper()}, must be a {kind.upper()}")
-    else:
-        problems_unknown = ""
+    want_just = p.get("justification")
+    if want_just:
+        code = justification_code(want_just)
+        if code is None:
+            unknown.append(f"rule justification {want_just!r} is not a justification name")
+        elif just_read is None:
+            unknown.append("justification not read (deploy the current script and "
+                           "reload it in Altium)")
+        elif just_read != code:
+            problems.append(f".Designator justification is {justification_name(just_read)}, "
+                            f"must be {justification_name(code)} (Properties > "
+                            "Justification, both buttons)")
     if problems:
         return _result(rule, FAIL, "; ".join(problems))
-    if problems_unknown:
-        return _result(rule, UNKNOWN, problems_unknown + "; position and layer are right")
-    return _result(rule, PASS, ".Designator: one, right layer, centred, "
-                   + (kind or "any") + " text")
+    if unknown:
+        return _result(rule, UNKNOWN, "; ".join(unknown) + "; the rest is right")
+    return _result(rule, PASS, ".Designator: one, right layer, Location on target, "
+                   + (kind or "any") + " text"
+                   + (f", {justification_name(justification_code(want_just))} justified"
+                      if want_just else ""))
 
 
 def check_silk_on_pads(rule: Rule, snap: dict) -> dict:

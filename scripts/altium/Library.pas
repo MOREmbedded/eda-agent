@@ -566,8 +566,16 @@ Begin
         ServerDoc := Client.GetDocumentByPath(LibPath);
         If ServerDoc <> Nil Then
         Begin
-            Try ServerDoc.SetModified(True); Except NoteWriteFailed('mark library modified before reload'); End;
-            Try ServerDoc.DoFileSave(''); Except NoteWriteFailed('save library before reload (unsaved edits are lost)'); End;
+            If ReadOnlyHeld(LibPath, ServerDoc.Modified Or DocWasEdited(LibPath)) Then
+            Begin
+                { Edits that cannot be written would be dropped by the reopen. }
+                If ServerDoc.Modified Or DocWasEdited(LibPath) Then Exit;
+            End
+            Else
+            Begin
+                Try ServerDoc.SetModified(True); Except NoteWriteFailed('mark library modified before reload'); End;
+                Try ServerDoc.DoFileSave(''); Except NoteWriteFailed('save library before reload (unsaved edits are lost)'); End;
+            End;
         End;
     Except NoteWriteFailed('save library before reload (unsaved edits are lost)'); End;
 
@@ -1982,6 +1990,62 @@ Begin
         <> UpperCase(StringReplace(LibPath, '/', '\', -1)) Then
         Result := 'The focused PCB library is ' + Focused + ', not ' + LibPath
             + '. Focus the library you named and retry; nothing was changed.';
+End;
+
+{ Why LibPath names no library, or '': neither open in Altium nor on disk.   }
+Function MissingLibraryProblem(LibPath : String) : String;
+Var
+    Open : IServerDocument;
+Begin
+    Result := '';
+    Open := Nil;
+    Try Open := Client.GetDocumentByPath(LibPath); Except Open := Nil; End;
+    If Open <> Nil Then Exit;
+    If FileExists(LibPath) And LooksAbsolutePath(LibPath) Then Exit;
+    Result := 'No library is open at ' + LibPath + ' and there is no such file. '
+        + 'Give library_path in full, folder included.';
+End;
+
+{ True when the current PCB or schematic library is the one at LibPath.      }
+Function LibraryIsCurrent(LibPath : String) : Boolean;
+Var
+    PcbLib : IPCB_Library;
+    SchLib : ISch_Lib;
+Begin
+    Result := False;
+    If LowerCase(ExtractFileExt(LibPath)) = '.pcblib' Then
+    Begin
+        PcbLib := Nil;
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then Result := (PcbLibPathProblem(PcbLib, LibPath) = '');
+    End
+    Else
+    Begin
+        SchLib := Nil;
+        Try SchLib := SchServer.GetCurrentSchDocument; Except SchLib := Nil; End;
+        If SchLib <> Nil Then Result := SchLibIsAtPath(SchLib, LibPath);
+    End;
+End;
+
+{ Open LibPath, and show its own document when that left another in front.    }
+{ False when it is still not the current library.                            }
+Function BringLibraryForward(LibPath : String) : Boolean;
+Var
+    ServerDoc : IServerDocument;
+Begin
+    Result := LibraryIsCurrent(LibPath);
+    If Result Then Exit;
+    ResetParameters;
+    AddStringParameter('ObjectKind', 'Document');
+    AddStringParameter('FileName', LibPath);
+    RunProcess('WorkspaceManager:OpenObject');
+    Result := LibraryIsCurrent(LibPath);
+    If Result Then Exit;
+    ServerDoc := Nil;
+    Try ServerDoc := Client.GetDocumentByPath(LibPath); Except ServerDoc := Nil; End;
+    If ServerDoc = Nil Then Exit;
+    Try Client.ShowDocument(ServerDoc); Except End;
+    Result := LibraryIsCurrent(LibPath);
 End;
 
 { Modify one via inside a footprint (issue #84). The via is addressed by its }
@@ -5200,7 +5264,7 @@ Var
     AnchorX, AnchorY, FrameW, FrameH, FX, FY : Integer;
     Ang : Double;
     SingleLine, MultiRead : Boolean;
-    ReadX, ReadY : Integer;
+    ReadX, ReadY, JustRead : Integer;
 Begin
     UnitsStr := ExtractJsonValue(Params, 'units');
     If UnitsProblem(UnitsStr) <> '' Then
@@ -5412,6 +5476,8 @@ Begin
         End;
         MultiRead := False;
         Try MultiRead := Text.Multiline; Except End;
+        JustRead := -1;
+        Try JustRead := Text.MultilineTextAutoPosition; Except End;
         ReadX := Text.XLocation - Footprint.X;
         ReadY := Text.YLocation - Footprint.Y;
     Finally
@@ -5428,6 +5494,7 @@ Begin
         ',"text":"' + EscapeJsonString(TextStr) + '"' +
         ',"font_name":"' + EscapeJsonString(FontNameStr) + '"' +
         ',"justification":' + IntToStr(Just) +
+        ',"justification_read":' + IntToStr(JustRead) +
         ',"layer":"' + EscapeJsonString(LayerStr) + '"' +
         ',"x":' + FloatToJsonStr(X) +
         ',"y":' + FloatToJsonStr(Y) + '}';
@@ -5526,6 +5593,178 @@ Begin
         ',"current":"' + EscapeJsonString(CurName) + '"' +
         ',"footprints":' + FpsJson + '}';
     Result := BuildSuccessResponse(RequestId, RespJson);
+End;
+
+{..............................................................................}
+{ Lib_BodiesToGeneric - give the extruded, cylinder and sphere 3D bodies of a }
+{ PcbLib's footprints a generic (STEP) model of the same shape, through       }
+{ IPCB_Model.I_ReplicateToGeneric. Each body keeps its place; only its model  }
+{ changes, and the model type is read back. The library is not saved.        }
+{ Params: library_path (default the focused PcbLib), footprint (exact name,  }
+{ default every footprint), dry_run ("true": count only).                    }
+{..............................................................................}
+Function Lib_BodiesToGeneric(Params : String; RequestId : String) : String;
+Var
+    LibPath, FocusedPath, Wanted, FpName, RowsJson, Problem : String;
+    DryRun : Boolean;
+    Workspace : IWorkspace;
+    Doc : IDocument;
+    PcbLib : IPCB_Library;
+    Iter : IPCB_LibraryIterator;
+    Footprint : IPCB_LibComponent;
+    GrpIter : IPCB_GroupIterator;
+    Prim : IPCB_Primitive;
+    Body : IPCB_ComponentBody;
+    Model, Generic : IPCB_Model;
+    Before, After, Footprints, Bodies, Converted, Failed, Already, NoModel : Integer;
+    FpBodies, FpConverted, WouldConvert : Integer;
+    FpKey : String;
+Begin
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    Wanted := ExtractJsonValue(Params, 'footprint');
+    DryRun := LowerCase(ExtractJsonValue(Params, 'dry_run')) = 'true';
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace');
+        Exit;
+    End;
+    FocusedPath := '';
+    Doc := Workspace.DM_FocusedDocument;
+    If Doc <> Nil Then Try FocusedPath := CanonicalPathValue('path', Doc.DM_FullPath); Except End;
+    If LibPath = '' Then LibPath := FocusedPath;
+    If LibPath = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_LIBRARY',
+            'No library is active and library_path was not supplied');
+        Exit;
+    End;
+    If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    Begin
+        ResetParameters;
+        AddStringParameter('ObjectKind', 'Document');
+        AddStringParameter('FileName', LibPath);
+        RunProcess('WorkspaceManager:OpenObject');
+    End;
+    PcbLib := PCBServer.GetCurrentPCBLibrary;
+    If PcbLib = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCBLIB',
+            'Failed to focus PCB library at ' + LibPath);
+        Exit;
+    End;
+
+    Footprints := 0; Bodies := 0; Converted := 0; Failed := 0;
+    Already := 0; NoModel := 0; WouldConvert := 0;
+    If DryRun Then FpKey := 'would_convert' Else FpKey := 'converted';
+    RowsJson := '';
+    If Not DryRun Then
+    Begin
+        PcbBeginEdit(0);
+    End;
+    Iter := PcbLib.LibraryIterator_Create;
+    Try
+        Footprint := Iter.FirstPCBObject;
+        While Footprint <> Nil Do
+        Begin
+            FpName := '';
+            Try FpName := Footprint.Name; Except End;
+            If (Wanted = '') Or (UpperCase(Wanted) = UpperCase(FpName)) Then
+            Begin
+                Inc(Footprints);
+                FpBodies := 0;
+                FpConverted := 0;
+                Problem := '';
+                GrpIter := Footprint.GroupIterator_Create;
+                Try
+                    GrpIter.AddFilter_ObjectSet(MkSet(eComponentBodyObject));
+                    Prim := GrpIter.FirstPCBObject;
+                    While Prim <> Nil Do
+                    Begin
+                        Inc(Bodies);
+                        Inc(FpBodies);
+                        Body := Prim;
+                        Model := Nil;
+                        Try Model := Body.Model; Except Model := Nil; End;
+                        If Model = Nil Then Inc(NoModel)
+                        Else
+                        Begin
+                            Before := -1;
+                            Try Before := Model.ModelType; Except End;
+                            If Before = 1 Then Inc(Already)
+                            Else If Not DryRun Then
+                            Begin
+                                Generic := Nil;
+                                Try Generic := Model.I_ReplicateToGeneric; Except Generic := Nil; End;
+                                After := -1;
+                                If Generic <> Nil Then
+                                Begin
+                                    Try
+                                        Body.BeginModify;
+                                        Body.SetModel(Generic);
+                                        Body.EndModify;
+                                    Except
+                                        Problem := 'SetModel raised';
+                                    End;
+                                    Try After := Body.Model.ModelType; Except After := -1; End;
+                                End
+                                Else Problem := 'I_ReplicateToGeneric gave nothing';
+                                If After = 1 Then
+                                Begin
+                                    Inc(Converted);
+                                    Inc(FpConverted);
+                                End
+                                Else
+                                Begin
+                                    Inc(Failed);
+                                    If Problem = '' Then Problem := 'model type ' + IntToStr(After) + ' after SetModel';
+                                End;
+                            End
+                            Else
+                            Begin
+                                Inc(FpConverted);
+                                Inc(WouldConvert);
+                            End;
+                        End;
+                        Prim := GrpIter.NextPCBObject;
+                    End;
+                Finally
+                    Footprint.GroupIterator_Destroy(GrpIter);
+                End;
+                If FpBodies > 0 Then
+                Begin
+                    If RowsJson <> '' Then RowsJson := RowsJson + ',';
+                    RowsJson := RowsJson + '{"footprint":"' + EscapeJsonString(FpName) + '"'
+                        + ',"bodies":' + IntToStr(FpBodies)
+                        + ',"' + FpKey + '":' + IntToStr(FpConverted)
+                        + ',"problem":"' + EscapeJsonString(Problem) + '"}';
+                End;
+            End;
+            Footprint := Iter.NextPCBObject;
+        End;
+    Finally
+        PcbLib.LibraryIterator_Destroy(Iter);
+    End;
+    If Not DryRun Then
+    Begin
+        PcbEndEdit(0);
+        If Converted > 0 Then
+        Begin
+            Try PcbLib.Board.ViewManager_FullUpdate; Except End;
+            MarkDocDirtyByPath(LibPath);
+        End;
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"library_path":"' + EscapeJsonString(LibPath) + '"'
+        + ',"dry_run":' + BoolToJsonStr(DryRun)
+        + ',"footprints":' + IntToStr(Footprints)
+        + ',"bodies":' + IntToStr(Bodies)
+        + ',"already_generic":' + IntToStr(Already)
+        + ',"without_model":' + IntToStr(NoModel)
+        + ',"converted":' + IntToStr(Converted)
+        + ',"would_convert":' + IntToStr(WouldConvert)
+        + ',"failed":' + IntToStr(Failed)
+        + ',"per_footprint":[' + RowsJson + ']}');
 End;
 
 { Lib_GetFootprintPads - Read the pad geometry of one footprint in the active }
@@ -9890,6 +10129,7 @@ Begin
             Exit;
         End;
         SchBeginEdit(DestLib, '');
+        ForgetLibComponent(DestLib, Existing);
         DestLib.RemoveSchComponent(Existing);
         SchEndEdit(DestLib, 'Edit');
         Overwrote := True;
@@ -13168,6 +13408,7 @@ Begin
     End;
 
     SchBeginEdit(SchLib, '');
+    ForgetLibComponent(SchLib, Component);
     SchLib.RemoveSchComponent(Component);
     SchEndEdit(SchLib, 'Delete component');
     MarkLibDirty(SchLib);
@@ -14560,7 +14801,11 @@ Begin
         NewComp.LibReference := Name;
 
         SchBeginEdit(DestLib, '');
-        If Existing <> Nil Then Try DestLib.RemoveSchComponent(Existing); Except End;
+        If Existing <> Nil Then
+        Begin
+            ForgetLibComponent(DestLib, Existing);
+            Try DestLib.RemoveSchComponent(Existing); Except End;
+        End;
         DestLib.AddSchComponent(NewComp);
         { REGISTER IT IN THE DESTINATION, or the move does not reach disk.
           Same defect as the copy path: the component is added to a library
@@ -14577,6 +14822,7 @@ Begin
         If DeleteFromSource Then
         Begin
             SchBeginEdit(SourceLib, '');
+            ForgetLibComponent(SourceLib, SourceComp);
             Try SourceLib.RemoveSchComponent(SourceComp); Except End;
             SchEndEdit(SourceLib, 'Move component');
         End;
@@ -14966,6 +15212,36 @@ Begin
     Else If State = eCacheInvalid Then Result := 'invalid';
 End;
 
+{ The shape a pad holds of its own on one mask or paste layer: expansion  }
+{ when it has none (eNoShape), so the opening is the copper grown by the }
+{ expansion; otherwise the shape, which Altium draws instead of the      }
+{ copper outline and which no expansion value changes.                   }
+Function PadOpeningShapeName(Pad : IPCB_Pad; Layer : Integer) : String;
+Var
+    S : Integer;
+Begin
+    Result := 'unknown';
+    Try
+        S := Pad.StackShapeOnLayer[Layer];
+        If S = eNoShape Then Result := 'expansion'
+        Else If S = eRectangular Then Result := 'rectangular'
+        Else If S = eOctagonal Then Result := 'octagonal'
+        Else If S = eRoundedRectangular Then Result := 'roundrect'
+        Else If ShapeIsCustom(S) Then Result := 'custom'
+        Else Result := 'round';
+    Except End;
+End;
+
+{ The four openings of a pad as reply fields: mask_shape and paste_shape, }
+{ each with its top and bottom side.                                     }
+Function PadOpeningShapesJson(Pad : IPCB_Pad) : String;
+Begin
+    Result := ',"mask_shape":{"top":"' + PadOpeningShapeName(Pad, eTopSolder)
+        + '","bottom":"' + PadOpeningShapeName(Pad, eBottomSolder) + '"}'
+        + ',"paste_shape":{"top":"' + PadOpeningShapeName(Pad, eTopPaste)
+        + '","bottom":"' + PadOpeningShapeName(Pad, eBottomPaste) + '"}';
+End;
+
 { Lib_GetPadGeometry - full-precision pad dump for the datasheet land-pattern }
 { audit. Every dimension is emitted in MILLIMETRES as a float (datasheets     }
 { dimension land patterns metrically; the integer-mil dump used by the policy }
@@ -15241,7 +15517,8 @@ Begin
                 ',"mask_bottom_expansion_mm":' + FloatToJsonStr(ExpBottom) +
                 ',"mask_separate":' + BoolToJsonStr(ExpSeparate) +
                 ',"mask_expansion_source":"' + ExpSrc + '"' +
-                ',"mask_expansion_state":"' + CacheStateName(Pad, True) + '"}';
+                ',"mask_expansion_state":"' + CacheStateName(Pad, True) + '"'
+                + PadOpeningShapesJson(Pad) + '}';
 
             Inc(Count);
             Pad := GrpIter.NextPCBObject;
@@ -15379,6 +15656,17 @@ Begin
         Code := 'BAD_PARAM';
         Result := ('paste_manual=false hands the paste to the design rule, so a paste '
             + 'value with it would be ignored; nothing was changed');
+        Exit;
+    End;
+    If ((PadArg(Src, IsOp, 'mask_shape') <> '')
+        And (LowerCase(PadArg(Src, IsOp, 'mask_shape')) <> 'expansion'))
+        Or ((PadArg(Src, IsOp, 'paste_shape') <> '')
+        And (LowerCase(PadArg(Src, IsOp, 'paste_shape')) <> 'expansion')) Then
+    Begin
+        Code := 'BAD_PARAM';
+        Result := ('mask_shape and paste_shape take expansion, which removes a shape '
+            + 'the pad holds of its own on those layers so the opening follows the '
+            + 'copper and the expansion; nothing was changed');
         Exit;
     End;
 End;
@@ -15585,6 +15873,27 @@ Begin
         Except Ok := False; End;
     End;
 
+    { A shape of the pad's own on a mask or paste layer is drawn in place  }
+    { of the copper grown by the expansion, so it goes before any value.   }
+    If LowerCase(PadArg(Src, IsOp, 'mask_shape')) = 'expansion' Then
+    Begin
+        Try
+            Pad.SetState_StackShapeOnLayer(eTopSolder, eNoShape);
+            Pad.SetState_StackShapeOnLayer(eBottomSolder, eNoShape);
+            If (Pad.StackShapeOnLayer[eTopSolder] <> eNoShape)
+                Or (Pad.StackShapeOnLayer[eBottomSolder] <> eNoShape) Then Ok := False;
+        Except Ok := False; End;
+    End;
+    If LowerCase(PadArg(Src, IsOp, 'paste_shape')) = 'expansion' Then
+    Begin
+        Try
+            Pad.SetState_StackShapeOnLayer(eTopPaste, eNoShape);
+            Pad.SetState_StackShapeOnLayer(eBottomPaste, eNoShape);
+            If (Pad.StackShapeOnLayer[eTopPaste] <> eNoShape)
+                Or (Pad.StackShapeOnLayer[eBottomPaste] <> eNoShape) Then Ok := False;
+        Except Ok := False; End;
+    End;
+
     If (PadArg(Src, IsOp, 'paste_expansion') <> '')
         Or (PadArg(Src, IsOp, 'mask_expansion') <> '')
         Or (PadArg(Src, IsOp, 'mask_bottom_expansion') <> '')
@@ -15703,6 +16012,7 @@ Begin
         + ',"mask_separate":' + BoolToJsonStr(MaskSeparate(Pad))
         + ',"mask_from_hole_edge":' + EdgeStr
         + ',"paste_top_enabled":' + PadPasteTopJson(Pad)
+        + PadOpeningShapesJson(Pad)
         + ',"all_writes_ran":' + BoolToJsonStr(Ok) + '}';
 End;
 
@@ -15735,7 +16045,11 @@ End;
 { units, x_size, y_size, bottom_x_size, bottom_y_size, shape,                 }
 { corner_radius_pct, stack_mode, rotation, hole_type, hole_size, hole_width,  }
 { hole_rotation, plated, paste_expansion, paste_manual, mask_expansion,       }
-{ mask_manual, mask_from_hole_edge (all optional).                            }
+{ mask_manual, mask_from_hole_edge, mask_shape, paste_shape (all optional).    }
+{ mask_shape / paste_shape = expansion remove a shape the pad holds of its   }
+{ own on the mask or paste layers (both sides), so the opening follows the   }
+{ copper and the expansion again. MEASURED (AD 26.11): eNoShape written on   }
+{ those layers reads back and holds through a save and reopen.               }
 {..............................................................................}
 Function Lib_SetPadProperties(Params : String; RequestId : String) : String;
 Var
@@ -20414,6 +20728,44 @@ Begin
 End;
 
 {..............................................................................}
+{ Lib_ShowHiddenPins - read, or set, whether a schematic library shows its    }
+{ hidden pins (ISch_Lib.ShowHiddenPins, the Show Hidden Pins box of Tools >  }
+{ Document Options), read back. The box beside it, Show Comment/Designator,   }
+{ has no member in Altium's scripting engine (AD 26), so it is not offered.   }
+{ Params: library_path (optional, the open SchLib otherwise), show ('true' /  }
+{ 'false'; empty = read).                                                    }
+{..............................................................................}
+Function Lib_ShowHiddenPins(Params : String; RequestId : String) : String;
+Var
+    LibPath, ShowStr : String;
+    SchLib : ISch_Lib;
+Begin
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    ShowStr := LowerCase(ExtractJsonValue(Params, 'show'));
+    If (ShowStr <> '') And (ShowStr <> 'true') And (ShowStr <> 'false') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'show is true or false');
+        Exit;
+    End;
+    SchLib := FocusSchLib(LibPath);
+    If SchLib = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_SCHLIB', 'No schematic library at ' + LibPath);
+        Exit;
+    End;
+    If ShowStr <> '' Then
+    Begin
+        SchBeginEdit(SchLib, '');
+        Try SchLib.ShowHiddenPins := (ShowStr = 'true'); Except { read back below } End;
+        SchEndEdit(SchLib, 'Show hidden pins');
+        SchLib.GraphicallyInvalidate;
+    End;
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('library', SchLib.DocumentName) + ','
+        + JsonBool('show_hidden_pins', SchLib.ShowHiddenPins)));
+End;
+
+{..............................................................................}
 { Lib_CheckSchLib - run Altium's own component rule check on a schematic     }
 { library (ISch_Lib.Sch_LibraryRuleChecker_Create ... Run) with no report    }
 { window. Altium writes its report next to the library; the server reads it. }
@@ -24784,8 +25136,72 @@ Begin
     Try PcbLib.SetState_CurrentComponent(Cur); Except NoteWriteFailed('settle current footprint (a later walk may meet a primitive twice)'); End;
 End;
 
+{ The commands that open library_path and then work on whichever library    }
+{ Altium has current. The rest resolve the library by path or check it       }
+{ themselves.                                                                }
+Function LibActionOpensNamedLibrary(Action : String) : Boolean;
+Begin
+    Result := (Action = 'get_mech_layers')
+           Or (Action = 'add_footprint_text')
+           Or (Action = 'get_footprints')
+           Or (Action = 'bodies_to_generic')
+           Or (Action = 'get_footprint_pads')
+           Or (Action = 'get_library_geometry')
+           Or (Action = 'set_designator')
+           Or (Action = 'set_designators')
+           Or (Action = 'convert_designators_to_stroke')
+           Or (Action = 'probe_designator')
+           Or (Action = 'delete_footprint')
+           Or (Action = 'rename_footprint')
+           Or (Action = 'set_footprint_description')
+           Or (Action = 'probe_footprint')
+           Or (Action = 'get_pad_geometry')
+           Or (Action = 'set_pad_properties')
+           Or (Action = 'set_pad_geometry')
+           Or (Action = 'get_footprint_primitives')
+           Or (Action = 'delete_footprint_primitives')
+           Or (Action = 'set_3d_body')
+           Or (Action = 'export_model_step')
+           Or (Action = 'set_mech_layers')
+           Or (Action = 'batch_set_params')
+           Or (Action = 'batch_rename')
+           Or (Action = 'delete_component')
+           Or (Action = 'rename_component');
+End;
+
+{ The error to answer with when library_path cannot be worked on, or ''.     }
+{ A path that is neither open nor on disk is refused before anything opens   }
+{ it: OpenObject makes a new, empty library of that name (AD 26.12). Then,   }
+{ for the commands above, the named library is brought forward here and must }
+{ be the one Altium has current, or the command would read or write another. }
+Function NamedLibraryProblem(Action : String; Params : String; RequestId : String) : String;
+Var
+    LibPath, Ext, Problem : String;
+Begin
+    Result := '';
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    If LibPath = '' Then Exit;
+    Ext := LowerCase(ExtractFileExt(LibPath));
+    If (Ext <> '.pcblib') And (Ext <> '.schlib') Then Exit;
+    { A library whose file is gone can still be taken off the installed list. }
+    If Action = 'uninstall_library' Then Exit;
+    Problem := MissingLibraryProblem(LibPath);
+    If Problem <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'LIBRARY_NOT_FOUND', Problem);
+        Exit;
+    End;
+    If Not LibActionOpensNamedLibrary(Action) Then Exit;
+    If Not BringLibraryForward(LibPath) Then
+        Result := BuildErrorResponse(RequestId, 'WRONG_LIBRARY',
+            'Altium did not bring ' + LibPath + ' forward: the active document is "'
+            + CurrentFocusedDocPath(0) + '". Nothing was read or changed. '
+            + 'Focus the library with app_set_active_document and retry.');
+End;
+
 Function HandleLibraryCommand(Action : String; Params : String; RequestId : String) : String;
 Var
+    LibraryProblem : String;
     SweepLibs, SweepAction, OnePath, OneParams, OneReply : String;
     ItemsJson, DataJson, ErrJson, OkStr : String;
     SavedFocus : String;
@@ -24924,6 +25340,14 @@ Begin
     SavedFocus := '';
     If LibActionIsReadOnly(Action) Then SavedFocus := CurrentFocusedDocPath(0);
 
+    LibraryProblem := NamedLibraryProblem(Action, Params, RequestId);
+    If LibraryProblem <> '' Then
+    Begin
+        RestoreFocusedDoc(SavedFocus);
+        Result := LibraryProblem;
+        Exit;
+    End;
+
     Case Action Of
         'create_symbol':        Result := Lib_CreateSymbol(Params, RequestId);
         'add_pin':              Result := Lib_AddPin(Params, RequestId);
@@ -24991,6 +25415,7 @@ Begin
         'install_library':      Result := Lib_InstallLibrary(Params, RequestId);
         'uninstall_library':    Result := Lib_UninstallLibrary(Params, RequestId);
         'get_vault_name':       Result := Lib_GetVaultName(Params, RequestId);
+        'bodies_to_generic':    Result := Lib_BodiesToGeneric(Params, RequestId);
         'set_pad_properties':   Result := Lib_SetPadProperties(Params, RequestId);
         'get_symbol_geometry':  Result := Lib_GetSymbolGeometry(Params, RequestId);
         'set_footprint_mask':   Result := Lib_SetFootprintMask(Params, RequestId);
@@ -25006,6 +25431,7 @@ Begin
         'set_3d_body':          Result := Lib_Set3DBody(Params, RequestId);
         'set_symbol_parts':     Result := Lib_SetSymbolParts(Params, RequestId);
         'set_symbol_aliases':   Result := Lib_SetSymbolAliases(Params, RequestId);
+        'show_hidden_pins':     Result := Lib_ShowHiddenPins(Params, RequestId);
         'check_schlib':         Result := Lib_CheckSchLib(Params, RequestId);
         'check_pcblib':         Result := Lib_CheckPcbLib(Params, RequestId);
         'set_pin_timing':       Result := Lib_SetPinTiming(Params, RequestId);

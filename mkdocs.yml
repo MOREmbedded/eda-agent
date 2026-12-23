@@ -122,6 +122,7 @@ nav:
       - PDN analysis: PDN.md
       - Simulation engines: SIMULATION.md
       - Hertzon 3D FEM: HERTZON.md
+      - Exports without Altium: ALTIUM_MONKEY.md
       - Altium's MCP server: ALTIUM_MCP.md
       - Transmission lines: SI_LINES.md
       - Routed nets and pairs: SI_NETS.md
@@ -132,6 +133,7 @@ nav:
       - Autonomous design: AUTONOMOUS_DESIGN.md
       - NPI phase gates: NPI_PHASE_GATES.md
       - Part sourcing: PART_SOURCING.md
+      - Skills and the rule gate: SKILLS.md
       - EDA backends: BACKENDS.md
       - Engineering tools: ENGINEERING_TOOLS.md
       - Rows contract: ROWS_CONTRACT.md

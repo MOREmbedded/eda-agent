@@ -1,7 +1,8 @@
 # Simulation engines
 
 Every simulator eda-agent drives is an **engine**: this project's own
-solvers, scikit-rf, openEMS, Hertzon, and any engine another package adds. Every
+solvers, scikit-rf, openEMS, Hertzon, FYPA, FYTA, and any engine another
+package adds. Every
 problem is a **job**. A job is solved by one engine or several, and each
 engine's answer is kept beside the others so they can be compared. Two
 independent engines that agree are a second opinion; two that disagree
@@ -16,16 +17,18 @@ and eye diagrams follow as new job kinds and engines on the same model.
 
 | Engine | License | Runs | Job kinds | Feature |
 |---|---|---|---|---|
-| `eda-agent` | Apache-2.0 | in this process | `touchstone-check`, `xsection-2d`, `line-model`, `stackup-plan`, `net-channel`, `channel-eye`, `board-si` | always installed |
+| `eda-agent` | Apache-2.0 | in this process | `touchstone-check`, `xsection-2d`, `line-model`, `stackup-plan`, `net-channel`, `channel-eye`, `board-si`, `pdn-dc`, `board-thermal` | always installed |
 | `scikit-rf` | BSD-3-Clause | in this process | `touchstone-check`, `line-model` (a single microstrip without mask) | `scikit-rf` (`si` extra) |
 | `spice` | ngspice: BSD-3-Clause; LTspice: freeware | as its own program | `channel-eye` (the channel as a SPICE subcircuit) | `spice` |
 | `openems` | GPL-3.0 | as its own program | `em-3d` | `openems` |
 | `hertzon` | GPL-2.0-or-later | as its own program (`hertzon-cli`) | `hertzon-solve` | `hertzon` |
+| `fypa` | AGPL-3.0-or-later | as its own program | `pdn-dc` | `fypa` |
+| `fyta` | AGPL-3.0-or-later | as its own program | `board-thermal` | `fyta` |
 
 An engine is offered only when its feature is installed and switched on
 ([Features and dependencies](FEATURES_AND_DEPENDENCIES.md)). Copyleft
 engines never load into the eda-agent process: they run as their own
-program, files in and files out, as openEMS and Hertzon do.
+program, files in and files out, as openEMS, Hertzon, FYPA and FYTA do.
 
 ## Job kinds
 
@@ -38,8 +41,10 @@ program, files in and files out, as openEMS and Hertzon do.
 | `net-channel` | `board`: a saved LayoutBoard; `stackup`: its stackup reply (both from `si_board_snapshot`) | `net` or `pair`, `from_pin`, `to_pin`, `data_rate_gbps`, band, `rise_ps`, `z_target`, limits | The routed net or pair as one channel: S-parameters, TDR, delay, loss at Nyquist, skew, mode conversion, and Altium rules: see [Routed nets and pairs](SI_NETS.md). |
 | `channel-eye` | `touchstone`: a 2-port or 4-port channel | `data_rate_gbps`, `rise_ps`, `amplitude_mv`, `prbs`, driver and receiver (`tx_ibis`, `rx_ibis`, resistances, capacitances), `simulator`, `fit_tol` | The eye by convolution with the worst-case eye, or in SPICE through a passive macromodel kept as a subcircuit: see [Eyes and SPICE models](SI_TIME.md). |
 | `board-si` | `board`, `stackup` (as `net-channel`) | `targets` (nets and pairs by name glob or Altium net class, each with its limits and optionally the eye), `data_rate_gbps`, `max_items`, `workers`, `temperature_c` or `thermal_npz` | Every target net and pair checked, each failure placed on the board; `report.html`, `findings.json`, `summary.csv`: see [Board signal integrity](SI_BOARD.md). |
-| `em-3d` | `board`: a saved LayoutBoard; `stackup` (optional): a saved stackup reply | `nets`, `ports`, `f_max_mhz`, `f_min_mhz`, `margin_mils`, `port_ohms`, `max_cells_m`, `threads` | The Touchstone file, plots, and the `touchstone-check` figures of the result. |
+| `em-3d` | `board`: a saved LayoutBoard; `stackup` (optional): a saved stackup reply | `nets`, `ports`, `f_max_mhz`, `f_min_mhz`, `margin_mils`, `port_ohms`, `max_cells_m`, `threads`, `solver_engine` ([openEMS's engine](EMC_RF.md#cpu-and-gpu-engines)) | The Touchstone file, plots, and the `touchstone-check` figures of the result. |
 | `hertzon-solve` | `project`: a Hertzon `.hzn` project, or a `.zip` of its folder | `design`, `setup`, `sweep`, `variables`, a band (`f_start_hz`, `f_stop_hz`, `f_points`) or `frequencies_hz`, `sweep_type`, `cores`, `validate`, `require_convergence`, `fields`, `project_file`, `tolerance` | The Touchstone file, the `touchstone-check` figures, adaptive passes, mesh size, solve time and a convergence verdict: see [Hertzon](HERTZON.md). |
+| `pdn-dc` | `board`, `stackup` (as `net-channel`); `pcbdoc`: the saved `.PcbDoc`, for `fypa` | `net`, `sources`, `sinks`, `return_net`, `max_drop_pct`, `cell_mils`, `quality` | The supply drop and return rise at every load and the copper loss: see [PDN](PDN.md#a-second-opinion-from-fypa). |
+| `board-thermal` | `board`, `stackup` (as `net-channel`); `pcbdoc`: the saved `.PcbDoc`, for `fyta` | `powers`, `packages`, `ambient_c`, `orientation`, `airflow_ms`, `altitude_m`, `cell_mils`, `quality` | The temperature rise of the board and of each powered part: see [Thermal](THERMAL.md#a-second-opinion-from-fyta). |
 
 Unknown spec keys and inputs are errors, so a misspelt option is never
 silently ignored.
@@ -68,11 +73,12 @@ solves the same job again instead of returning the older code's answer.
 Every engine writes the same `results.json` shape: named metrics with
 units, pass/fail verdicts, notes and files. Metrics with the same name
 from two engines are what the comparison sets side by side, with the
-relative spread and whether it is within the tolerance (2 % by default);
-a check the engines disagree on is reported on its own.
+relative spread and whether it is within the tolerance: 2 %, or what the
+job kind allows two different methods (10 % for `pdn-dc`, 20 % for
+`board-thermal`), or your own `rel_tol`. A check the engines disagree on is reported on its own.
 
 Engines that run in this process finish before the call returns. An
-external engine (openEMS, Hertzon) is started and keeps running on its own;
+external engine (openEMS, Hertzon, FYPA, FYTA) is started and keeps running on its own;
 asking for the job's status polls it. A run whose eda-agent process
 stopped is marked failed rather than left running.
 

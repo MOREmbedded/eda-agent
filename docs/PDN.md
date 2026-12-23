@@ -120,6 +120,43 @@ temperature. The result lists these each time.
 | Parallel tracks, T junction | current divider | under 1 % |
 | 5 A through a 4-layer board | energy balance | 0.01 % |
 
+### A second opinion from FYPA
+
+[FYPA](https://github.com/anarthrous-eda/FYPA) is a separate finite-element
+solver of DC power delivery (AGPL-3.0-or-later). It reads the saved
+`.PcbDoc` by itself and shares no code with eda-agent, so an agreement
+covers the board reading as well as the solve. The `pdn-dc` job runs one
+rail on both and sets the answers side by side:
+
+```json
+sim_job_run(kind="pdn-dc", engines=["eda-agent", "fypa"],
+            inputs={"board": "D:/run/board.json", "stackup": "D:/run/stackup.json",
+                    "pcbdoc": "D:/work/Board.PcbDoc"},
+            spec={"net": "+3V3", "sources": [{"ref": "U3", "volts": 3.3}],
+                  "sinks": [{"ref": "U1", "amps": 2.0}], "max_drop_pct": 2})
+```
+
+`board` and `stackup` are the files `si_board_snapshot` saves; save the
+board in Altium first, because FYPA reads the file and not the editor. FYPA
+gets the job's own copy of it.
+
+Measured on FYPA's own example board (FYPA 2.10.0): the supply drop of
+three rails agreed within 2.9 %. Of that, 2.6 % is the copper resistivity
+each program uses (1.724e-8 against 1.68e-8 ohm metre). The job allows
+10 %.
+
+- FYPA solves at 20 deg C with 25 um of plating and has no option for
+  either, so the job uses the same values for eda-agent. `sim_pdn_ir_drop`
+  takes your own.
+- One source per rail, and each load on one part.
+- A board annotated for FYPA (`PDN_` parameters) brings its own loads.
+  Loads on the same rail end the run with an error; loads on other rails
+  share the return copper, so the return rise and the total are left out
+  and a note says why.
+
+Install: clone FYPA, run `uv sync` in it, then
+`eda-agent features --set-path EDA_AGENT_FYPA=D:\Tools\FYPA`.
+
 ## AC impedance: `sim_pdn_impedance`
 
 ```text

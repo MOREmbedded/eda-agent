@@ -3,7 +3,11 @@
 
 S11 = 0.1 on the driven port; the other port sees 0.9 with a delay of
 1 ns. Records every call in CSXCAD.CALLS and writes them to
-``calls.json`` beside the run on ``Run``. Used by tests only."""
+``calls.json`` beside the run on ``Run``. Used by tests only.
+
+``FAKE_OPENEMS`` picks the version it stands for: "" is 0.37.0, which takes
+any engine name and says nothing; "gpu" is a later one with a graphics card,
+"no-gpu" a later one without."""
 
 import json
 import os
@@ -66,8 +70,13 @@ class openEMS:
         CALLS.append(["nf2ff"])
         return _NF2FF()
 
-    def Run(self, sim_path, cleanup=False, verbose=0, numThreads=0):
+    def Run(self, sim_path, cleanup=False, verbose=0, numThreads=0, **kw):
         os.makedirs(sim_path, exist_ok=True)
+        CALLS.append(["run", os.path.basename(sim_path), kw])
+        if kw.get("engine") == "gpu" and os.environ.get("FAKE_OPENEMS") == "no-gpu":
+            return 2
+        if os.environ.get("FAKE_OPENEMS"):
+            print(f"Create FDTD operator ({kw.get('engine', 'multithreaded').upper()})", flush=True)
         for p in self.ports:  # probe files that have died down 60 dB
             with open(os.path.join(sim_path, f"port_ut_{p.number}"), "w") as fh:
                 fh.write("% time voltage\n0 0\n1 1\n" + "".join(
@@ -75,3 +84,7 @@ class openEMS:
         lines = self.csx.GetGrid().lines
         with open(os.path.join(os.path.dirname(sim_path), "calls.json"), "w") as fh:
             json.dump({"calls": CALLS, "lines": lines}, fh)
+
+
+if os.environ.get("FAKE_OPENEMS"):
+    openEMS.Run.__doc__ = "Run(...)\n\n* engine (str)\n* gpu_device (int)"

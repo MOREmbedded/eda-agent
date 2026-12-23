@@ -6,7 +6,8 @@ Hertzon code; it lets the tests drive the engine without Hertzon.
 
 The project is any JSON file with ``{"designs": [{"name", "variables":
 {name: value}, "setups": [...]}]}``. ``FAKE_HERTZON_MODE`` picks how a
-solve ends: ``ok`` (default), ``noconverge``, ``solverfail``, ``slow``.
+solve ends: ``ok`` (default), ``noconverge``, ``solverfail``, ``slow``,
+``planar`` (a Planar MoM design, recorded the way 0.4.23 records one).
 Every solve writes its arguments to ``fake_argv.json`` in its folder.
 """
 from __future__ import annotations
@@ -108,11 +109,17 @@ def solve(argv):
             fh.write(f"{f:.6g} 0.1 0 {s21[0]:.9f} {s21[1]:.9f} "
                      f"{s21[0]:.9f} {s21[1]:.9f} 0.1 0\n")
     converged = mode != "noconverge"
+    results = os.path.abspath(os.path.join(os.path.dirname(path), "results"))
+    os.makedirs(results, exist_ok=True)
+    planar = {"planar": True, "unknowns": 3000, "mesh_level": "Fast"} if mode == "planar" else {}
+    with open(os.path.join(results, "convergence.json"), "w", encoding="utf-8") as fh:
+        json.dump({"converged": converged, "final_tets": 3000, **planar}, fh)
     emit({"event": "done", "touchstone": os.path.abspath(path), "seconds": 1.5, "cached": False})
     if "--json" in argv:
         print(json.dumps({"cli_schema": 1, "hertzon": VERSION, "project": argv[0],
                           "design": dname, "setup": "Setup1", "solution": "Sweep",
-                          "variables": sets, "cached": False, "converged": converged,
+                          "variables": sets, "cached": False, "results": results,
+                          "converged": converged,
                           "passes": passes, "tetrahedra": 3000,
                           "ports": [{"row": 1, "number": 1}, {"row": 2, "number": 2}],
                           "reference_impedance_ohm": 50.0,

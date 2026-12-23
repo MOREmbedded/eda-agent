@@ -155,9 +155,44 @@ def _part_problems(template: Any) -> list[str]:
     return problems
 
 
+async def _missing_footprints(bridge, lib: str, parts: list[dict]) -> list[str]:
+    """One line per symbol of the library in front that lacks a footprint
+    model its parts name. The placement can only choose among the symbol's
+    own models, and it finds out after every part is on the sheet: a
+    template of 72 parts was placed whole and then refused for two of
+    them. Read here, the template fails before anything is placed. A
+    symbol whose models cannot be read is left to the placement's check."""
+    asked: dict[str, dict[str, list[str]]] = {}
+    for p in parts:
+        want = str(p.get("footprint", "") or "").strip()
+        if want and str(p.get("library_path", "")).strip() == lib:
+            asked.setdefault(str(p["lib_reference"]).strip(), {}).setdefault(
+                want, []).append(str(p.get("designator", "")))
+    out = []
+    for ref, wanted in asked.items():
+        details = await _send(bridge, "library.get_component_details",
+                              {"component_name": ref})
+        models = details.get("models")
+        if not isinstance(models, list):
+            continue
+        has = [str(m.get("model_name", "")).strip() for m in models
+               if isinstance(m, dict) and str(m.get("model_type", "")).upper() == "PCBLIB"]
+        known = {name.upper() for name in has}
+        for want, refs in wanted.items():
+            if want.upper() not in known:
+                out.append(
+                    f"{', '.join(refs)}: symbol {ref} has no footprint model {want!r} "
+                    f"(it has: {', '.join(has) or 'none'}); nothing was placed. Link "
+                    "it to the symbol (lib_link_footprint, replace false) or name "
+                    "a model it has")
+    return out
+
+
 async def _symbol_pins(bridge, parts: list[dict]) -> tuple[dict, list[str]]:
     """Each part's pins on the sheet, read from its library symbol: each
-    library is brought forward once and all its symbols read together."""
+    library is brought forward once and all its symbols read together.
+    While a library is in front, the footprint each part names is looked
+    for among its symbol's models (_missing_footprints)."""
     from .library import read_pin_lists
 
     cache: dict[tuple[str, str], list[dict]] = {}
@@ -189,6 +224,7 @@ async def _symbol_pins(bridge, parts: list[dict]) -> tuple[dict, list[str]]:
                                 + f": {reply}")
                 pins = []
             cache[(lib, ref)] = pins
+        problems.extend(await _missing_footprints(bridge, lib, parts))
     out: dict[str, list] = {}
     for p in parts:
         key = (str(p.get("library_path", "")).strip(), str(p["lib_reference"]).strip())
@@ -451,8 +487,14 @@ def register_sch_template_tools(mcp):
             # another part, and a part left to chance lands wrong.
             fields.append(f"part_id={st.part_number(p)}")
             ops.append(";".join(fields))
-        placed = await _send(bridge, "generic.place_sch_components_from_library",
-                             {"placements": "~~".join(ops)})
+        if ops:
+            placed = await _send(bridge, "generic.place_sch_components_from_library",
+                                 {"placements": "~~".join(ops)})
+        else:
+            # A sheet with no part of its own, such as the root of a
+            # hierarchy that holds only sheet symbols, has nothing to place.
+            # The bridge refuses an empty placements list, so ask it for none.
+            placed = {"placed": 0}
         if _failed(placed):
             return {"ok": False, "stage": "placement", "errors": [placed.get("error")]}
         if placed.get("failed"):
@@ -488,6 +530,11 @@ def register_sch_template_tools(mcp):
 
         after = await _send(bridge, "generic.get_sch_doc_pins", {"sheet_path": document_path})
         real = st.pins_from_sheet((after or {}).get("pins", []))
+        # A symbol without pins shows none on the sheet either; it was
+        # placed above, and stays known as a part with nothing to wire.
+        for ref, plist in predicted.items():
+            if not plist:
+                real.setdefault(ref, [])
         moved = []
         for ref, plist in predicted.items():
             got = {(q.number, q.x, q.y) for q in real.get(ref, [])}

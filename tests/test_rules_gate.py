@@ -9,6 +9,7 @@ import json
 import pytest
 
 from eda_agent import rules_gate as rg
+from eda_agent.library_verify import AUTOMATIC_ONLY
 
 
 @pytest.fixture
@@ -28,7 +29,10 @@ def ws(tmp_path, monkeypatch):
     ("lib_set_mech_layers", "footprint"),
     ("lib_link_3d_model", "model3d"),
     ("lib_create_3d_model", "model3d"),
-    ("altium365_create_draft_item", "a365-item"),
+    ("altium365_create_draft_from_file", "a365-item"),
+    ("lib_open_library", None),
+    ("altium365_where_used", None),
+    ("altium365_scan_where_used", None),
     ("lib_finish_footprint", "footprint"),
     ("lib_finish_symbol", "symbol"),
     ("lib_get_pin_list", None),
@@ -79,21 +83,47 @@ def test_edit_tracked_until_every_must_rule_is_answered(ws):
     # stop hook never loops
     assert rg.stop_check({"stop_hook_active": True}, ws)[0] == 0
 
-    must = [r["id"] for r in rg.rules_for("footprint", ws) if r["severity"] == "must"]
-    partial = rg.check_results("footprint", "PCC-1", {must[0]: "pass"}, ws)
+    must = [r["id"] for r in rg.rules_for("footprint", ws) if r["severity"] == "must"
+            and r["id"] not in AUTOMATIC_ONLY]
+    machine = {"footprint.designator-string": "pass"}
+    partial = rg.check_results("footprint", "PCC-1", {must[0]: "pass"}, ws, machine=machine)
     assert not partial["ok"] and partial["missing"]
     failed = rg.check_results("footprint", "PCC-1",
-                              {**{m: "pass" for m in must}, must[0]: "fail: overlap"}, ws)
+                              {**{m: "pass" for m in must}, must[0]: "fail: overlap"}, ws,
+                              machine=machine)
     assert not failed["ok"] and must[0] in failed["failed"]
     bare_na = rg.check_results("footprint", "PCC-1",
-                               {**{m: "pass" for m in must}, must[0]: "n/a"}, ws)
+                               {**{m: "pass" for m in must}, must[0]: "n/a"}, ws,
+                               machine=machine)
     assert not bare_na["ok"]
     good = rg.check_results("footprint", "PCC-1",
-                            {**{m: "pass" for m in must}, must[0]: "n/a: no pegs"}, ws)
+                            {**{m: "pass" for m in must}, must[0]: "n/a: no pegs"}, ws,
+                            machine=machine)
     assert good["ok"]
     assert rg.stop_check({}, ws) == (0, "")
     state = json.loads((ws / ".eda" / "rules-gate.json").read_text())
     assert state["verified"][-1]["item"] == "PCC-1"
+
+
+def test_a_typed_pass_never_clears_the_designator_rule(ws):
+    """The .Designator went out left-bottom justified three times with the
+    rule answered "pass" by hand; only lib_verify_item may pass it."""
+    must = [r["id"] for r in rg.rules_for("footprint", ws) if r["severity"] == "must"]
+    assert "footprint.designator-string" in must
+    typed = rg.check_results("footprint", "PCC-2", {m: "pass" for m in must}, ws)
+    assert not typed["ok"]
+    assert typed["needs_automatic_check"] == ["footprint.designator-string"]
+    assert typed["typed_answers_ignored"] == ["footprint.designator-string"]
+    assert "lib_verify_item" in typed["next"]
+
+
+def test_an_automatic_fail_beats_a_typed_pass(ws):
+    must = [r["id"] for r in rg.rules_for("footprint", ws) if r["severity"] == "must"]
+    out = rg.check_results(
+        "footprint", "PCC-3", {m: "pass" for m in must}, ws,
+        machine={"footprint.designator-string": "fail: justification is bottom_left"})
+    assert not out["ok"]
+    assert out["failed"] == {"footprint.designator-string": "fail: justification is bottom_left"}
 
 
 def test_client_rule_reaches_the_refusal(ws):
@@ -133,3 +163,65 @@ def test_lib_get_rules_tool_loads(ws):
 
     asyncio.run(mcp.call_tool("lib_get_rules", {"applies_to": "symbol"}))
     assert rg.is_loaded("symbol")
+
+
+def test_a_new_item_waits_until_the_library_was_asked(ws):
+    rg.load("symbol")
+    with pytest.raises(rg.PlanFirst, match="lib_plan_part"):
+        rg.before_call("lib_create_symbol", {})
+    # an edit of an existing item needs no plan
+    assert rg.before_call("lib_add_pins", {}) == "symbol"
+    assert rg.before_call("lib_plan_part", {"mpn": "X"}) is None
+    rg.after_call(None, "lib_plan_part")
+    assert rg.before_call("lib_create_symbol", {}) == "symbol"
+
+
+@pytest.mark.parametrize("planner", sorted(rg.PLANNERS))
+def test_each_planner_opens_the_gate(ws, planner):
+    rg.load("footprint")
+    rg.after_call(None, planner)
+    assert rg.before_call("lib_create_footprint", {}) == "footprint"
+
+
+def test_one_refusal_carries_the_rules_and_the_plan(ws):
+    with pytest.raises(rg.RulesNotLoaded) as exc:
+        rg.before_call("lib_create_footprint", {})
+    assert "RULES_NOT_LOADED" in str(exc.value) and "PLAN_FIRST" in str(exc.value)
+    with pytest.raises(rg.RulesNotLoaded) as exc:
+        rg.before_call("lib_add_symbol_text", {})
+    assert "PLAN_FIRST" not in str(exc.value)
+
+
+def test_a_preview_needs_no_plan_and_the_send_does(ws):
+    rg.load("a365-item")
+    assert rg.before_call("altium365_create_draft_from_file", {"name": "x"}) == "a365-item"
+    with pytest.raises(rg.PlanFirst):
+        rg.before_call("altium365_create_draft_from_file", {"name": "x", "confirm": True})
+
+
+def test_a_plan_expires_with_the_rules(ws, monkeypatch):
+    rg.after_call(None, "lib_plan_part")
+    assert not rg.needs_plan("lib_create_symbol")
+    monkeypatch.setattr(rg, "TTL_S", -1)
+    assert rg.needs_plan("lib_create_symbol")
+
+
+def test_every_gated_name_is_a_real_tool():
+    from eda_agent.server import ensure_tools, mcp
+    ensure_tools()
+    names = set(mcp._tool_manager._tools)
+    assert rg.PLANNERS <= names and rg._NEW_ITEM <= names
+
+
+def test_every_tool_a_generic_rule_names_exists():
+    import re
+    from pathlib import Path
+
+    from eda_agent.server import ensure_tools, mcp
+    ensure_tools()
+    names = set(mcp._tool_manager._tools)
+    root = Path(__file__).resolve().parents[1] / "skills"
+    for file in [*root.glob("*/rules.yaml"), *root.glob("*/SKILL.md")]:
+        told = set(re.findall(r"\b(?:altium365|lib|part|obj|sch|pcb|app)_[a-z0-9_]*[a-z0-9]\b",
+                              file.read_text("utf-8")))
+        assert told <= names | {"lib_component", "sch_to_pcb"}, (file.name, told - names)

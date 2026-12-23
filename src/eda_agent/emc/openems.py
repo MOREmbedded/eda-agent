@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -608,9 +609,30 @@ def find_openems_python() -> dict:
                    "`import openEMS`"}
 
 
-def start_run(folder: str | Path, python: str = "", threads: int = 0) -> dict:
+#: What a run may be asked to solve with; "" is openEMS's own default.
+ENGINES = ("fastest", "multithreaded", "basic", "cpu", "gpu")
+
+
+def chosen_engine(engine: str = "") -> str:
+    """``engine``, else ``EDA_AGENT_OPENEMS_ENGINE``, else "" (openEMS's
+    own default). Raises ValueError for a name openEMS does not have."""
+    name = (engine or os.environ.get("EDA_AGENT_OPENEMS_ENGINE", "")).strip().lower()
+    if name in ("", "auto", "default", "fastest"):
+        return ""
+    if name not in ENGINES:
+        raise ValueError(f"unknown openEMS engine {name!r}; use one of "
+                         + ", ".join(ENGINES) + ", or leave it empty")
+    return name
+
+
+def start_run(folder: str | Path, python: str = "", threads: int = 0,
+              engine: str = "") -> dict:
     """Start the runner on ``folder`` as a detached process."""
     folder = Path(folder)
+    try:
+        engine = chosen_engine(engine)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     if not (folder / "model.json").is_file():
         return {"ok": False, "error": f"no model.json in {folder}"}
     status = run_status(folder)
@@ -628,6 +650,10 @@ def start_run(folder: str | Path, python: str = "", threads: int = 0) -> dict:
     cmd = [python, str(folder / "openems_runner.py"), str(folder / "model.json")]
     if threads:
         cmd += ["--threads", str(int(threads))]
+    if engine:
+        # A folder built by an older eda-agent holds a runner without --engine.
+        shutil.copyfile(RUNNER, folder / "openems_runner.py")
+        cmd += ["--engine", engine]
     proc = subprocess.Popen(cmd, cwd=str(folder), stdout=log, stderr=subprocess.STDOUT,
                             env=_run_env(), **no_window())
     (folder / "run.json").write_text(json.dumps({"pid": proc.pid, "python": python,
@@ -704,6 +730,11 @@ def collect_results(folder: str | Path, plot: bool = True) -> dict:
            "ports": [{"number": p["number"], "name": p["name"]} for p in res["ports"]],
            "summary": summarize(data), "elapsed_s": res.get("elapsed_s"),
            "settled": res.get("settled"), "port_decay_db": res.get("port_decay_db")}
+    ran = _engine_ran(folder) or res.get("engine")
+    if ran:
+        out["engine"] = ran
+    if res.get("engine_note"):
+        out["engine_note"] = res["engine_note"]
     if res.get("settled") is False:
         out["warning"] = ("the port signals had not died down 40 dB when the run "
                           "stopped: treat these S-parameters as unconverged")
@@ -712,6 +743,17 @@ def collect_results(folder: str | Path, plot: bool = True) -> dict:
     if plot:
         out.update(_plots(folder, data, res.get("antenna")))
     return out
+
+
+def _engine_ran(folder: Path) -> str:
+    """The engine openEMS says it built its operator for, from its own log
+    (versions after 0.37.0 say so); empty when it does not."""
+    try:
+        text = (folder / "run.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    found = re.findall(r"^Create FDTD operator \(([^)]+)\)", text, re.MULTILINE)
+    return found[-1].strip() if found else ""
 
 
 def _plots(folder: Path, data: dict, antenna: Optional[dict]) -> dict:

@@ -260,6 +260,26 @@ DEPENDENCIES: tuple[Dependency, ...] = CORE_DEPENDENCIES + (
                       "set EDA_AGENT_HERTZON_CLI to its folder or to "
                       "hertzon-cli itself (Features page or `eda-agent features "
                       "--set-path`)."),
+    Dependency("fypa", "FYPA", PROGRAM, "AGPL-3.0-or-later (runs as its own program)",
+               "https://github.com/anarthrous-eda/FYPA", env=("EDA_AGENT_FYPA",), size_mb=900,
+               manual="Clone https://github.com/anarthrous-eda/FYPA, run `uv sync` in it, and "
+                      "set EDA_AGENT_FYPA to that folder (Features page or `eda-agent "
+                      "features --set-path`). The Windows program FYPA.exe works too: set "
+                      "the variable to it."),
+    Dependency("fyta", "FYTA", PROGRAM, "AGPL-3.0-or-later (runs as its own program)",
+               "https://github.com/anarthrous-eda/FYTA", env=("EDA_AGENT_FYTA",), size_mb=900,
+               manual="Clone https://github.com/anarthrous-eda/FYTA, run `uv sync` in it, and "
+                      "set EDA_AGENT_FYTA to that folder (Features page or `eda-agent "
+                      "features --set-path`). Use the source folder: the Windows program "
+                      "FYTA.exe has no console to print its answer on."),
+    Dependency("altium-cruncher", "altium-cruncher (altium_monkey)", PROGRAM,
+               "AGPL-3.0 (runs as its own program)",
+               "https://github.com/wavenumber-eng/altium_monkey",
+               env=("EDA_AGENT_ALTIUM_CRUNCHER",), size_mb=300,
+               manual="Run `uv tool install altium-cruncher` (Python 3.12 or later). "
+                      "eda-agent finds it on PATH; elsewhere, set EDA_AGENT_ALTIUM_CRUNCHER "
+                      "to the program or its folder (Features page or `eda-agent features "
+                      "--set-path`)."),
     Dependency("scikit-rf", "scikit-rf", PYTHON, "BSD-3-Clause",
                "https://scikit-rf.readthedocs.io", dist="scikit-rf",
                requirement="scikit-rf>=1.0,<3", size_mb=5,
@@ -386,6 +406,13 @@ FEATURES: tuple[Feature, ...] = (
             "against the board.",
             offers=("pcb_check_fab_output",), needs=("gerbonara",), extra="gerber",
             tools=("pcb_check_fab_output",)),
+    Feature("altium-monkey", "Exports without Altium (altium_monkey)", "Manufacturing files",
+            "Review bundle, BOM, placement, netlist, drawings, Gerber and IPC-2581 from a "
+            "saved project with Altium closed: an independent reading to hold against "
+            "Altium's own output. Runs as its own program on a copy of the files.",
+            needs=("altium-cruncher",),
+            tools=("proj_export_offline", "proj_export_offline_status"),
+            docs="docs/ALTIUM_MONKEY.md", switchable=True),
     Feature("pdf", "Datasheet pin tables", "Manufacturing files",
             "Pulls pin tables out of datasheet PDFs for symbol checks.",
             offers=("pin tables from a datasheet PDF",), needs=("pdfplumber",),
@@ -434,6 +461,17 @@ FEATURES: tuple[Feature, ...] = (
                     "simulation engine `hertzon` (job kind hertzon-solve)"),
             needs=("hertzon",), tools=("sim_hertzon_solve",), docs="docs/HERTZON.md",
             switchable=True),
+    Feature("fypa", "Supply-drop second opinion (FYPA)", "Field solvers and signal integrity",
+            "An independent finite-element solver of DC drop that reads the saved .PcbDoc by "
+            "itself, compared with eda-agent's own result. Runs as its own program.",
+            offers=("simulation engine `fypa` (job kind pdn-dc)",),
+            needs=("fypa",), docs="docs/PDN.md", switchable=True),
+    Feature("fyta", "Board-temperature second opinion (FYTA)",
+            "Field solvers and signal integrity",
+            "An independent finite-element solver of board temperature that reads the saved "
+            ".PcbDoc by itself, compared with eda-agent's own result. Runs as its own program.",
+            offers=("simulation engine `fyta` (job kind board-thermal)",),
+            needs=("fyta",), docs="docs/THERMAL.md", switchable=True),
     Feature("scikit-rf", "RF network toolbox (scikit-rf)", "Field solvers and signal integrity",
             "Touchstone and network algebra from the scikit-rf project; a "
             "second opinion on every S-parameter check.",

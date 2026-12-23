@@ -23,7 +23,7 @@ from .bulk import bulk_items_by
 from .bulk_hints import BulkHintTracker
 from .datasheet_hints import tag_response
 from ..config import get_config
-from ..units import MILS_PER_MM, format_length, length_in, normalise_units
+from ..units import MILS_PER_MM, MM_PER_MIL, format_length, length_in, normalise_units
 from ..via_structures import via_structure_number
 from ..atomicfile import replace_with_retry
 from .. import profile as _profile_module
@@ -519,7 +519,8 @@ _PAD_CALL_FIELDS = (
     "hole_width", "hole_rotation", "plated", "paste_expansion",
     "paste_manual", "mask_expansion", "mask_bottom_expansion",
     "mask_separate", "mask_manual", "mask_from_hole_edge",
-    "paste_top_enabled", "x", "y", "new_name", "clear_name")
+    "paste_top_enabled", "mask_shape", "paste_shape", "x", "y", "new_name",
+    "clear_name")
 
 
 def _units_refusal(units: str) -> dict[str, Any] | None:
@@ -656,7 +657,8 @@ async def _footprint_pads(bridge, footprint_name: str, near: str = "",
                           library: str = "", open_libs: Optional[list[str]] = None
                           ) -> tuple[Optional[list[dict[str, Any]]], str]:
     """The pads of ``footprint_name`` from the first open .PcbLib that
-    holds it, and that library; ``(None, "")`` when none does. Libraries
+    holds it, and that library. When none does, ``None`` and why each
+    library that could not be read was not ("" when all were). Libraries
     nearest the folder of ``near`` (the symbol's SchLib) are tried first,
     so other open libraries are only read when the footprint is not there.
     ``library`` narrows the search: a path is the only library read, a bare
@@ -674,17 +676,20 @@ async def _footprint_pads(bridge, footprint_name: str, near: str = "",
         folder = os.path.dirname(near).lower()
         libs.sort(key=lambda f: (-_path_affinity(f, near),
                                  os.path.dirname(f).lower() != folder))
+    unread = []
     for lib in libs:
         try:
             got = await bridge.send_command_async(
                 "library.get_pad_geometry",
                 {"footprint_name": footprint_name, "library_path": lib})
-        except AltiumError:
+        except AltiumError as exc:
+            if getattr(exc, "code", "") != "NO_FOOTPRINT":
+                unread.append(f"{lib} ({exc})")
             continue
         if isinstance(got, dict) and isinstance(got.get("pads"), list) and (
                 str(got.get("name") or footprint_name).lower() == footprint_name.lower()):
             return got["pads"], lib
-    return None, ""
+    return None, "; ".join(unread)
 
 
 async def _link_footprint(component_name: str, footprint_name: str, replace: bool,
@@ -724,7 +729,8 @@ async def _link_footprint(component_name: str, footprint_name: str, replace: boo
                 "if_the_user_insists": if_the_user_insists("pins_pads"), "reason": (
                 f"no open .PcbLib holds {footprint_name!r}, so its pads "
                 "cannot be compared with the symbol's pins: open the "
-                "library that holds it and link again")}
+                "library that holds it and link again"
+                + (f". Not read: {where}" if where else ""))}
         await _bring_schlib_forward(bridge)
         pins = await bridge.send_command_async(
             "library.get_pin_list",
@@ -738,7 +744,7 @@ async def _link_footprint(component_name: str, footprint_name: str, replace: boo
                 "if_the_user_insists": if_the_user_insists("pins_pads"),
                     "pin_pad_parity": parity,
                     "reason": parity_reason(parity, footprint_name)}
-    if where:
+    if pads is not None:
         twins = _same_named(open_libs if open_libs is not None
                             else await _open_pcblibs(bridge), where)
         if twins:
@@ -1606,6 +1612,34 @@ def _bodies_payload(bodies: list[dict[str, Any]]) -> tuple[str, list[str]]:
             op += f";opacity={min(max(float(body['opacity']), 0.0), 1.0)}"
         ops.append(op)
     return "~~".join(ops), problems
+
+
+#: What lib_add_pins reads off a pin.
+_PIN_KEYS = frozenset({
+    "designator", "name", "x", "y", "length", "rotation", "electrical_type",
+    "hidden", "owner_part_id", "symbol_outer_edge", "symbol_inner_edge",
+    "show_name", "show_designator"})
+
+
+def _unread_pin_keys(pins: list[Any]) -> str:
+    """Why a list of pins is refused for a key nothing reads, or ''.
+
+    A dropped key gives a pin that is not what was asked for and a reply
+    that says added: five pins given ``orientation`` 90 and 270 all landed
+    pointing right. That word gets its own line, since lib_get_pin_list
+    and obj_query both use it, counted 0 to 3.
+    """
+    for i, pin in enumerate(pins):
+        unread = sorted(str(k) for k in pin if k not in _PIN_KEYS) \
+            if isinstance(pin, dict) else []
+        if not unread:
+            continue
+        hint = ("; a pin is turned with rotation, in degrees: 0 right, 90 up, "
+                "180 left, 270 down" if "orientation" in unread else "")
+        return (f"pins[{i}] ({pin.get('designator', '?')}) has no key "
+                f"{', '.join(unread)}{hint}. It takes "
+                f"{', '.join(sorted(_PIN_KEYS))}. Nothing was added")
+    return ""
 
 
 def _pins_payload(pins: list[dict[str, Any]],
@@ -2718,6 +2752,82 @@ async def _move_body_to_kind_layer(bridge, footprint_name: str) -> Optional[dict
         return {"layer": None, "note": f"the body was left where Altium put it: {e}"}
 
 
+
+def _designator_rule_params() -> dict[str, Any]:
+    """The workspace's footprint.designator-string values (generic rule
+    replaced by the workspace's own), with the gate's defaults."""
+    from ..library_verify import DEFAULTS, Rule, _params
+    try:
+        from .. import rules_gate
+        from .library_verify import load_rules
+        rules, _src = load_rules("footprint", rules_gate.workspace())
+        found = [r for r in rules if r.id == "footprint.designator-string"]
+    except Exception:  # noqa: BLE001  no rules file: the built-in values
+        found = []
+    rule = found[0] if found else Rule(id="footprint.designator-string",
+                                       params=dict(DEFAULTS["footprint.designator-string"]))
+    return _params(rule)
+
+
+def _designator_plan(layer: str, x: float, y: float, units: str, justification: str,
+                     single_line: Optional[bool], frame_width: Optional[float]) -> dict:
+    """How a .Designator must be placed, or a refusal saying why not."""
+    from ..library_verify import justification_code, same_layer
+    p = _designator_rule_params()
+    want_x, want_y = float(p.get("x_mm") or 0.0), float(p.get("y_mm") or 0.0)
+    tol = float(p.get("tol_mm") or 0.01)
+    rule_layer = str(p.get("layer") or "")
+    out: dict[str, Any] = {
+        "params": {k: p.get(k) for k in ("layer", "x_mm", "y_mm", "justification",
+                                         "text_kind")},
+        "x_mm": want_x, "y_mm": want_y, "tol_mm": tol}
+    problems = []
+    if single_line is False or frame_width is not None:
+        problems.append("a .Designator is never a Frame (no single_line=False, no "
+                        "frame_width)")
+    if justification.strip() and justification_code(justification) != 5:
+        problems.append(f"a .Designator is justified center/center, not {justification!r}")
+    if str(p.get("text_kind") or "string").lower() != "string":
+        problems.append("the rule asks for a non-String .Designator; fix the rule")
+    to_mm = MM_PER_MIL if (units or "mil").strip().lower() == "mil" else 1.0
+    if abs(float(x) * to_mm - want_x) > tol or abs(float(y) * to_mm - want_y) > tol:
+        problems.append(f"a .Designator goes at ({want_x}, {want_y}) mm, not "
+                        f"({x}, {y}) {units}")
+    if layer and rule_layer and not same_layer(layer, rule_layer):
+        problems.append(f"a .Designator goes on {rule_layer} only (rule "
+                        f"footprint.designator-string), not {layer}")
+    if problems:
+        out["refusal"] = "Nothing was changed. " + "; ".join(problems) + "."
+        return out
+    out["layer"] = layer or rule_layer or "TopOverlay"
+    return out
+
+
+def _designator_readback(reply: dict, plan: dict) -> list[str]:
+    """What Altium kept that breaks the .Designator rule (empty when right)."""
+    from ..library_verify import justification_name
+    if reply.get("success") is False or reply.get("error"):
+        return []
+    problems = []
+    if reply.get("multiline") is True:
+        problems.append("Altium kept a FRAME, must be a STRING")
+    just = reply.get("justification_read")
+    if just is None or just == -1:
+        problems.append("justification not read back (deploy the current script and "
+                        "reload it in Altium); check Properties > Justification by hand")
+    elif int(just) != 5:
+        problems.append(f"justification is {justification_name(just)}, must be center")
+    tol = plan["tol_mm"]
+    for axis in ("x", "y"):
+        got = reply.get(f"{axis}_read_mm")
+        want = plan[f"{axis}_mm"]
+        if got is None:
+            problems.append(f"Location {axis.upper()} not read back")
+        elif abs(float(got) - want) > tol:
+            problems.append(f"Location {axis.upper()} reads {got} mm, must be {want}")
+    return problems
+
+
 def register_library_tools(mcp):
     """Register library tools with the MCP server."""
 
@@ -3357,6 +3467,9 @@ def register_library_tools(mcp):
         if pins_on_part is not None and (type(pins_on_part) is not int or pins_on_part < 0):
             return {"ok": False, "reason": "pins_on_part is a part number, 0 or more",
                     "added": 0, "total": len(pins)}
+        unread = _unread_pin_keys(pins)
+        if unread:
+            return {"ok": False, "reason": unread, "added": 0, "total": len(pins)}
         grouped = _grouped_designators(pins)
         if grouped:
             return {"ok": False, "reason": "one pin per designator; split these: "
@@ -5309,7 +5422,7 @@ def register_library_tools(mcp):
         size: Optional[float] = None,
         width: Optional[float] = None,
         rotation: int = 0,
-        layer: str = "TopOverlay",
+        layer: str = "",
         use_ttfont: bool = False,
         mirror: bool = False,
         library_path: Optional[str] = None,
@@ -5318,7 +5431,7 @@ def register_library_tools(mcp):
         font_name: str = "",
         justification: str = "",
         frame_width: Optional[float] = None,
-        single_line: bool = False,
+        single_line: Optional[bool] = None,
     ) -> dict[str, Any]:
         """Add a text primitive to a PcbLib footprint.
 
@@ -5329,7 +5442,9 @@ def register_library_tools(mcp):
             width: Stroke width (default 8 mil); scale with ``size``.
             rotation: Degrees.
             layer: Layer name (``TopOverlay``, ``BottomOverlay``,
-                ``Mechanical1`` ...).
+                ``Mechanical1`` ...). Default ``TopOverlay``; for a
+                ``.Designator`` the layer of the workspace's
+                footprint.designator-string rule.
             use_ttfont: TrueType instead of the stroke font.
             font_name: A TrueType font ("Consolas"); implies use_ttfont.
             justification: top_left .. bottom_right, or center: x, y is
@@ -5348,8 +5463,19 @@ def register_library_tools(mcp):
                 current one.
             units: "mil" (default) or "mm", kept exact.
 
+        A ``.Designator`` is always made one way, whatever is passed: a
+        String (never a Frame), justification center, at the rule's
+        Location (x_mm / y_mm, normally 0, 0) and on the rule's layer
+        (workspace rule footprint.designator-string). Anything else is
+        refused before Altium is touched, and the result is read back:
+        a text that is a Frame, not centred, or off its Location comes
+        back ``ok: False`` with ``designator_problems``. Fix it before
+        anything else and re-run ``lib_verify_item``.
+
         Returns:
-            ``success``, ``footprint``, ``text``, ``layer``, ``x``, ``y``.
+            ``success``, ``footprint``, ``text``, ``layer``, ``x``, ``y``,
+            ``multiline``, ``justification_read``, ``x_read_mm``,
+            ``y_read_mm``.
         """
         if not text:
             return {"ok": False,
@@ -5357,6 +5483,17 @@ def register_library_tools(mcp):
         refusal = _units_refusal(units)
         if refusal:
             return refusal
+        designator = None
+        if text.strip().lower() == ".designator":
+            designator = _designator_plan(layer, x, y, units, justification,
+                                          single_line, frame_width)
+            if designator.get("refusal"):
+                return {"ok": False, "reason": designator["refusal"],
+                        "rule": "footprint.designator-string",
+                        "rule_params": designator.get("params", {})}
+            layer, justification, single_line = (designator["layer"], "center", True)
+        if not layer:
+            layer = "TopOverlay"
         bridge = get_bridge()
         params: dict[str, Any] = _with_units({
             "text": text,
@@ -5387,6 +5524,15 @@ def register_library_tools(mcp):
         result = await bridge.send_command_async(
             "library.add_footprint_text", params,
         )
+        if designator is not None and isinstance(result, dict):
+            problems = _designator_readback(result, designator)
+            if problems:
+                result = {**result, "ok": False, "designator_problems": problems,
+                          "next": "the .Designator Altium kept breaks rule "
+                                  "footprint.designator-string: fix it (String, "
+                                  "Justification center/center, Location "
+                                  f"{designator['x_mm']}, {designator['y_mm']}) "
+                                  "before anything else, then lib_verify_item"}
         return result
 
     @mcp.tool()
@@ -7285,7 +7431,8 @@ def register_library_tools(mcp):
             vertices: Comma-separated x,y coordinate pairs.
                 Example: "0,0,100,0,100,100,0,100" creates a square with
                 vertices at (0,0), (100,0), (100,100), (0,100).
-                Minimum 3 vertices (6 values) required.
+                Minimum 3 vertices (6 values) required. "0,0;100,0;..."
+                (Vertices as obj_query returns them) is taken too.
             grid: snap grid (mils) for the vertices. A filled polygon is
                 glyph detail (e.g. a diode triangle) and doesn't need the
                 100-mil pin grid (rule 15), so the default is a finer 25
@@ -7312,6 +7459,9 @@ def register_library_tools(mcp):
         # finer than the 100-mil pin grid per rule 15) so triangles/chevrons
         # keep their shape instead of collapsing.
         try:
+            # obj_query returns Vertices as "x,y;x,y", and obj_modify takes
+            # that; here it was refused as fewer than 3 vertices.
+            vertices = ",".join(v.strip() for v in vertices.split(";") if v.strip())
             coords = [float(v.strip()) for v in vertices.split(",") if v.strip()]
             if len(coords) >= 6 and len(coords) % 2 == 0:
                 vertices = ",".join(
@@ -9546,7 +9696,8 @@ def register_library_tools(mcp):
              smd, layer, selected, mode, paste_expansion_mm,
              paste_expansion_source, paste_expansion_state,
              mask_expansion_mm, mask_bottom_expansion_mm, mask_separate,
-             mask_expansion_source, mask_expansion_state}]}.
+             mask_expansion_source, mask_expansion_state, mask_shape,
+             paste_shape}]}.
             selected is whether the pad is selected in the editor (what
             lib_set_pad_properties selected=True acts on); mode is the
             stack mode, 0 simple, 1 top-middle-bottom, 2 full stack.
@@ -9557,6 +9708,10 @@ def register_library_tools(mcp):
             both; mask_bottom_expansion_mm is the stored bottom value.
             *_source is 'manual' (pad override) or 'rule' (value 0; the
             rule holds it); *_state is the cache's manual/valid/invalid.
+            mask_shape / paste_shape give each side's opening: "expansion"
+            (copper grown by the expansion) or a shape the pad holds of
+            its own (round, rectangular, ...), which no expansion changes;
+            lib_set_pad_properties mask_shape="expansion" removes it.
         """
         bridge = get_bridge()
         reply = await bridge.send_command_async(
@@ -9643,6 +9798,8 @@ def register_library_tools(mcp):
         mask_manual: Optional[bool] = None,
         mask_from_hole_edge: Optional[bool] = None,
         paste_top_enabled: Optional[bool] = None,
+        mask_shape: Optional[str] = None,
+        paste_shape: Optional[str] = None,
         x: Optional[float] = None,
         y: Optional[float] = None,
         new_name: str = "",
@@ -9699,6 +9856,9 @@ def register_library_tools(mcp):
             paste_top_enabled: The top paste opening on or off; holds
                 only on a manual paste expansion (made manual first).
                 Not before Altium Designer 25.
+            mask_shape, paste_shape: "expansion" removes a shape the
+                pad holds of its own on those layers (both sides), which
+                no expansion changes; ``lib_get_pad_geometry`` names them.
             x, y: Move the pad from the footprint origin; one pad only.
             new_name: Renumber the pad.
             clear_name: True leaves the pad without a name: a pad the part
@@ -9753,6 +9913,14 @@ def register_library_tools(mcp):
             return {"success": False,
                     "error": "clear_name leaves the pad without a name, new_name "
                              "gives it one: give one of them"}
+        for key, value in (("mask_shape", mask_shape),
+                           ("paste_shape", paste_shape)):
+            if value is not None and value != "expansion":
+                return {"success": False,
+                        "error": f"{key} takes 'expansion', which removes a "
+                                 f"shape the pad holds of its own so the "
+                                 f"opening follows the copper and the "
+                                 f"expansion"}
         params: dict[str, Any] = {"footprint_name": footprint_name,
                                   "pad_name": pad_name,
                                   "library_path": library_path}
@@ -9796,6 +9964,10 @@ def register_library_tools(mcp):
         if paste_top_enabled is not None:
             # The top paste opening itself, not its expansion (issue #80).
             params["paste_top_enabled"] = "true" if paste_top_enabled else "false"
+        for key, value in (("mask_shape", mask_shape),
+                           ("paste_shape", paste_shape)):
+            if value is not None:
+                params[key] = value
         if len(params) == base:
             return {"success": False,
                     "error": "give at least one property to change"}
@@ -9819,7 +9991,8 @@ def register_library_tools(mcp):
         hole_type, hole_size, hole_width, hole_rotation, plated,
         paste_expansion, paste_manual, mask_expansion,
         mask_bottom_expansion, mask_separate, mask_manual,
-        mask_from_hole_edge, paste_top_enabled, x, y (a move, from the
+        mask_from_hole_edge, paste_top_enabled, mask_shape, paste_shape,
+        x, y (a move, from the
         footprint origin), new_name and clear_name (True: no name). ``x_mm`` / ``y_mm`` as the read
         gave them (``x_mils`` / ``y_mils`` in a mil session) guard a row: a
         pad that has moved refuses the call.
@@ -9854,7 +10027,8 @@ def register_library_tools(mcp):
                    "x_mm", "y_mm"}
         flags = {"plated", "paste_manual", "mask_separate", "mask_manual",
                  "mask_from_hole_edge", "paste_top_enabled", "clear_name"}
-        words = {"id", "shape", "stack_mode", "hole_type", "new_name"}
+        words = {"id", "shape", "stack_mode", "hole_type", "new_name",
+                 "mask_shape", "paste_shape"}
         known = lengths | numbers | flags | words
         ops = []
         for i, row in enumerate(rows):

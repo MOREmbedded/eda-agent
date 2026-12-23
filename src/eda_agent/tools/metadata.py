@@ -134,7 +134,7 @@ _SIMULATOR_TOOLS = frozenset({
     "lib_export_kicad_symbol", "lib_get_component_details",
     "lib_get_components", "lib_get_pad_geometry",
     "lib_get_pin_list", "lib_link_3d_model", "lib_link_footprint",
-    "lib_set_current_component", "obj_batch_delete",
+    "lib_open_library", "lib_set_current_component", "obj_batch_delete",
     "obj_batch_modify", "obj_create", "obj_delete",
     "obj_deselect_all", "obj_get_font_id", "obj_get_font_spec",
     "obj_modify", "obj_query", "obj_run_process", "obj_select",
@@ -187,6 +187,8 @@ _OFFLINE_TOOLS = frozenset({
     # The SPICE model library: index files on disk, search the index,
     # save a pin map. None of them reaches Altium.
     "sim_scan_models", "sim_find_models", "sim_set_pin_map",
+    # Run altium-cruncher on a copy of the saved files.
+    "proj_export_offline", "proj_export_offline_status",
 })
 
 _ENGINEERING_EXTERNAL = frozenset({
@@ -246,6 +248,9 @@ _DESIGN_BRIDGE = frozenset(
 # --- explicit interaction overrides (from the DelphiScript bridge audit) ----
 # Only tools that are NOT plain readonly/silent under the default rules.
 INTERACTION_OVERRIDES = {
+    # Offline, but the first writes an export and the second tidies its folder.
+    "proj_export_offline": SILENT,
+    "proj_export_offline_status": SILENT,
     # Pure geometry computed in DelphiScript; no document state is read or
     # changed. Its verb does not match the generic readonly name rules.
     "obj_measure_distance": READONLY,
@@ -274,6 +279,12 @@ INTERACTION_OVERRIDES = {
     "proj_sync_pcb": MODAL,          # ECO / Update-PCB dialog
     "proj_sync_schematic": MODAL,    # Update-Schematic dialog
     "pcb_add_teardrops": MODAL,      # Teardrop dialog
+    "pcb_import_dxf": MODAL,         # Import from AutoCAD dialog, answered
+    # Draw a symbol, or read a project's version control binding: no design change.
+    "lib_render_symbol": READONLY,
+    "proj_vcs_status": READONLY,
+    # Brings each sheet to the front to read it; changes nothing in them.
+    "sch_compare_sheets": SILENT,
     "pcb_remove_teardrops": MODAL,   # Teardrop dialog
     # The wizard and its ECO, which block the loop for as long as they
     # are up. This tool is the one that clicks them rather than a human,

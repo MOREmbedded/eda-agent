@@ -113,33 +113,6 @@ class Explorer:
                 continue
         return sorted(rows, key=lambda r: r["top"])
 
-    def rows_named(self, grid, name: str) -> list[dict]:
-        """Folder rows whose label is exactly ``name``, found with one UIA
-        query on the label's Name, each as visible_folders gives it."""
-        U, uia = self.U, self.uia
-        try:
-            condition = uia.CreateAndCondition(
-                uia.CreatePropertyCondition(U.UIA_ControlTypePropertyId, TEXT),
-                uia.CreatePropertyCondition(U.UIA_NamePropertyId, name))
-            found = grid.FindAll(U.TreeScope_Descendants, condition)
-        except Exception:                        # noqa: BLE001
-            return []
-        rows = []
-        for i in range(found.Length):
-            try:
-                text = found.GetElement(i)
-                row = self.walker.GetParentElement(text)
-                while row is not None and row.CurrentControlType != TREE_ITEM:
-                    row = self.walker.GetParentElement(row)
-                if row is None:
-                    continue
-                rows.append({"name": name, "indent": int(text.CurrentBoundingRectangle.left),
-                             "top": int(row.CurrentBoundingRectangle.top),
-                             "key": tuple(row.GetRuntimeId()), "element": row})
-            except Exception:                    # noqa: BLE001
-                continue
-        return rows
-
     def expand(self, row) -> bool:
         """Expand a collapsed row; True when it was collapsed."""
         U = self.U
@@ -389,85 +362,8 @@ def path_parts(path: str) -> list[str]:
 
 def is_draft_path(path: str) -> bool:
     """True when the folder, or a folder above it, is a __Draft folder: the
-    only place new items may be made (Bartek's rule, 2026-11-27)."""
+    only place new items are made."""
     return any(p.lower().startswith("__draft") for p in path_parts(path))
-
-
-def _find_row(explorer: Explorer, grid, name: str, below_indent: Optional[int],
-              max_scrolls: int = 40, below_top: Optional[int] = None) -> Optional[dict]:
-    """The first folder row named ``name`` deeper than ``below_indent``,
-    looking at the rows on screen first and scrolling only when it is not
-    there. Matches the name without case."""
-    want = name.strip().lower()
-    # Fast path: one UIA query for the folder label by its name, instead of
-    # reading every row's label (which cost seconds per level on a real
-    # workspace). Only rows already realised are found this way; the scan
-    # below still covers a row scrolled out of view.
-    quick = getattr(explorer, "rows_named", None)
-    if quick is not None:
-        candidates = [r for r in quick(grid, name.strip())
-                      if (below_indent is None or r["indent"] > below_indent)
-                      and (below_top is None or r["top"] > below_top)]
-        if candidates:
-            return min(candidates, key=lambda r: r["top"])
-
-    def look() -> Optional[dict]:
-        for row in explorer.visible_folders(grid):
-            if row["name"].strip().lower() == want and (
-                    below_indent is None or row["indent"] > below_indent):
-                return row
-        return None
-
-    hit = look()
-    if hit is not None:
-        return hit
-    percent = 0.0
-    for _ in range(max_scrolls):
-        view = explorer.scroll_to(grid, percent)
-        hit = look()
-        if hit is not None or percent >= 100 or view >= 100:
-            return hit
-        percent += max(view * 0.8, 5.0)
-    return None
-
-
-def goto_folder(explorer: Explorer, path: str, opened: Optional[list] = None,
-                progress: Callable[[str], None] = lambda _m: None) -> dict:
-    """Select the folder at ``path`` in Explorer's tree, expanding only the
-    folders on the path, one level at a time.
-
-    read_all_folders expands every folder under a root to read the tree,
-    which took minutes on a real workspace when all that was wanted was
-    one folder. This touches only the path: each name is looked for among
-    the rows on screen, deeper than the folder above it, and only that row
-    is expanded. ``opened`` collects what was expanded.
-    """
-    grid = explorer.folder_grid()
-    if grid is None:
-        return {"ok": False, "reason": "no Explorer folder tree on screen"}
-    parts = path_parts(path)
-    if not parts:
-        return {"ok": False, "reason": "give the folder path, e.g. Components/__Draft"}
-    indent: Optional[int] = None
-    top: Optional[int] = None
-    row: Optional[dict] = None
-    for depth, name in enumerate(parts):
-        row = _find_row(explorer, grid, name, indent, below_top=top)
-        if row is None:
-            seen = [r["name"] for r in explorer.visible_folders(grid)][:40]
-            return {"ok": False, "reason": (
-                f"no folder {name!r} under {'/'.join(parts[:depth]) or 'the workspace'}"),
-                "visible": seen}
-        indent, top = row["indent"], row["top"]
-        if depth < len(parts) - 1 and explorer.expand(row["element"]):
-            if opened is not None:
-                opened.append(row["key"])
-        progress(f"{'/'.join(parts[:depth + 1])}")
-    if not explorer.select(row["element"]):
-        return {"ok": False, "reason": f"the folder {path!r} could not be selected"}
-    rect = row["element"].CurrentBoundingRectangle
-    return {"ok": True, "path": "/".join(parts), "row": row,
-            "center": [int((rect.left + rect.right) / 2), int((rect.top + rect.bottom) / 2)]}
 
 
 def find_explorer(automation, module) -> Optional[Explorer]:
@@ -519,22 +415,3 @@ def scan_models(roots: Iterable[str],
             f"no folder named {', '.join(roots)} in Explorer's folder tree; pass the "
             "folder names your library keeps 3D models in")}
     return {"ok": True, **got}
-
-
-def select_folder(path: str) -> dict[str, Any]:
-    """Select the folder at ``path`` in Explorer, expanding only its path.
-    Needs COM on the calling thread. ``center`` is the row's screen point."""
-    import comtypes.client
-    from .comgen import get_module
-    get_module("UIAutomationCore.dll")
-    from comtypes.gen import UIAutomationClient as U
-
-    automation = comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
-    explorer = find_explorer(automation, U)
-    if explorer is None:
-        return {"ok": False, "reason": (
-            "Altium's Explorer panel is not on screen: open it (View > Panels > "
-            "Explorer), sign in to the workspace, and leave Altium not minimised")}
-    got = goto_folder(explorer, path)
-    got.pop("row", None)
-    return got

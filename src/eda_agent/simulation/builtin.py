@@ -20,6 +20,8 @@ from typing import Any
 
 import numpy as np
 
+from . import board_checks
+from .altium_solvers import FypaEngine, FytaEngine
 from .engine import EXTERNAL, LIBRARY, Engine, EngineError, EngineInfo, metric
 from .jobs import Job
 
@@ -80,10 +82,10 @@ class EdaAgentEngine(Engine):
     info = EngineInfo(
         "eda-agent", "eda-agent solvers", "core", "Apache-2.0", LIBRARY,
         ("touchstone-check", "xsection-2d", "line-model", "stackup-plan", "net-channel",
-         "channel-eye", "board-si"),
+         "channel-eye", "board-si", "pdn-dc", "board-thermal"),
         summary="This project's own solvers: the 2D field and eddy-current solvers, "
-                "coupled-line models, the stackup planner, routed-net channels and the S-parameter "
-                "checks. Always installed; the reference the other engines are "
+                "coupled-line models, the stackup planner, routed-net channels, supply drop, "
+                "board temperature and the S-parameter checks. Always installed; the reference the other engines are "
                 "compared with.",
         strengths=("always available", "every model documented with its accuracy"))
 
@@ -95,6 +97,10 @@ class EdaAgentEngine(Engine):
             name = spec.get("calculator", "")
             if name and name not in names:
                 return [f"no calculator {name!r}"]
+        if kind == "pdn-dc":
+            return board_checks.check_pdn(spec)
+        if kind == "board-thermal":
+            return board_checks.check_thermal(spec)
         return []
 
     def run(self, job, folder, progress):
@@ -172,6 +178,10 @@ class EdaAgentEngine(Engine):
                                                progress, snapshot=snap)
             except ValueError as exc:
                 raise EngineError(str(exc)) from exc
+        if job.kind == "pdn-dc":
+            return board_checks.run_pdn(job, Path(folder), progress)
+        if job.kind == "board-thermal":
+            return board_checks.run_thermal(job, Path(folder), progress)
         if job.kind == "channel-eye":
             from ..si import eye_jobs
             try:
@@ -314,6 +324,14 @@ class OpenEmsEngine(Engine):
 
     _MODEL_KEYS = ("f_max_mhz", "f_min_mhz", "margin_mils", "port_ohms", "max_cells_m")
 
+    def check(self, kind, spec, inputs):
+        from ..emc.openems import chosen_engine
+        try:
+            chosen_engine(str(spec.get("solver_engine") or ""))
+        except ValueError as exc:
+            return [str(exc)]
+        return []
+
     def run(self, job, folder, progress):
         from ..emc.openems import ModelError, RUNNER, build_model, start_run
         from ..emc.stack import assumed_stack, stack_from_stackup
@@ -340,7 +358,8 @@ class OpenEmsEngine(Engine):
         folder = Path(folder)
         (folder / "model.json").write_text(json.dumps(model, indent=1), encoding="utf-8")
         shutil.copyfile(RUNNER, folder / "openems_runner.py")
-        started = start_run(folder, "", int(sp.get("threads", 0) or 0))
+        started = start_run(folder, "", int(sp.get("threads", 0) or 0),
+                            str(sp.get("solver_engine") or ""))
         if not started.get("ok"):
             raise EngineError(started.get("error", "openEMS did not start")
                               + (f": {started['how']}" if started.get("how") else ""))
@@ -367,8 +386,11 @@ class OpenEmsEngine(Engine):
         for key in ("plot", "sparams_png", "pattern_png"):
             if res.get(key):
                 files[key] = Path(res[key]).name
+        notes = [res[k] for k in ("warning", "engine_note") if res.get(k)]
+        if res.get("engine"):
+            notes.append(f"openEMS engine: {res['engine']}")
         out.update({"state": "done", "files": files, "summary": res.get("summary"),
-                    "notes": [res["warning"]] if res.get("warning") else []})
+                    "notes": notes})
         return out
 
     def cancel(self, job, folder):
@@ -440,18 +462,22 @@ class HertzonEngine(Engine):
         summ = res["summary"]
         m = out["metrics"]
         m["z0_ohms"] = metric(float(data["z0"]), "ohm", "Reference impedance")
-        if _num(summ.get("passes")):
+        planar = res.get("planar")
+        if planar:
+            if _num(planar.get("unknowns")):
+                m["unknowns"] = metric(int(planar["unknowns"]), label="Planar MoM unknowns")
+        elif _num(summ.get("passes")):
             m["adaptive_passes"] = metric(int(summ["passes"]), label="Adaptive passes")
         elif res["passes"]:
             m["adaptive_passes"] = metric(len(res["passes"]), label="Adaptive passes")
-        if _num(summ.get("tetrahedra")):
+        if _num(summ.get("tetrahedra")) and not planar:
             m["tetrahedra"] = metric(int(summ["tetrahedra"]), label="Mesh tetrahedra")
         if _num(summ.get("seconds")):
             m["solve_seconds"] = metric(round(float(summ["seconds"]), 1), "s", "Solve time")
         converged = summ.get("converged")
         if res["code"] == 5:
             converged = False
-        if converged is not None:
+        if converged is not None and not planar:
             last = res["passes"][-1] if res["passes"] else {}
             detail = ("the adaptive mesh converged" if converged else
                       "the adaptive mesh did NOT converge: the S-parameters may be off; "
@@ -464,6 +490,12 @@ class HertzonEngine(Engine):
         if summ.get("hertzon"):
             notes.append(f"Hertzon {summ['hertzon']}, design {summ.get('design', '?')}, "
                          f"setup {summ.get('setup', '?')}, solution {summ.get('solution', '?')}")
+        if planar:
+            level = f" ({planar['mesh_level'].lower()} mesh)" if planar["mesh_level"] else ""
+            notes.append(f"Planar MoM{level}, experimental in Hertzon: the layers run on "
+                         "without end, so the board edge is not modelled, and the mesh is not "
+                         "adaptive. Solve a finer mesh level or a 3D FEM design to see how far "
+                         "the result moves")
         if summ.get("variables"):
             notes.append("variables: " + ", ".join(f"{k}={v}" for k, v in
                                                    dict(summ["variables"]).items()))
@@ -487,4 +519,4 @@ def _num(v: Any) -> bool:
 
 
 BUILTIN: tuple[Engine, ...] = (EdaAgentEngine(), ScikitRfEngine(), OpenEmsEngine(),
-                                SpiceEngine(), HertzonEngine())
+                                SpiceEngine(), HertzonEngine(), FypaEngine(), FytaEngine())

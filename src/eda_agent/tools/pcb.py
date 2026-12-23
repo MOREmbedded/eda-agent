@@ -7596,8 +7596,9 @@ def register_pcb_tools(mcp):
     ) -> dict[str, Any]:
         """Get total routed track length per net on the active PCB.
 
-        Sums all track segment lengths for each net. Useful for length
-        matching analysis and checking differential pair balance.
+        Sums the tracks and arcs on signal layers for each net, leaving
+        out pour hatching. Useful for length matching analysis and
+        checking differential pair balance.
 
         Args:
             net: Optional net name filter. If provided, only returns the
@@ -10872,8 +10873,9 @@ def register_pcb_tools(mcp):
         Each row: ``index``, ``name``, ``net``, ``layer``,
         ``hatch_style``, ``pour_over``, ``poured`` (false when shelved),
         ``vertex_count``, ``bbox_mm2``, and:
-          - ``area_sqmils`` / ``area_mm2``: the OUTLINE's area, unchanged
-            by the pour and including copper cut away by clearances.
+          - ``area_sqmils`` / ``area_mm2``: the OUTLINE's area, arc
+            edges included, unchanged by the pour and including copper
+            cut away by clearances.
           - ``copper_area_mm2``: copper actually poured (regions minus
             their holes). A hatched pour is tracks, so its region area
             is 0.
@@ -11508,7 +11510,8 @@ def register_pcb_tools(mcp):
         Returns:
             Dictionary with track_count, via_count, pad_count,
             component_count, fill_count, text_count, polygon_count,
-            unrouted_connections, total_trace_length_mils,
+            unrouted_connections, total_trace_length_mils (tracks
+            and arcs on signal layers, pour hatching left out),
             board_width_mils, board_height_mils, board_area_sq_mils,
             layer_count, and board_name. ``unrouted_connections``
             counts stored ratsnest lines, which can be out of date;
@@ -12254,7 +12257,9 @@ def register_pcb_tools(mcp):
         unmatched components on either side. Equal counts alone do not prove
         that the SourceUniqueId link is valid.
             Dict with ``placed`` (count), ``failed`` (count), ``total``,
-            ``label_layers_unknown`` (texts whose layer was not found).
+            ``missing_footprints`` (footprints the library did not give;
+            those parts are not placed), ``label_layers_unknown`` (texts
+            whose layer was not found).
         """
         recs: list[str] = []
         for p in placements:

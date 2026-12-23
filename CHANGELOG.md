@@ -14,8 +14,74 @@ maturity classification for every tool.
 
 ## [Unreleased]
 
+### Removed
+
+- `altium365_create_draft_item`, which drove Altium's Explorer panel and
+  failed in every logged use (47 of 47). `altium365_create_draft_from_file`
+  makes the item through the API; a call to the old name says so.
+
+### Fixed
+
+- **The footprint `.Designator` is always a centred String.**
+  `lib_add_footprint_text` makes a `.Designator` one way only: a String
+  (never a Frame), Justification center/center, at the Location and on
+  the layer of the workspace's `footprint.designator-string` rule. Any
+  other `.Designator` is refused before Altium is touched, and what
+  Altium kept (`multiline`, the new `justification_read`, `x_read_mm`,
+  `y_read_mm`) is read back: a wrong one comes back `ok: False` with
+  `designator_problems`. The pcblib text rows gain a read-only
+  `justification` field, and `lib_verify_item` now fails a `.Designator`
+  that is not centre justified (it checked type and Location only, and a
+  left-bottom String at 0, 0 passed). The rules gate takes
+  `footprint.designator-string` only from that automatic check: a typed
+  "pass" is ignored, and an automatic fail can no longer be overridden
+  by an answer. Script 2026.12.23.3. UNVERIFIED live: that Altium
+  reports a String's justification through `MultilineTextAutoPosition`.
+
 ### Added
 
+- **A Stages tab in the dashboard.** Every tracked project on the road from
+  Feasibility through EVT, DVT and PVT to Production: which stage it is in
+  and what holds it, every gate check by check, and when each gate was
+  passed. It replaces the stepper card in the Workspace view.
+- **Skills with structured rules and an enforced rule gate.** Skills carry
+  category metadata and a `rules.yaml` (schema `eda-agent/skill-rules/v1`)
+  rendered to `RULES.md`; a workspace's house rules replace generic rules
+  with the same id. The server refuses library edits until the rules are
+  loaded (`lib_get_rules`), records edits as unverified until
+  `lib_check_rules` answers every MUST rule, and a Claude Code Stop hook
+  (`eda-agent skills stop-check`) holds the hand-over meanwhile. New
+  command `eda-agent skills list|rules|check|render|install-hooks|gate-status`.
+  See [docs/SKILLS.md](docs/SKILLS.md).
+- **Where a library item is used, over a whole workspace.**
+  `altium365_scan_where_used` reads the managed parts of every project
+  (current design, all variants, and every release) into an offline index;
+  `altium365_where_used` answers from it for any number of items at once and
+  says "not used" only when every project was read. Command:
+  `eda-agent altium365-scan-where-used`. UNVERIFIED live.
+- **A library opened ready to work in.** `lib_open_library` opens symbol and
+  footprint libraries and sets units, grids and hidden pins from the
+  profile's `document_settings.json` in one call, reads them back, and lists
+  the options no script can set. UNVERIFIED live: the hidden-pins switch
+  (`library.show_hidden_pins`).
+- **Plan first, checked.** The rules gate asks for `lib_plan_part` before a
+  new library item is drawn and names `part_get_pinout` and the
+  `lib_finish_*` recipes for the steps they replace.
+- **Exports without Altium.** `proj_export_offline` makes a review bundle,
+  BOM, placement list, netlist, drawings, Gerber or IPC-2581 from a saved
+  project through altium_monkey's command line, a separate AGPL program the
+  user installs, on a copy of the files ([guide](docs/ALTIUM_MONKEY.md)).
+- **Second opinions on supply drop and board temperature.** The job kinds
+  `pdn-dc` and `board-thermal` run eda-agent's own solvers beside FYPA and
+  FYTA, separate finite-element programs that read the `.PcbDoc` by
+  themselves, and compare the answers.
+- **openEMS engine choice.** `sim_em_run(engine=...)`, the `em-3d` key
+  `solver_engine` and `EDA_AGENT_OPENEMS_ENGINE` pick openEMS's `gpu`, `cpu`,
+  `multithreaded` or `basic` engine. An engine the installed openEMS lacks
+  is named in the results, and the default runs.
+- **Hertzon planar designs.** Results of Hertzon's planar method of moments
+  (0.4.22 and later) are reported with their unknowns and mesh instead of
+  tetrahedra and adaptive passes.
 - **Name and Description for API-made library items.** `desCreateSymbol` /
   `desCreateFootprint` cannot carry an item's Comment (Explorer's Name) or
   Description, so `altium365_create_draft_from_file` now sends them right
@@ -79,6 +145,33 @@ maturity classification for every tool.
   folder. See [Hertzon](docs/HERTZON.md). UNVERIFIED against a real
   Hertzon install: tested against a stand-in that follows Hertzon's
   documented `cli_schema` 1 contract.
+
+### Merged from upstream (2026-12-23, script 2026.12.23.2)
+
+- **Upstream salitronic/eda-agent merged up to 3a606c6f** (44 commits,
+  0.8.7.dev0). Its live checks were made by its author; nothing in it has
+  run on this fork's own Altium yet.
+- **New tools:** `pcb_compare_boards`, `sch_compare_sheets`,
+  `pcb_import_dxf`, `lib_render_symbol`, `lib_bodies_to_generic` (extruded
+  bodies become STEP models), `proj_outjob_outputs`,
+  `proj_device_sheet_folders`, `sch_place_device_sheet`,
+  `proj_vcs_status`, `proj_update_drawing` (Draftsman).
+- **Libraries:** a pad's own mask or paste shape is read and can be reset; a
+  command given `library_path` refuses a library that is not there or does
+  not come forward; `lib_add_pins` refuses a key it does not read, such as
+  `orientation`; a part placed on a board takes its footprint from the library
+  it names.
+- **Saving:** a file marked read-only is not saved and is named in the
+  reply, so Altium shows no "access denied" box.
+- **Starting the bridge:** `EDA_AGENT_ALTIUM_SCRIPT_PROJECT` starts it on
+  the first design command (off by default), and `eda-agent relaunch` needs
+  no Global Projects entry. `EDA_AGENT_REPLY_DIR` keeps every reply whole
+  for debugging.
+- **Kept from this fork:** the net rebuild before unrouted nets are counted
+  (upstream's `Board.AnalyzeNet` can clear the only line of an open net),
+  top-side placement followed by the flip, and the symbol preview.
+- **Left out:** the status window's new layout, language switch and icons,
+  and its sponsor button.
 
 ### Merged from upstream (2026-11-22, script 2026.11.22.1)
 

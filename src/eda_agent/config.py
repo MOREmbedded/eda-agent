@@ -362,7 +362,7 @@ class AltiumConfig(BaseModel):
             payload = dict(existing, **merged)
             if existing == payload:
                 return
-            tmp = target.with_suffix(".json.tmp")
+            tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
             tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
             replace_with_retry(tmp, target)
         except (OSError, PermissionError):

@@ -306,11 +306,13 @@ def cancel(job_id: str, engine_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
-def compare(job_id: str, rel_tol: float = 0.02) -> dict[str, Any]:
+def compare(job_id: str, rel_tol: float = 0.0) -> dict[str, Any]:
     """Every metric two or more engines reported on this job, side by side,
-    with the largest relative spread and whether it is within ``rel_tol``;
-    and every verdict the engines disagree on."""
+    with the largest relative spread and whether it is within ``rel_tol``
+    (0 takes the kind's own ``agree_within``); and every verdict the engines
+    disagree on."""
     job = _jobs.get(job_id)
+    rel_tol = rel_tol or (KINDS[job.kind].agree_within if job.kind in KINDS else 0.02)
     done = {name: st["results"] for name, st in _jobs.runs(job).items()
             if st.get("state") == _jobs.DONE and isinstance(st.get("results"), dict)}
     names = sorted(done)

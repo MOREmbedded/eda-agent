@@ -55,6 +55,8 @@ def test_reserved_set_matches_memory(lint):
         # A property directive: as a String local it stopped the loop
         # starting, "Unknown identifier: Stored" (AD 26.11, 2026-11-18).
         "Stored",
+        # Stopped the compile at its first assignment (AD 26.12).
+        "ReadOnly",
     }
     missing = expected - lint.RESERVED_AS_NAME
     extra = lint.RESERVED_AS_NAME - expected

@@ -79,6 +79,22 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "note": checks_guide(),
     },
     {
+        "task": "Match schematic and PCB components by UID",
+        "keywords": ("componentlinking",),
+        "when": (("componentlinking",), ("schematic", "pcb", "match")),
+        "document_kind": "any",
+        "backends": ("altium",),
+        "use": ["pcb_focus_board", "app_find_menu_command", "app_run_menu",
+                "app_list_open_dialogs", "app_ui", "app_press_dialog_button",
+                "proj_get_differences"],
+        "avoid": [("proj_sync_pcb", "runs an ECO; use Component Links to edit "
+                                   "the associations between existing parts")],
+        "note": ("Focus the intended PCB. Run Project|Component Links, then "
+                 "inspect the awaiting_dialog with app_list_open_dialogs. "
+                 "Verify the pairs before Perform Update. After applying, "
+                 "check the component mappings with proj_get_differences."),
+    },
+    {
         "task": "Delete primitives inside a footprint",
         "keywords": ("delete", "primitive", "footprint", "silkscreen",
                      "track", "clear", "library"),
@@ -1308,6 +1324,7 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "backends": ("altium",),
         "use": ["altium365_check_setup", "altium365_list_workspaces",
                 "altium365_list_projects", "altium365_list_components",
+                "altium365_where_used", "altium365_scan_where_used",
                 "altium365_run_query", "altium365_describe_type",
                 "altium365_publish_library_file", "altium365_create_draft_from_file",
                 "altium365_release_component",
@@ -1396,6 +1413,23 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "note": ("Collisions are refused before any write; parts go through "
                  "temporary names, so a swap works. proj_annotate renumbers a "
                  "whole design."),
+    },
+    {
+        "task": "Export from a saved Altium project with Altium closed, or hold Altium's own "
+                "BOM, netlist or Gerbers against an independent reading",
+        "keywords": ("offline", "closed", "monkey", "altium_monkey", "cruncher",
+                     "independent", "without altium", "ipc-2581", "ipc2581", "review bundle"),
+        "when": (("without", "altium"), ("altium", "closed"), ("monkey",), ("cruncher",),
+                 ("independent", "netlist"), ("independent", "bom"), ("ipc2581",),
+                 ("ipc-2581",), ("review", "bundle")),
+        "document_kind": "project",
+        "backends": ("altium",),
+        "use": ["proj_export_offline", "proj_export_offline_status"],
+        "avoid": [("proj_open", "opens the project in Altium, which an export from the "
+                                "saved files does not need")],
+        "note": ("Reads the files as last saved. For an open design with unsaved edits, and "
+                 "for the files a board is ordered from, use the tools that ask Altium. "
+                 "Needs the altium-monkey feature (eda-agent features)."),
     },
     {
         "task": "Check how the boards of a multi-board design connect (power, ground, shorts, unmated connectors)",
@@ -2617,6 +2651,8 @@ _GENERIC = frozenset((
 #: misses, those questions moved into the tuned set and a NEW held-out
 #: set was written first, and scored, before the change.
 _SYNONYMS: dict[str, tuple[str, ...]] = {
+    "componentlinks": ("componentlinking",),
+    "sourceuniqueid": ("componentlinking",),
     "put": ("place",),
     "reflect": ("mirror",),
     "duplicate": ("copy",),
@@ -2665,6 +2701,10 @@ def _tokens(text: str) -> set[str]:
 def _query_tokens(task: str) -> set[str]:
     """The caller's words, plus the words the tools use for the same thing."""
     words = _tokens(task)
+    if any(phrase in (task or "") for phrase in (
+        "器件链接", "元件链接", "器件配对", "元件配对", "元器件关联",
+    )):
+        words.add("componentlinking")
     # "many" is a stopword, so "place many tracks" would read as "place a
     # track" and miss the bulk route. As a quantity it
     # asks for the batch tools, the way "bulk" does.

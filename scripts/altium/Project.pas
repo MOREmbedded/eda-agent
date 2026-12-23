@@ -696,6 +696,22 @@ Begin
                 SavePassSeen := '';
                 SaveProjectMembers(Project);
                 SaveProjectFile(Project);
+                { Still holding edits, the close raises a save prompt that }
+                { can only fail, or drops them.                            }
+                If ReadOnlyUnsaved > 0 Then
+                Begin
+                    Result := BuildSuccessResponse(RequestId,
+                        '{"success":false,"closed":false,"project_path":"'
+                        + EscapeJsonString(ProjectPath) + '"'
+                        + ',"saved":false,"discarded":[],"attempts":0'
+                        + ',"closed_instead":[]'
+                        + ',"reason":"Documents with unsaved edits are '
+                        + 'read-only on disk (read_only_not_saved), so they '
+                        + 'could not be saved and nothing was closed. Make '
+                        + 'them writable and close again, or pass save=false '
+                        + 'to discard the edits."}');
+                    Exit;
+                End;
                 Unwritten := UnwrittenProjectMembers(Project);
             End
             Else
@@ -927,23 +943,122 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace available');
 End;
 
+{ The documents a project file in Folder can name, each followed by a tab:   }
+{ those of the open projects in that folder, those taken out of one of them  }
+{ since the bridge started, and the sheets and boards lying in the folder.    }
+Function ProjectFolderDocuments(Folder : String) : String;
+Var
+    Workspace : IWorkspace;
+    Project : IProject;
+    Doc : IDocument;
+    Found : TStringList;
+    List, Rest, One, DocPath, ProjPath : String;
+    P, I : Integer;
+Begin
+    List := '';
+    Workspace := GetWorkspace;
+    For P := 0 To Workspace.DM_ProjectCount - 1 Do
+    Begin
+        Project := Workspace.DM_Projects(P);
+        If Project = Nil Then Continue;
+        ProjPath := '';
+        Try ProjPath := Project.DM_ProjectFullPath; Except ProjPath := ''; End;
+        If UpperCase(ExtractFilePath(ProjPath)) <> UpperCase(Folder) Then Continue;
+        For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+        Begin
+            DocPath := '';
+            Doc := Project.DM_LogicalDocuments(I);
+            If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+            If DocPath <> '' Then List := List + DocPath + #9;
+        End;
+    End;
+    Rest := RemovedProjectDocs;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := Copy(Rest, 1, Pos(#9, Rest) - 1);
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        P := Pos('*', One);
+        If UpperCase(Copy(One, 1, P - 1)) = UpperCase(Folder) Then
+            List := List + Copy(One, P + 1, Length(One)) + #9;
+    End;
+    Found := TStringList.Create;
+    Try
+        Try FindFiles(Folder, '*.SchDoc', 63, False, Found); Except End;
+        Try FindFiles(Folder, '*.PcbDoc', 63, False, Found); Except End;
+        For I := 0 To Found.Count - 1 Do
+            List := List + Folder + ExtractFileName(Found[I]) + #9;
+    Finally
+        Found.Free;
+    End;
+    Result := List;
+End;
+
+{ The deepest folder holding Folder and every document of List on its drive. }
+Function CommonRootFolder(Folder, List : String) : String;
+Var
+    Root, Wider, Rest, One : String;
+Begin
+    Root := Folder;
+    Rest := List;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := UpperCase(Copy(Rest, 1, Pos(#9, Rest) - 1));
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        Wider := Root;
+        While (Length(Wider) > 2) And (Copy(One, 1, Length(Wider)) <> UpperCase(Wider)) Do
+            Wider := ExtractFilePath(Copy(Wider, 1, Length(Wider) - 1));
+        If Length(Wider) > 2 Then Root := Wider;
+    End;
+    Result := Root;
+End;
+
+{ Delete the files of List and the folders they left empty under Base. A     }
+{ harness file can still be held by Altium just after the close, so a delete  }
+{ that did not take is tried again.                                          }
+Procedure DropStandIns(List, Base : String);
+Var
+    Rest, One : String;
+    Tries : Integer;
+Begin
+    Rest := List;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := Copy(Rest, 1, Pos(#9, Rest) - 1);
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        Tries := 0;
+        While FileExists(One) And (Tries < 10) Do
+        Begin
+            If Tries > 0 Then Sleep(30);
+            DeleteFile(One);
+            Tries := Tries + 1;
+        End;
+    End;
+    Rest := List;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := ExtractFilePath(Copy(Rest, 1, Pos(#9, Rest) - 1));
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        While Length(One) >= Length(Base) Do
+        Begin
+            One := Copy(One, 1, Length(One) - 1);
+            Try RemoveDir(One); Except End;
+            One := ExtractFilePath(One);
+        End;
+    End;
+End;
+
 { WHAT A SAVED PROJECT FILE HOLDS IS ASKED OF ALTIUM. The file is never     }
-{ opened here. A copy of it is made beside it, Altium loads the copy as a    }
-{ hidden project (IWorkspace.DM_LoadProjectHidden), its documents are read   }
-{ off that project, and the copy is closed and deleted. Measured on AD       }
-{ 26.11.1.5: under a second, the Projects panel and the focused project      }
-{ unchanged, and the only thing left behind was the copy's .PrjPcbStructure, }
-{ deleted here. A copy in another folder listed nothing, because Altium      }
-{ lists only the documents whose files it finds, so the copy has to sit      }
-{ beside the original.                                                       }
+{ opened here. Altium loads a copy of it as a hidden project                 }
+{ (IWorkspace.DM_LoadProjectHidden), its documents are read off that project, }
+{ and the copy is closed and deleted.                                        }
 {                                                                             }
-{ THE COPY'S DOCUMENTS ARE THE OPEN PROJECT'S OWN FILES, and closing the     }
-{ hidden project closes them: the sheet in front went, and its unsaved edits }
-{ with it, without a word (AD 23.3.1; a removal with save_project false, as  }
-{ the document export does for its OutJob, lost a moved object). With every  }
-{ document taken out of the hidden project first, the close left the open    }
-{ sheet loaded, modified and in front. The copy is never saved, so taking    }
-{ them out writes nothing.                                                   }
+{ THE COPY IS LOADED AMONG STAND-INS, never beside the original. Altium lists }
+{ only the documents whose files it finds, and beside the original those are }
+{ the open project's own: closing the hidden project then closed the open    }
+{ sheets, unsaved edits with them, and taking them out of it first left them }
+{ compiling as empty from the next change to the project on (AD 26.12). So   }
+{ every document the file can name gets a stand-in, laid out under the       }
+{ workspace as the originals lie, and the paths are put back in the answer.  }
 {                                                                             }
 { ProjectFileDocumentList gives the full path of each document with a file,  }
 { each followed by a tab. Loaded is False when Altium could not load the     }
@@ -953,50 +1068,68 @@ Var
     Workspace : IWorkspace;
     Hidden : IProject;
     Doc : IDocument;
-    Ext, CopyPath, SidePath, DocPath, List : String;
+    Folder, Root, Base, CopyPath, DocPath, List, Known, One, StandIn, Made : String;
     I : Integer;
-    HadSide : Boolean;
+    Ready : Boolean;
 Begin
     List := '';
     Loaded := False;
     Workspace := GetWorkspace;
     If (ProjPath <> '') And FileExists(ProjPath) And (Workspace <> Nil) Then
     Begin
-        Ext := ExtractFileExt(ProjPath);
-        CopyPath := Copy(ProjPath, 1, Length(ProjPath) - Length(Ext)) + '.eda-read' + Ext;
-        SidePath := CopyPath + 'Structure';
-        HadSide := FileExists(SidePath);
-        If FileExists(CopyPath) Then DeleteFile(CopyPath);
-        If (Not FileExists(CopyPath)) And CopyFile(ProjPath, CopyPath, False) Then
-        Begin
-            Try
-                Hidden := Nil;
-                Try Hidden := Workspace.DM_LoadProjectHidden(CopyPath); Except Hidden := Nil; End;
-                If Hidden <> Nil Then
-                Begin
-                    Loaded := True;
-                    For I := 0 To Hidden.DM_LogicalDocumentCount - 1 Do
-                    Begin
-                        DocPath := '';
-                        Doc := Hidden.DM_LogicalDocuments(I);
-                        If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
-                        If (DocPath <> '') And FileExists(DocPath) Then
-                            List := List + DocPath + #9;
-                    End;
-                    For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do
-                    Begin
-                        DocPath := '';
-                        Doc := Hidden.DM_LogicalDocuments(I);
-                        If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
-                        If DocPath <> '' Then
-                            Try Hidden.DM_RemoveSourceDocument(DocPath); Except { the close below is then as before } End;
-                    End;
-                    Try Workspace.DM_CloseProject(CopyPath); Except { reported by the count of open projects } End;
-                End;
-            Finally
-                DeleteFile(CopyPath);
-                If (Not HadSide) And FileExists(SidePath) Then DeleteFile(SidePath);
+        Folder := ExtractFilePath(ProjPath);
+        Known := ProjectFolderDocuments(Folder);
+        Root := CommonRootFolder(Folder, Known);
+        Base := WorkspaceDir + 'project_read\';
+        CopyPath := Base + Copy(ProjPath, Length(Root) + 1, Length(ProjPath));
+        Made := CopyPath + #9 + CopyPath + 'Structure' + #9;
+        Try
+            Try ForceDirectories(ExtractFilePath(CopyPath)); Except End;
+            Ready := CopyFile(ProjPath, CopyPath, False);
+            While Ready And (Pos(#9, Known) > 0) Do
+            Begin
+                One := Copy(Known, 1, Pos(#9, Known) - 1);
+                Known := Copy(Known, Pos(#9, Known) + 1, Length(Known));
+                If UpperCase(Copy(One, 1, Length(Root))) <> UpperCase(Root) Then Continue;
+                If Not FileExists(One) Then Continue;
+                StandIn := Base + Copy(One, Length(Root) + 1, Length(One));
+                { One an earlier read could not delete is taken as it is, and }
+                { deleted with the rest.                                       }
+                Made := Made + StandIn + #9;
+                If FileExists(StandIn) Then Continue;
+                Try ForceDirectories(ExtractFilePath(StandIn)); Except End;
+                Ready := CopyFile(ProjPath, StandIn, False);
             End;
+            Hidden := Nil;
+            If Ready Then
+                Try Hidden := Workspace.DM_LoadProjectHidden(CopyPath); Except Hidden := Nil; End;
+            If Hidden <> Nil Then
+            Begin
+                Loaded := True;
+                For I := 0 To Hidden.DM_LogicalDocumentCount - 1 Do
+                Begin
+                    DocPath := '';
+                    Doc := Hidden.DM_LogicalDocuments(I);
+                    If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+                    If UpperCase(Copy(DocPath, 1, Length(Base))) = UpperCase(Base) Then
+                        DocPath := Root + Copy(DocPath, Length(Base) + 1, Length(DocPath));
+                    If (DocPath <> '') And FileExists(DocPath) Then
+                        List := List + DocPath + #9;
+                End;
+                { A document on another drive has no stand-in and is the open }
+                { project's own: out of the copy before it closes.            }
+                For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do
+                Begin
+                    DocPath := '';
+                    Doc := Hidden.DM_LogicalDocuments(I);
+                    If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+                    If (DocPath <> '') And (UpperCase(Copy(DocPath, 1, Length(Base))) <> UpperCase(Base)) Then
+                        Try Hidden.DM_RemoveSourceDocument(DocPath); Except { the close below is then as before } End;
+                End;
+                Try Workspace.DM_CloseProject(CopyPath); Except { reported by the count of open projects } End;
+            End;
+        Finally
+            DropStandIns(Made, Base);
         End;
     End;
     Result := List;
@@ -1266,6 +1399,8 @@ Begin
             Else
             Begin
                 Try Project.DM_RemoveSourceDocument(DocumentPath); Except End;
+                RemovedProjectDocs := RemovedProjectDocs
+                    + ExtractFilePath(Project.DM_ProjectFullPath) + '*' + DocumentPath + #9;
 
                 { Members as Altium holds them now. The reply carries them so }
                 { the server can tell whether the file lists more than these  }
@@ -3480,19 +3615,33 @@ Begin
 End;
 
 {..............................................................................}
-{ HierItemKey - where a compiled port or sheet entry sits: its sheet file,   }
-{ kind and location in internal units. The same item on a sheet's logical   }
-{ document and on each of its physical documents (one per channel) shares   }
-{ the key.                                                                    }
+{ HierItemKey - which compiled port or sheet entry this is: its sheet file, }
+{ kind, location in internal units and local net name (DM_NetName), then    }
+{ its place among the items with all of those. A harness port or entry is  }
+{ one item per member, all at one spot, told apart by the member's local    }
+{ net name: the logical and physical documents list the members in         }
+{ different orders. The same item on a sheet's logical document and on     }
+{ each of its physical documents (one per channel) shares the key. Seen    }
+{ holds the keys already met on this document; the caller makes one list   }
+{ per document.                                                             }
 {..............................................................................}
-Function HierItemKey(FileName : String; Kind : String; Item : INetItem) : String;
+Function HierItemKey(FileName : String; Kind : String; Item : INetItem;
+    Seen : TStringList) : String;
 Var
-    X, Y : Integer;
+    X, Y, I, Nth : Integer;
+    Spot, Local : String;
 Begin
-    X := 0; Y := 0;
+    X := 0; Y := 0; Local := '';
     Try X := Item.DM_LocationX; Except End;
     Try Y := Item.DM_LocationY; Except End;
-    Result := LowerCase(FileName) + '|' + Kind + '|' + IntToStr(X) + '|' + IntToStr(Y);
+    Try Local := Item.DM_NetName; Except End;
+    Spot := LowerCase(FileName) + '|' + Kind + '|' + IntToStr(X) + '|' + IntToStr(Y)
+        + '|' + Local;
+    Nth := 0;
+    For I := 0 To Seen.Count - 1 Do
+        If Seen[I] = Spot Then Inc(Nth);
+    Seen.Add(Spot);
+    Result := Spot + '|' + IntToStr(Nth);
 End;
 
 {..............................................................................}
@@ -3513,6 +3662,7 @@ Var
     Item : INetItem;
     Count, I, J, K, At : Integer;
     FileName, Instance, Net, Key, OneCopy : String;
+    Seen : TStringList;
 Begin
     Count := 0;
     Try Count := Project.DM_PhysicalDocumentCount; Except Count := 0; End;
@@ -3521,6 +3671,8 @@ Begin
         Physical := Nil;
         Try Physical := Project.DM_PhysicalDocuments(I); Except Physical := Nil; End;
         If Physical = Nil Then Continue;
+        Seen := TStringList.Create;
+        Try
         FileName := ''; Instance := '';
         Try FileName := Physical.DM_FileName; Except Inc(Misses); End;
         Try Instance := Physical.DM_PhysicalInstanceName; Except Inc(Misses); End;
@@ -3547,7 +3699,7 @@ Begin
                 If Item = Nil Then Continue;
                 Net := '';
                 Try Net := Item.DM_FlattenedNetName; Except Inc(Misses); End;
-                Key := HierItemKey(FileName, Key, Item);
+                Key := HierItemKey(FileName, Key, Item, Seen);
                 OneCopy := JsonObj(JsonStr('instance', Instance) + ',' + JsonStr('net', Net));
                 At := Keys.IndexOf(Key);
                 If At < 0 Then
@@ -3558,6 +3710,9 @@ Begin
                 Else
                     Vals.Strings[At] := Vals.Strings[At] + ',' + OneCopy;
             End;
+        End;
+        Finally
+            Seen.Free;
         End;
     End;
 End;
@@ -3575,7 +3730,7 @@ End;
 { one name on a sheet.                                                       }
 {..............................................................................}
 Function HierItemJson(Item : INetItem; FileName : String; Kind : String;
-    Keys : TStringList; Vals : TStringList; Var Misses : Integer) : String;
+    Keys : TStringList; Vals : TStringList; Seen : TStringList; Var Misses : Integer) : String;
 Var
     Name, PortName, NetName, Electric, Copies : String;
     X, Y, At : Integer;
@@ -3587,7 +3742,7 @@ Begin
     Try Electric := Item.DM_ElectricalString; Except Inc(Misses); End;
     Try X := Item.DM_LocationX; Except Inc(Misses); End;
     Try Y := Item.DM_LocationY; Except Inc(Misses); End;
-    At := Keys.IndexOf(HierItemKey(FileName, Kind, Item));
+    At := Keys.IndexOf(HierItemKey(FileName, Kind, Item, Seen));
     If At >= 0 Then Copies := Vals.Strings[At];
     Name := PortName;
     If Name = '' Then Name := NetName;
@@ -3616,7 +3771,7 @@ Var
     ProjectPath, Items, TopName, FileName, Kind, Parents, Ports, Syms, Entries : String;
     SymFile, SymName, PName : String;
     I, J, K, Misses, Children, Sheets : Integer;
-    Keys, Vals : TStringList;
+    Keys, Vals, Seen : TStringList;
 Begin
     ProjectPath := ExtractJsonValue(Params, 'project_path');
     Workspace := GetWorkspace;
@@ -3664,6 +3819,9 @@ Begin
             End;
         Except Inc(Misses); End;
 
+        { One list of the spots met per sheet, so a harness port's members }
+        { line up with theirs on the physical documents.                  }
+        Seen := TStringList.Create;
         Ports := '';
         Try
             For J := 0 To Doc.DM_PortCount - 1 Do
@@ -3672,7 +3830,7 @@ Begin
                 Try Item := Doc.DM_Ports(J); Except Item := Nil; End;
                 If Item = Nil Then Continue;
                 If Ports <> '' Then Ports := Ports + ',';
-                Ports := Ports + HierItemJson(Item, FileName, 'port', Keys, Vals, Misses);
+                Ports := Ports + HierItemJson(Item, FileName, 'port', Keys, Vals, Seen, Misses);
             End;
         Except Inc(Misses); End;
 
@@ -3695,7 +3853,7 @@ Begin
                         Try Item := Sym.DM_SheetEntries(K); Except Item := Nil; End;
                         If Item = Nil Then Continue;
                         If Entries <> '' Then Entries := Entries + ',';
-                        Entries := Entries + HierItemJson(Item, FileName, 'entry', Keys, Vals, Misses);
+                        Entries := Entries + HierItemJson(Item, FileName, 'entry', Keys, Vals, Seen, Misses);
                     End;
                 Except Inc(Misses); End;
                 If Syms <> '' Then Syms := Syms + ',';
@@ -3706,6 +3864,7 @@ Begin
             End;
         Except Inc(Misses); End;
 
+        Seen.Free;
         If Items <> '' Then Items := Items + ',';
         Items := Items + JsonObj(JsonStr('file', FileName) + ','
             + JsonRaw('parents', '[' + Parents + ']') + ','
@@ -4713,6 +4872,365 @@ Begin
     Data := Data + ']';
 
     Result := BuildSuccessResponse(RequestId, '{"outjob_path":"' + EscapeJsonString(OutJobPath) + '","containers":' + Data + '}');
+End;
+
+{..............................................................................}
+{ ProjectFromParams - the project named by project_path, else the focused one.}
+{..............................................................................}
+Function ProjectFromParams(Params : String) : IProject;
+Var
+    Workspace : IWorkspace;
+    Path : String;
+Begin
+    Result := Nil;
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Exit;
+    Path := ExtractJsonValue(Params, 'project_path');
+    If Path <> '' Then Result := FindProjectByPath(Workspace, Path)
+    Else
+    Begin
+        Try Result := Workspace.DM_FocusedProject; Except Result := Nil; End;
+    End;
+End;
+
+{..............................................................................}
+{ OutputerJson - one outputer of an OutJob: its index, the name the OutJob    }
+{ gives it, Altium's generator name, the source document kind and path.      }
+{..............................................................................}
+Function OutputerJson(O : IOutputer; OIdx : Integer) : String;
+Var
+    ViewName, Generator, Kind, DocPath, Descr : String;
+Begin
+    ViewName := ''; Generator := ''; Kind := ''; DocPath := ''; Descr := '';
+    Try ViewName := O.DM_ViewName; Except End;
+    Try Generator := O.DM_GeneratorName; Except End;
+    Try Kind := O.DM_GetDocumentKind; Except End;
+    Try DocPath := O.DM_GetDocumentPath; Except End;
+    Try Descr := O.DM_GetDescription; Except End;
+    Result := '{"index":' + IntToStr(OIdx)
+        + ',"name":"' + EscapeJsonString(ViewName) + '"'
+        + ',"generator":"' + EscapeJsonString(Generator) + '"'
+        + ',"document_kind":"' + EscapeJsonString(Kind) + '"'
+        + ',"document_path":"' + EscapeJsonString(DocPath) + '"'
+        + ',"description":"' + EscapeJsonString(Descr) + '"}';
+End;
+
+{ Every outputer of OJ as a JSON array. }
+Function OutputersArray(OJ : IWSM_OutputJobDocument) : String;
+Var
+    I, N : Integer;
+    O : IOutputer;
+Begin
+    Result := '[';
+    N := 0;
+    Try N := OJ.GetState_OutputerCount; Except N := 0; End;
+    For I := 0 To N - 1 Do
+    Begin
+        O := Nil;
+        Try O := OJ.GetState_Outputer(I); Except O := Nil; End;
+        If O = Nil Then Continue;
+        If Result <> '[' Then Result := Result + ',';
+        Result := Result + OutputerJson(O, I);
+    End;
+    Result := Result + ']';
+End;
+
+{..............................................................................}
+{ Proj_OutJobEdit - list, re-point or add the outputers of an OutJob, through }
+{ the OutJob document's own API (IWSM_OutputJobDocument).                     }
+{ Params: outjob_path (required), action list | set_source | add,            }
+{   set_source: outputer (its name) or index, document_path ('' = the        }
+{   project's default document for its kind);                                 }
+{   add: category (e.g. "Fabrication Outputs"), output_type (e.g. "Gerber     }
+{   Files"), name (optional).                                                 }
+{ An edit marks the OutJob modified and saves it when save is "true".        }
+{..............................................................................}
+Function Proj_OutJobEdit(Params : String; RequestId : String) : String;
+Var
+    Path, Op, Wanted, Source, Category, OutType, NewName, Before, After, Extra : String;
+    SDoc : IServerDocument;
+    OJ : IWSM_OutputJobDocument;
+    O : IOutputer;
+    I, N, OIdx, CountBefore, CountAfter : Integer;
+    Save, Saved, Held : Boolean;
+Begin
+    Path := ExtractJsonValue(Params, 'outjob_path');
+    Op := LowerCase(ExtractJsonValue(Params, 'action'));
+    If Op = '' Then Op := 'list';
+    Save := LowerCase(ExtractJsonValue(Params, 'save')) = 'true';
+    If (Path = '') Or Not FileExists(Path) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'FILE_NOT_FOUND', 'OutJob file not found: ' + Path);
+        Exit;
+    End;
+    SDoc := OutJobServerDocument(Path);
+    If SDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_OPENED', 'Altium could not open the OutJob: ' + Path);
+        Exit;
+    End;
+    OJ := SDoc;
+    Extra := '';
+    Saved := False;
+    CountBefore := 0;
+    Try CountBefore := OJ.GetState_OutputerCount; Except End;
+
+    If Op = 'set_source' Then
+    Begin
+        Wanted := ExtractJsonValue(Params, 'outputer');
+        OIdx := StrToIntDef(ExtractJsonValue(Params, 'index'), -1);
+        Source := ExtractJsonValue(Params, 'document_path');
+        O := Nil;
+        If (OIdx >= 0) And (OIdx < CountBefore) Then
+        Begin
+            Try O := OJ.GetState_Outputer(OIdx); Except O := Nil; End;
+        End
+        Else
+        Begin
+            For I := 0 To CountBefore - 1 Do
+            Begin
+                O := Nil;
+                Try O := OJ.GetState_Outputer(I); Except O := Nil; End;
+                If O <> Nil Then
+                    If O.DM_ViewName = Wanted Then
+                    Begin
+                        OIdx := I;
+                        Break;
+                    End;
+                O := Nil;
+            End;
+        End;
+        If O = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_OUTPUTER',
+                'No outputer named "' + Wanted + '" (or at that index) in the OutJob');
+            Exit;
+        End;
+        Before := '';
+        Try Before := O.DM_GetDocumentPath; Except End;
+        { Not bracketed with BeginModifyOutputer / EndModifyOutputer:
+          EndModifyOutputer puts the old document back. }
+        Try O.DM_SetDocumentPath(Source); Except End;
+        After := '';
+        Try After := O.DM_GetDocumentPath; Except End;
+        Extra := ',"outputer":' + OutputerJson(O, OIdx)
+            + ',"document_before":"' + EscapeJsonString(Before) + '"'
+            + ',"document_after":"' + EscapeJsonString(After) + '"'
+            + ',"changed":' + BoolToJsonStr(Before <> After);
+        If Before <> After Then
+        Begin
+            Try SDoc.SetModified(True); Except NoteWriteFailed('OutJob modified flag (save may skip it)'); End;
+        End;
+    End
+    Else If Op = 'add' Then
+    Begin
+        Category := ExtractJsonValue(Params, 'category');
+        OutType := ExtractJsonValue(Params, 'output_type');
+        NewName := ExtractJsonValue(Params, 'name');
+        If NewName = '' Then NewName := OutType;
+        O := Nil;
+        Try O := OJ.CreateOutputer(Category, OutType, NewName); Except O := Nil; End;
+        CountAfter := 0;
+        Try CountAfter := OJ.GetState_OutputerCount; Except End;
+        If O = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NOT_CREATED',
+                'Altium made no outputer for category "' + Category + '" and type "'
+                + OutType + '": both must be names Altium lists in the OutJob''s Add New Output menu');
+            Exit;
+        End;
+        Extra := ',"created":' + OutputerJson(O, CountAfter - 1);
+        Try SDoc.SetModified(True); Except NoteWriteFailed('OutJob modified flag (save may skip it)'); End;
+    End
+    Else If Op <> 'list' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_ACTION', 'action is list, set_source or add');
+        Exit;
+    End;
+
+    Held := False;
+    If Save And (Op <> 'list') Then
+    Begin
+        Held := SaveHeldBack(Path);
+        If Not Held Then
+        If Not ReadOnlyHeld(Path, True) Then
+        Begin
+            Try Saved := SDoc.DoFileSave(''); Except Saved := False; End;
+        End;
+    End;
+    CountAfter := 0;
+    Try CountAfter := OJ.GetState_OutputerCount; Except End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"outjob_path":"' + EscapeJsonString(Path) + '"'
+        + ',"action":"' + Op + '"'
+        + ',"outputers_before":' + IntToStr(CountBefore)
+        + ',"outputers_after":' + IntToStr(CountAfter)
+        + ',"saved":' + BoolToJsonStr(Saved)
+        + ',"save_held":' + BoolToJsonStr(Held)
+        + Extra
+        + ',"outputers":' + OutputersArray(OJ) + '}');
+End;
+
+{..............................................................................}
+{ Proj_DeviceSheetFolders - the folders a project searches for device sheets, }
+{ and adding one. Params: project_path, action list | add, folder,          }
+{ include_subfolders ("true"). The project is not saved.                     }
+{..............................................................................}
+Function Proj_DeviceSheetFolders(Params : String; RequestId : String) : String;
+Var
+    Project : IProject;
+    Op, Folder, Rows, FPath : String;
+    Sub, FSub : Boolean;
+    I, N, Before : Integer;
+    F : IDeviceSheetFolder;
+Begin
+    Project := ProjectFromParams(Params);
+    If Project = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found (give project_path or focus one)');
+        Exit;
+    End;
+    Op := LowerCase(ExtractJsonValue(Params, 'action'));
+    If Op = '' Then Op := 'list';
+    Before := 0;
+    Try Before := Project.DM_DeviceSheetFolderCount; Except End;
+    If Op = 'add' Then
+    Begin
+        Folder := ExtractJsonValue(Params, 'folder');
+        Sub := LowerCase(ExtractJsonValue(Params, 'include_subfolders')) <> 'false';
+        If Folder = '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'folder is required');
+            Exit;
+        End;
+        Try Project.DM_AddDeviceSheetFolder(Folder, Sub); Except End;
+    End
+    Else If Op <> 'list' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_ACTION', 'action is list or add');
+        Exit;
+    End;
+    Rows := '';
+    N := 0;
+    Try N := Project.DM_DeviceSheetFolderCount; Except End;
+    For I := 0 To N - 1 Do
+    Begin
+        F := Nil;
+        Try F := Project.DM_DeviceSheetFolders(I); Except F := Nil; End;
+        If F = Nil Then Continue;
+        FPath := ''; FSub := False;
+        Try FPath := F.DM_FolderPath; Except End;
+        Try FSub := F.DM_IncludeSubFolders; Except End;
+        If Rows <> '' Then Rows := Rows + ',';
+        Rows := Rows + '{"folder":"' + EscapeJsonString(FPath) + '","include_subfolders":'
+            + BoolToJsonStr(FSub) + '}';
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"project":"' + EscapeJsonString(Project.DM_ProjectFullPath) + '"'
+        + ',"action":"' + Op + '"'
+        + ',"count_before":' + IntToStr(Before)
+        + ',"count":' + IntToStr(N)
+        + ',"folders":[' + Rows + ']}');
+End;
+
+{..............................................................................}
+{ Proj_VcsBinding - whether the project is bound to version control, as far  }
+{ as a script can see it: the binding object and whether it is connected.   }
+{..............................................................................}
+Function Proj_VcsBinding(Params : String; RequestId : String) : String;
+Var
+    Project : IProject;
+    VP : Variant;
+    Bound, Connected, GotConn, GotBinding : Boolean;
+Begin
+    Project := ProjectFromParams(Params);
+    If Project = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found (give project_path or focus one)');
+        Exit;
+    End;
+    Bound := False; Connected := False; GotConn := False; GotBinding := False;
+    VP := Nil;
+    Try
+        VP := Project.DM_GetVCSProject;
+        GotBinding := True;
+    Except
+        VP := Nil;
+    End;
+    Try Bound := VP <> Nil; Except Bound := False; End;
+    If Bound Then
+    Begin
+        Try
+            Connected := VP.GetConnected;
+            GotConn := True;
+        Except
+            GotConn := False;
+        End;
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"project":"' + EscapeJsonString(Project.DM_ProjectFullPath) + '"'
+        + ',"binding_read":' + BoolToJsonStr(GotBinding)
+        + ',"bound":' + BoolToJsonStr(Bound)
+        + ',"connected_read":' + BoolToJsonStr(GotConn)
+        + ',"connected":' + BoolToJsonStr(Connected) + '}');
+End;
+
+{..............................................................................}
+{ Proj_DrawingUpdate - open a Draftsman drawing (.PCBDwf) and run its own     }
+{ Import Changes From Board (PcbDrawing:UpdateBoard). Params: drawing_path,  }
+{ save ("true" saves the drawing afterwards).                                }
+{..............................................................................}
+Function Proj_DrawingUpdate(Params : String; RequestId : String) : String;
+Var
+    Path : String;
+    Doc : IServerDocument;
+    Opened, Save, Saved, Held, ModBefore, ModAfter : Boolean;
+Begin
+    Path := ExtractJsonValue(Params, 'drawing_path');
+    Save := LowerCase(ExtractJsonValue(Params, 'save')) = 'true';
+    If (Path = '') Or Not FileExists(Path) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'FILE_NOT_FOUND', 'Drawing not found: ' + Path);
+        Exit;
+    End;
+    Opened := False;
+    Doc := Nil;
+    Try Doc := Client.GetDocumentByPath(Path); Except Doc := Nil; End;
+    If Doc = Nil Then
+    Begin
+        Try Doc := Client.OpenDocument('PcbDrawing', Path); Except Doc := Nil; End;
+        Opened := Doc <> Nil;
+    End;
+    If Doc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_OPENED', 'Altium could not open the drawing: ' + Path);
+        Exit;
+    End;
+    Try Client.ShowDocument(Doc); Except End;
+    ModBefore := False;
+    Try ModBefore := Doc.Modified; Except End;
+    ResetParameters;
+    RunProcess('PcbDrawing:UpdateBoard');
+    ModAfter := False;
+    Try ModAfter := Doc.Modified; Except End;
+    Saved := False;
+    Held := False;
+    If Save Then
+    Begin
+        Held := SaveHeldBack(Path);
+        If Not Held Then
+        If Not ReadOnlyHeld(Path, True) Then
+        Begin
+            Try Saved := Doc.DoFileSave(''); Except Saved := False; End;
+        End;
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"drawing_path":"' + EscapeJsonString(Path) + '"'
+        + ',"opened":' + BoolToJsonStr(Opened)
+        + ',"modified_before":' + BoolToJsonStr(ModBefore)
+        + ',"modified_after":' + BoolToJsonStr(ModAfter)
+        + ',"saved":' + BoolToJsonStr(Saved)
+        + ',"save_held":' + BoolToJsonStr(Held) + '}');
 End;
 
 {..............................................................................}
@@ -10134,6 +10652,10 @@ Begin
         'export_dxf':        Result := Proj_ExportDXF(Params, RequestId);
         'export_image':      Result := Proj_ExportImage(Params, RequestId);
         'get_outjob_containers': Result := Proj_GetOutJobContainers(Params, RequestId);
+        'outjob_edit':       Result := Proj_OutJobEdit(Params, RequestId);
+        'device_sheet_folders': Result := Proj_DeviceSheetFolders(Params, RequestId);
+        'vcs_binding':       Result := Proj_VcsBinding(Params, RequestId);
+        'drawing_update':    Result := Proj_DrawingUpdate(Params, RequestId);
         'run_outjob':        Result := Proj_RunOutJob(Params, RequestId);
         'get_variants':      Result := Proj_GetVariants(Params, RequestId);
         'get_variant_matrix': Result := Proj_GetVariantMatrix(Params, RequestId);

@@ -46,6 +46,9 @@ class JobKind:
     inputs: dict[str, str] = field(default_factory=dict)
     #: Spec keys: {key: (type name, required, help)}.
     spec: dict[str, tuple[str, bool, str]] = field(default_factory=dict)
+    #: Relative spread between engines still counted as agreement when the
+    #: comparison names none: how close independent methods come here.
+    agree_within: float = 0.02
 
 
 @dataclass(frozen=True)

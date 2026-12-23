@@ -147,6 +147,7 @@ Skill metadata and the structured rules in each skill's `rules.yaml`. See [skill
 | `eda-agent altium365-logout` | Forget the saved Nexar login |
 | `eda-agent altium365-scan-library` | Copy a workspace's managed library into the active profile, continuing an unfinished scan |
 | `eda-agent altium365-update-library` | Refresh that copy without reading the whole library again |
+| `eda-agent altium365-scan-where-used` | Read which managed parts every project and release of the workspace uses into the offline index `altium365_where_used` answers from; a stopped scan goes on where it stopped |
 
 ## Experimental
 

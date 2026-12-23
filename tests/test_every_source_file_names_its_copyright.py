@@ -44,6 +44,7 @@ def _tracked() -> list[str]:
 #: notice to retain.
 _SAME_PATH_OWN_WORK = {
     "src/eda_agent/diag/usage.py",
+    "src/eda_agent/render/symbol_svg.py",
     "tests/test_lint_undeclared_read.py",
 }
 

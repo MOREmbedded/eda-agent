@@ -141,11 +141,15 @@ NO_LENGTHS = frozenset({
     "design_live_snapshot", "easyeda_render_image", "kicad_get_board_view",
     # Library planning from the offline library copy: counts, not lengths.
     "lib_learn_patterns", "lib_plan_part", "lib_plan_batch",
+    # Its options name their unit (symbol_snap_grid_mil, footprint_*_mm), as
+    # in the profile file they come from.
+    "lib_open_library",
 })
 
 #: Plain names in LENGTH_KEYS that are not lengths in one tool, with what
 #: they are there.
 NOT_LENGTHS: dict[str, frozenset[str]] = {
+    "lib_render_symbol": frozenset({"size"}),      # pixels
     # Degrees covered.
     "pcb_place_ring": frozenset({"span"}),
     # Line width as a size code, 0 to 3 (a line's own, in ``lines``).
@@ -159,6 +163,8 @@ NOT_LENGTHS: dict[str, frozenset[str]] = {
 
 #: Names outside LENGTH_KEYS that are lengths in one tool.
 ADDED: dict[str, frozenset[str]] = {
+    "pcb_compare_boards": frozenset({"tolerance"}),
+    "sch_compare_sheets": frozenset({"tolerance"}),
     "footprint_check_3d_model": frozenset({"tolerance"}),
     "lib_add_footprint_text": frozenset({"size"}),
     "lib_add_footprint_via": frozenset({"size"}),
@@ -518,13 +524,15 @@ def _walk(obj: Any, keys: frozenset[str], k: float, name_for: Callable[[str, "re
 
 
 def _length_text(text: str, k: float) -> str:
-    """Lengths written as numbers joined by commas, scaled by ``k``; text
-    that is not that is left as it is, for the tool to refuse."""
+    """Lengths written as numbers joined by commas, or as pairs joined by
+    semicolons ("x,y;x,y"), scaled by ``k``; text that is not that is left
+    as it is, for the tool to refuse."""
     if k == 1.0:
         return text
     try:
-        return ",".join(format_length(_tidy(float(part) * k))
-                        for part in text.split(","))
+        return ";".join(
+            ",".join(format_length(_tidy(float(part) * k)) for part in pair.split(","))
+            if pair.strip() else pair for pair in text.split(";"))
     except ValueError:
         return text
 

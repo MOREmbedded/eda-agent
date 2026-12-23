@@ -22,7 +22,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.14.1';
+    SCRIPT_VERSION = '2026.12.23.3';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -169,6 +169,10 @@ Var
     { Full paths of the OutJobs proj_run_outjob opened, each
       wrapped in '|'. The next run closes them. See CloseRunOutJobs. }
     RunOutJobsOpened : String;
+    { Documents project.remove_document took out since the loop started, as     }
+    { project folder, '*', full path, tab: a saved project file can still      }
+    { name them.                                                               }
+    RemovedProjectDocs : String;
     { What each open project's file names, as far as the bridge knows. One
       record per project: Chr(1) PATH Chr(2) file age Chr(2) member file
       names Chr(3), the path upper case, each name upper case and wrapped
@@ -191,6 +195,11 @@ Var
     SavingOff : Boolean;
     SavesHeld : Integer;
     HeldFiles : String;
+    { Full paths of the files this command did not write because they are  }
+    { marked read-only on disk, joined with '|', and how many of them hold }
+    { unsaved edits. See ReadOnlyHeld.                                     }
+    ReadOnlyFiles : String;
+    ReadOnlyUnsaved : Integer;
     { The Config tab's choices, kept in PREFS_FILE. ValueFormat is how a  }
     { component value is written back: 'none' (left as it is), 'rkm'    }
     { (4K7, 2u2) or 'si' (4.7k, 2.2u). ValueUnit is 'with' to add the     }
@@ -681,6 +690,36 @@ Begin
     Addr := LibDocAddress(Doc);
     If (Addr = 0) Or (Addr <> LastCreatedLibDocAddr) Then Exit;
     Result := LastCreatedLibComponent;
+End;
+
+{ FORGET A SYMBOL THAT IS ABOUT TO LEAVE ITS LIBRARY. Call it BEFORE the     }
+{ RemoveSchComponent, while Comp is still a component of Doc. The symbol    }
+{ made last is found by name through the remembered reference, which the   }
+{ library's own index and walk do not need, so it outlived a delete.       }
+{ MEASURED on AD 23.3.1, script 2026.12.09.2: lib_create_symbol GONE_B,    }
+{ lib_delete_component GONE_B, then lib_get_component_details GONE_B        }
+{ answered the whole symbol while lib_get_components no longer listed it;  }
+{ a symbol deleted that was NOT the last one made answered                  }
+{ COMPONENT_NOT_FOUND. GetTargetLibComponent hands the same reference to   }
+{ the drawing commands, so they drew into the removed symbol too.          }
+{ The addresses are compared only when Doc is the library the remembered   }
+{ symbol came from, so a reference into a closed library is never read.    }
+Procedure ForgetLibComponent(Doc : ISch_Document; Comp : ISch_Component);
+Var
+    Same : Boolean;
+Begin
+    If Comp = Nil Then Exit;
+    If RememberedLibComponent(Doc) = Nil Then Exit;
+    Same := False;
+    Try
+        Same := Comp.I_ObjectAddress = LastCreatedLibComponent.I_ObjectAddress;
+    Except
+        Same := False;
+    End;
+    If Not Same Then Exit;
+    LastCreatedLibComponent := Nil;
+    LastCreatedLibComponentName := '';
+    LastCreatedLibDocAddr := 0;
 End;
 
 Procedure SchRegisterObject(Container, Obj : ISch_BasicContainer);
@@ -1976,6 +2015,33 @@ Begin
     End;
 End;
 
+{ ReadOnlyHeld - True when the file at Path is marked read-only on disk, in }
+{ which case the caller must not save it: DoFileSave raises Altium's        }
+{ "Access to the path ... is denied" box, which stops the loop until it is  }
+{ answered, and clears Modified, so the edit then looks saved. Each file is }
+{ named once in the reply. Unsaved says the document holds edits. A folder  }
+{ that refuses the write is not seen here; that save still raises the box.  }
+Function ReadOnlyHeld(Path : String; Unsaved : Boolean) : Boolean;
+Var
+    Attr : Integer;
+Begin
+    Result := False;
+    Attr := -1;
+    Try If FileExists(Path) Then Attr := FileGetAttr(Path); Except Attr := -1; End;
+    If Attr < 0 Then Exit;
+    { Read-only is the lowest attribute bit. }
+    If (Attr Mod 2) = 0 Then Exit;
+    Result := True;
+    If Pos('|' + UpperCase(Path) + '|', '|' + UpperCase(ReadOnlyFiles) + '|') > 0 Then Exit;
+    If ReadOnlyFiles <> '' Then ReadOnlyFiles := ReadOnlyFiles + '|';
+    ReadOnlyFiles := ReadOnlyFiles + Path;
+    If Unsaved Then
+    Begin
+        ReadOnlyUnsaved := ReadOnlyUnsaved + 1;
+        NoteWriteFailed('save:' + ExtractFileName(Path));
+    End;
+End;
+
 { Save every modified IServerDocument the workspace knows about, both     }
 { project-attached docs and free-floating docs (libraries opened           }
 { standalone, scratch docs). Free docs live inside the synthetic           }
@@ -2034,6 +2100,9 @@ Begin
                 If SaveHeldBack(Path) Then Exit;
             Exit;
         End;
+
+        { Asked before SetModified, so an edited sheet keeps its flag. }
+        If ReadOnlyHeld(Path, ServerDoc.Modified Or DocWasEdited(Path)) Then Exit;
 
         { Unconditional flush, Modified flag does not always propagate from   }
         { ProcessControl.PostProcess to the IServerDocument layer in newer    }
@@ -2102,6 +2171,7 @@ Begin
     Try Path := Project.DM_ProjectFullPath; Except End;
     If (Path = '') Or (Not FileExists(Path)) Then Exit;
     If SaveHeldBack(Path) Then Exit;
+    If ReadOnlyHeld(Path, False) Then Exit;
     ProjDoc := Nil;
     Try ProjDoc := Client.GetDocumentByPath(Path); Except End;
     If ProjDoc = Nil Then Exit;
@@ -2333,6 +2403,7 @@ Begin
         ProjectServerDoc := Client.GetDocumentByPath(Project.DM_ProjectFullPath);
         If (ProjectServerDoc <> Nil) And ProjectFileNeedsSave(Project) Then
             If Not SaveHeldBack(Project.DM_ProjectFullPath) Then
+            If Not ReadOnlyHeld(Project.DM_ProjectFullPath, True) Then
             Begin
                 SaveAttempts := SaveAttempts + 1;
                 Try ProjectServerDoc.SetModified(True); Except { CountDirtyInProject reports what stayed unsaved } End;
@@ -5360,7 +5431,7 @@ Begin
     Begin
         Arc := Prim;
         Try Result := Result + '|' + IntToStr(Arc.XCenter) + ',' + IntToStr(Arc.YCenter)
-            + ',' + IntToStr(Arc.Radius) + ',' + FloatToStr(Arc.StartAngle); Except End;
+            + ',' + IntToStr(Arc.Radius) + ',' + FloatToJsonStr(Arc.StartAngle); Except End;
     End
     Else If Kind = eTextObject Then
     Begin
@@ -5376,7 +5447,7 @@ Begin
     Else If Kind = eRegionObject Then
     Begin
         Region := Prim;
-        Try Result := Result + '|' + FloatToStr(Region.Area); Except End;
+        Try Result := Result + '|' + FloatToJsonStr(Region.Area); Except End;
         Try Result := Result + '|' + IntToStr(Region.ShapeSegmentCount); Except End;
     End;
 End;
@@ -10006,7 +10077,7 @@ Function App_SaveDocument(Params : String; RequestId : String) : String;
 Var
     FilePath, Reason : String;
     ServerDoc : IServerDocument;
-    WasModified, Saved : Boolean;
+    WasModified, Saved, Locked : Boolean;
     AgeBefore, AgeAfter : Integer;
 Begin
     FilePath := ExtractJsonValue(Params, 'file_path');
@@ -10031,10 +10102,14 @@ Begin
     { Edits made through the API leave Modified False; the bridge's own   }
     { record of them counts too, as it does when a document is closed.    }
     If DocWasEdited(FilePath) Then WasModified := True;
+    Locked := ReadOnlyHeld(FilePath, WasModified);
     AgeBefore := -1;
     Try If FileExists(FilePath) Then AgeBefore := FileAge(FilePath); Except End;
-    Try ServerDoc.SetModified(True); Except { the file age below decides } End;
-    Try ServerDoc.DoFileSave(''); Except { the file age below decides } End;
+    If Not Locked Then
+    Begin
+        Try ServerDoc.SetModified(True); Except { the file age below decides } End;
+        Try ServerDoc.DoFileSave(''); Except { the file age below decides } End;
+    End;
     AgeAfter := -1;
     Try If FileExists(FilePath) Then AgeAfter := FileAge(FilePath); Except End;
     Saved := (AgeAfter >= 0) And (AgeAfter > AgeBefore);
@@ -10043,7 +10118,10 @@ Begin
     If Saved Then EdForget(FilePath, 'S');
 
     Reason := '';
-    If Not Saved Then
+    If Locked Then
+        Reason := 'The file is marked read-only on disk, so no save was tried. '
+            + 'Check it out or clear its read-only attribute, then save again.'
+    Else If Not Saved Then
         Reason := 'The file did not get newer. Altium declines a save while a '
             + 'command is active in the editor, which an abandoned edit can '
             + 'leave behind with nothing on screen, and a read-only folder '
@@ -10144,6 +10222,13 @@ Begin
                 + 'workspace lookup, so when it comes back empty both report '
                 + 'zero. Use proj_save, which resolves the focused project '
                 + 'directly."}')
+        Else If (SaveAttempts = 0) And (ReadOnlyUnsaved > 0) Then
+            Result := BuildSuccessResponse(RequestId,
+                '{"saved":false,"documents_seen":' + IntToStr(Seen)
+                + ',"documents_attempted":0,"documents_written":0'
+                + ',"still_dirty":' + IntToStr(StillDirty) + Skipped
+                + ',"reason":"the edited documents are read-only on disk, so '
+                + 'nothing was written: see read_only_not_saved."}')
         Else If SaveAttempts = 0 Then
             Result := BuildSuccessResponse(RequestId,
                 '{"saved":true,"documents_seen":' + IntToStr(Seen)
@@ -10167,7 +10252,8 @@ Begin
                 + 'Unwind the active command and retry, or use proj_save."}')
         Else
             Result := BuildSuccessResponse(RequestId,
-                '{"saved":true,"documents_seen":' + IntToStr(Seen)
+                '{"saved":' + BoolToJsonStr(ReadOnlyUnsaved = 0)
+                + ',"documents_seen":' + IntToStr(Seen)
                 + ',"documents_attempted":' + IntToStr(SaveAttempts)
                 + ',"documents_written":' + IntToStr(Written)
                 + ',"still_dirty":' + IntToStr(StillDirty) + Skipped + '}');
@@ -11542,6 +11628,22 @@ Begin
                 SavePassSeen := '';
                 SaveProjectMembers(Project);
                 SaveProjectFile(Project);
+                { Still holding edits, the close raises a save prompt that }
+                { can only fail, or drops them.                            }
+                If ReadOnlyUnsaved > 0 Then
+                Begin
+                    Result := BuildSuccessResponse(RequestId,
+                        '{"success":false,"closed":false,"project_path":"'
+                        + EscapeJsonString(ProjectPath) + '"'
+                        + ',"saved":false,"discarded":[],"attempts":0'
+                        + ',"closed_instead":[]'
+                        + ',"reason":"Documents with unsaved edits are '
+                        + 'read-only on disk (read_only_not_saved), so they '
+                        + 'could not be saved and nothing was closed. Make '
+                        + 'them writable and close again, or pass save=false '
+                        + 'to discard the edits."}');
+                    Exit;
+                End;
                 Unwritten := UnwrittenProjectMembers(Project);
             End
             Else
@@ -11773,23 +11875,122 @@ Begin
         Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace available');
 End;
 
+{ The documents a project file in Folder can name, each followed by a tab:   }
+{ those of the open projects in that folder, those taken out of one of them  }
+{ since the bridge started, and the sheets and boards lying in the folder.    }
+Function ProjectFolderDocuments(Folder : String) : String;
+Var
+    Workspace : IWorkspace;
+    Project : IProject;
+    Doc : IDocument;
+    Found : TStringList;
+    List, Rest, One, DocPath, ProjPath : String;
+    P, I : Integer;
+Begin
+    List := '';
+    Workspace := GetWorkspace;
+    For P := 0 To Workspace.DM_ProjectCount - 1 Do
+    Begin
+        Project := Workspace.DM_Projects(P);
+        If Project = Nil Then Continue;
+        ProjPath := '';
+        Try ProjPath := Project.DM_ProjectFullPath; Except ProjPath := ''; End;
+        If UpperCase(ExtractFilePath(ProjPath)) <> UpperCase(Folder) Then Continue;
+        For I := 0 To Project.DM_LogicalDocumentCount - 1 Do
+        Begin
+            DocPath := '';
+            Doc := Project.DM_LogicalDocuments(I);
+            If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+            If DocPath <> '' Then List := List + DocPath + #9;
+        End;
+    End;
+    Rest := RemovedProjectDocs;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := Copy(Rest, 1, Pos(#9, Rest) - 1);
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        P := Pos('*', One);
+        If UpperCase(Copy(One, 1, P - 1)) = UpperCase(Folder) Then
+            List := List + Copy(One, P + 1, Length(One)) + #9;
+    End;
+    Found := TStringList.Create;
+    Try
+        Try FindFiles(Folder, '*.SchDoc', 63, False, Found); Except End;
+        Try FindFiles(Folder, '*.PcbDoc', 63, False, Found); Except End;
+        For I := 0 To Found.Count - 1 Do
+            List := List + Folder + ExtractFileName(Found[I]) + #9;
+    Finally
+        Found.Free;
+    End;
+    Result := List;
+End;
+
+{ The deepest folder holding Folder and every document of List on its drive. }
+Function CommonRootFolder(Folder, List : String) : String;
+Var
+    Root, Wider, Rest, One : String;
+Begin
+    Root := Folder;
+    Rest := List;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := UpperCase(Copy(Rest, 1, Pos(#9, Rest) - 1));
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        Wider := Root;
+        While (Length(Wider) > 2) And (Copy(One, 1, Length(Wider)) <> UpperCase(Wider)) Do
+            Wider := ExtractFilePath(Copy(Wider, 1, Length(Wider) - 1));
+        If Length(Wider) > 2 Then Root := Wider;
+    End;
+    Result := Root;
+End;
+
+{ Delete the files of List and the folders they left empty under Base. A     }
+{ harness file can still be held by Altium just after the close, so a delete  }
+{ that did not take is tried again.                                          }
+Procedure DropStandIns(List, Base : String);
+Var
+    Rest, One : String;
+    Tries : Integer;
+Begin
+    Rest := List;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := Copy(Rest, 1, Pos(#9, Rest) - 1);
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        Tries := 0;
+        While FileExists(One) And (Tries < 10) Do
+        Begin
+            If Tries > 0 Then Sleep(30);
+            DeleteFile(One);
+            Tries := Tries + 1;
+        End;
+    End;
+    Rest := List;
+    While Pos(#9, Rest) > 0 Do
+    Begin
+        One := ExtractFilePath(Copy(Rest, 1, Pos(#9, Rest) - 1));
+        Rest := Copy(Rest, Pos(#9, Rest) + 1, Length(Rest));
+        While Length(One) >= Length(Base) Do
+        Begin
+            One := Copy(One, 1, Length(One) - 1);
+            Try RemoveDir(One); Except End;
+            One := ExtractFilePath(One);
+        End;
+    End;
+End;
+
 { WHAT A SAVED PROJECT FILE HOLDS IS ASKED OF ALTIUM. The file is never     }
-{ opened here. A copy of it is made beside it, Altium loads the copy as a    }
-{ hidden project (IWorkspace.DM_LoadProjectHidden), its documents are read   }
-{ off that project, and the copy is closed and deleted. Measured on AD       }
-{ 26.11.1.5: under a second, the Projects panel and the focused project      }
-{ unchanged, and the only thing left behind was the copy's .PrjPcbStructure, }
-{ deleted here. A copy in another folder listed nothing, because Altium      }
-{ lists only the documents whose files it finds, so the copy has to sit      }
-{ beside the original.                                                       }
+{ opened here. Altium loads a copy of it as a hidden project                 }
+{ (IWorkspace.DM_LoadProjectHidden), its documents are read off that project, }
+{ and the copy is closed and deleted.                                        }
 {                                                                             }
-{ THE COPY'S DOCUMENTS ARE THE OPEN PROJECT'S OWN FILES, and closing the     }
-{ hidden project closes them: the sheet in front went, and its unsaved edits }
-{ with it, without a word (AD 23.3.1; a removal with save_project false, as  }
-{ the document export does for its OutJob, lost a moved object). With every  }
-{ document taken out of the hidden project first, the close left the open    }
-{ sheet loaded, modified and in front. The copy is never saved, so taking    }
-{ them out writes nothing.                                                   }
+{ THE COPY IS LOADED AMONG STAND-INS, never beside the original. Altium lists }
+{ only the documents whose files it finds, and beside the original those are }
+{ the open project's own: closing the hidden project then closed the open    }
+{ sheets, unsaved edits with them, and taking them out of it first left them }
+{ compiling as empty from the next change to the project on (AD 26.12). So   }
+{ every document the file can name gets a stand-in, laid out under the       }
+{ workspace as the originals lie, and the paths are put back in the answer.  }
 {                                                                             }
 { ProjectFileDocumentList gives the full path of each document with a file,  }
 { each followed by a tab. Loaded is False when Altium could not load the     }
@@ -11799,50 +12000,68 @@ Var
     Workspace : IWorkspace;
     Hidden : IProject;
     Doc : IDocument;
-    Ext, CopyPath, SidePath, DocPath, List : String;
+    Folder, Root, Base, CopyPath, DocPath, List, Known, One, StandIn, Made : String;
     I : Integer;
-    HadSide : Boolean;
+    Ready : Boolean;
 Begin
     List := '';
     Loaded := False;
     Workspace := GetWorkspace;
     If (ProjPath <> '') And FileExists(ProjPath) And (Workspace <> Nil) Then
     Begin
-        Ext := ExtractFileExt(ProjPath);
-        CopyPath := Copy(ProjPath, 1, Length(ProjPath) - Length(Ext)) + '.eda-read' + Ext;
-        SidePath := CopyPath + 'Structure';
-        HadSide := FileExists(SidePath);
-        If FileExists(CopyPath) Then DeleteFile(CopyPath);
-        If (Not FileExists(CopyPath)) And CopyFile(ProjPath, CopyPath, False) Then
-        Begin
-            Try
-                Hidden := Nil;
-                Try Hidden := Workspace.DM_LoadProjectHidden(CopyPath); Except Hidden := Nil; End;
-                If Hidden <> Nil Then
-                Begin
-                    Loaded := True;
-                    For I := 0 To Hidden.DM_LogicalDocumentCount - 1 Do
-                    Begin
-                        DocPath := '';
-                        Doc := Hidden.DM_LogicalDocuments(I);
-                        If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
-                        If (DocPath <> '') And FileExists(DocPath) Then
-                            List := List + DocPath + #9;
-                    End;
-                    For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do
-                    Begin
-                        DocPath := '';
-                        Doc := Hidden.DM_LogicalDocuments(I);
-                        If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
-                        If DocPath <> '' Then
-                            Try Hidden.DM_RemoveSourceDocument(DocPath); Except { the close below is then as before } End;
-                    End;
-                    Try Workspace.DM_CloseProject(CopyPath); Except { reported by the count of open projects } End;
-                End;
-            Finally
-                DeleteFile(CopyPath);
-                If (Not HadSide) And FileExists(SidePath) Then DeleteFile(SidePath);
+        Folder := ExtractFilePath(ProjPath);
+        Known := ProjectFolderDocuments(Folder);
+        Root := CommonRootFolder(Folder, Known);
+        Base := WorkspaceDir + 'project_read\';
+        CopyPath := Base + Copy(ProjPath, Length(Root) + 1, Length(ProjPath));
+        Made := CopyPath + #9 + CopyPath + 'Structure' + #9;
+        Try
+            Try ForceDirectories(ExtractFilePath(CopyPath)); Except End;
+            Ready := CopyFile(ProjPath, CopyPath, False);
+            While Ready And (Pos(#9, Known) > 0) Do
+            Begin
+                One := Copy(Known, 1, Pos(#9, Known) - 1);
+                Known := Copy(Known, Pos(#9, Known) + 1, Length(Known));
+                If UpperCase(Copy(One, 1, Length(Root))) <> UpperCase(Root) Then Continue;
+                If Not FileExists(One) Then Continue;
+                StandIn := Base + Copy(One, Length(Root) + 1, Length(One));
+                { One an earlier read could not delete is taken as it is, and }
+                { deleted with the rest.                                       }
+                Made := Made + StandIn + #9;
+                If FileExists(StandIn) Then Continue;
+                Try ForceDirectories(ExtractFilePath(StandIn)); Except End;
+                Ready := CopyFile(ProjPath, StandIn, False);
             End;
+            Hidden := Nil;
+            If Ready Then
+                Try Hidden := Workspace.DM_LoadProjectHidden(CopyPath); Except Hidden := Nil; End;
+            If Hidden <> Nil Then
+            Begin
+                Loaded := True;
+                For I := 0 To Hidden.DM_LogicalDocumentCount - 1 Do
+                Begin
+                    DocPath := '';
+                    Doc := Hidden.DM_LogicalDocuments(I);
+                    If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+                    If UpperCase(Copy(DocPath, 1, Length(Base))) = UpperCase(Base) Then
+                        DocPath := Root + Copy(DocPath, Length(Base) + 1, Length(DocPath));
+                    If (DocPath <> '') And FileExists(DocPath) Then
+                        List := List + DocPath + #9;
+                End;
+                { A document on another drive has no stand-in and is the open }
+                { project's own: out of the copy before it closes.            }
+                For I := Hidden.DM_LogicalDocumentCount - 1 DownTo 0 Do
+                Begin
+                    DocPath := '';
+                    Doc := Hidden.DM_LogicalDocuments(I);
+                    If Doc <> Nil Then Try DocPath := Doc.DM_FullPath; Except DocPath := ''; End;
+                    If (DocPath <> '') And (UpperCase(Copy(DocPath, 1, Length(Base))) <> UpperCase(Base)) Then
+                        Try Hidden.DM_RemoveSourceDocument(DocPath); Except { the close below is then as before } End;
+                End;
+                Try Workspace.DM_CloseProject(CopyPath); Except { reported by the count of open projects } End;
+            End;
+        Finally
+            DropStandIns(Made, Base);
         End;
     End;
     Result := List;
@@ -12112,6 +12331,8 @@ Begin
             Else
             Begin
                 Try Project.DM_RemoveSourceDocument(DocumentPath); Except End;
+                RemovedProjectDocs := RemovedProjectDocs
+                    + ExtractFilePath(Project.DM_ProjectFullPath) + '*' + DocumentPath + #9;
 
                 { Members as Altium holds them now. The reply carries them so }
                 { the server can tell whether the file lists more than these  }
@@ -14326,19 +14547,33 @@ Begin
 End;
 
 {..............................................................................}
-{ HierItemKey - where a compiled port or sheet entry sits: its sheet file,   }
-{ kind and location in internal units. The same item on a sheet's logical   }
-{ document and on each of its physical documents (one per channel) shares   }
-{ the key.                                                                    }
+{ HierItemKey - which compiled port or sheet entry this is: its sheet file, }
+{ kind, location in internal units and local net name (DM_NetName), then    }
+{ its place among the items with all of those. A harness port or entry is  }
+{ one item per member, all at one spot, told apart by the member's local    }
+{ net name: the logical and physical documents list the members in         }
+{ different orders. The same item on a sheet's logical document and on     }
+{ each of its physical documents (one per channel) shares the key. Seen    }
+{ holds the keys already met on this document; the caller makes one list   }
+{ per document.                                                             }
 {..............................................................................}
-Function HierItemKey(FileName : String; Kind : String; Item : INetItem) : String;
+Function HierItemKey(FileName : String; Kind : String; Item : INetItem;
+    Seen : TStringList) : String;
 Var
-    X, Y : Integer;
+    X, Y, I, Nth : Integer;
+    Spot, Local : String;
 Begin
-    X := 0; Y := 0;
+    X := 0; Y := 0; Local := '';
     Try X := Item.DM_LocationX; Except End;
     Try Y := Item.DM_LocationY; Except End;
-    Result := LowerCase(FileName) + '|' + Kind + '|' + IntToStr(X) + '|' + IntToStr(Y);
+    Try Local := Item.DM_NetName; Except End;
+    Spot := LowerCase(FileName) + '|' + Kind + '|' + IntToStr(X) + '|' + IntToStr(Y)
+        + '|' + Local;
+    Nth := 0;
+    For I := 0 To Seen.Count - 1 Do
+        If Seen[I] = Spot Then Inc(Nth);
+    Seen.Add(Spot);
+    Result := Spot + '|' + IntToStr(Nth);
 End;
 
 {..............................................................................}
@@ -14359,6 +14594,7 @@ Var
     Item : INetItem;
     Count, I, J, K, At : Integer;
     FileName, Instance, Net, Key, OneCopy : String;
+    Seen : TStringList;
 Begin
     Count := 0;
     Try Count := Project.DM_PhysicalDocumentCount; Except Count := 0; End;
@@ -14367,6 +14603,8 @@ Begin
         Physical := Nil;
         Try Physical := Project.DM_PhysicalDocuments(I); Except Physical := Nil; End;
         If Physical = Nil Then Continue;
+        Seen := TStringList.Create;
+        Try
         FileName := ''; Instance := '';
         Try FileName := Physical.DM_FileName; Except Inc(Misses); End;
         Try Instance := Physical.DM_PhysicalInstanceName; Except Inc(Misses); End;
@@ -14393,7 +14631,7 @@ Begin
                 If Item = Nil Then Continue;
                 Net := '';
                 Try Net := Item.DM_FlattenedNetName; Except Inc(Misses); End;
-                Key := HierItemKey(FileName, Key, Item);
+                Key := HierItemKey(FileName, Key, Item, Seen);
                 OneCopy := JsonObj(JsonStr('instance', Instance) + ',' + JsonStr('net', Net));
                 At := Keys.IndexOf(Key);
                 If At < 0 Then
@@ -14404,6 +14642,9 @@ Begin
                 Else
                     Vals.Strings[At] := Vals.Strings[At] + ',' + OneCopy;
             End;
+        End;
+        Finally
+            Seen.Free;
         End;
     End;
 End;
@@ -14421,7 +14662,7 @@ End;
 { one name on a sheet.                                                       }
 {..............................................................................}
 Function HierItemJson(Item : INetItem; FileName : String; Kind : String;
-    Keys : TStringList; Vals : TStringList; Var Misses : Integer) : String;
+    Keys : TStringList; Vals : TStringList; Seen : TStringList; Var Misses : Integer) : String;
 Var
     Name, PortName, NetName, Electric, Copies : String;
     X, Y, At : Integer;
@@ -14433,7 +14674,7 @@ Begin
     Try Electric := Item.DM_ElectricalString; Except Inc(Misses); End;
     Try X := Item.DM_LocationX; Except Inc(Misses); End;
     Try Y := Item.DM_LocationY; Except Inc(Misses); End;
-    At := Keys.IndexOf(HierItemKey(FileName, Kind, Item));
+    At := Keys.IndexOf(HierItemKey(FileName, Kind, Item, Seen));
     If At >= 0 Then Copies := Vals.Strings[At];
     Name := PortName;
     If Name = '' Then Name := NetName;
@@ -14462,7 +14703,7 @@ Var
     ProjectPath, Items, TopName, FileName, Kind, Parents, Ports, Syms, Entries : String;
     SymFile, SymName, PName : String;
     I, J, K, Misses, Children, Sheets : Integer;
-    Keys, Vals : TStringList;
+    Keys, Vals, Seen : TStringList;
 Begin
     ProjectPath := ExtractJsonValue(Params, 'project_path');
     Workspace := GetWorkspace;
@@ -14510,6 +14751,9 @@ Begin
             End;
         Except Inc(Misses); End;
 
+        { One list of the spots met per sheet, so a harness port's members }
+        { line up with theirs on the physical documents.                  }
+        Seen := TStringList.Create;
         Ports := '';
         Try
             For J := 0 To Doc.DM_PortCount - 1 Do
@@ -14518,7 +14762,7 @@ Begin
                 Try Item := Doc.DM_Ports(J); Except Item := Nil; End;
                 If Item = Nil Then Continue;
                 If Ports <> '' Then Ports := Ports + ',';
-                Ports := Ports + HierItemJson(Item, FileName, 'port', Keys, Vals, Misses);
+                Ports := Ports + HierItemJson(Item, FileName, 'port', Keys, Vals, Seen, Misses);
             End;
         Except Inc(Misses); End;
 
@@ -14541,7 +14785,7 @@ Begin
                         Try Item := Sym.DM_SheetEntries(K); Except Item := Nil; End;
                         If Item = Nil Then Continue;
                         If Entries <> '' Then Entries := Entries + ',';
-                        Entries := Entries + HierItemJson(Item, FileName, 'entry', Keys, Vals, Misses);
+                        Entries := Entries + HierItemJson(Item, FileName, 'entry', Keys, Vals, Seen, Misses);
                     End;
                 Except Inc(Misses); End;
                 If Syms <> '' Then Syms := Syms + ',';
@@ -14552,6 +14796,7 @@ Begin
             End;
         Except Inc(Misses); End;
 
+        Seen.Free;
         If Items <> '' Then Items := Items + ',';
         Items := Items + JsonObj(JsonStr('file', FileName) + ','
             + JsonRaw('parents', '[' + Parents + ']') + ','
@@ -15559,6 +15804,365 @@ Begin
     Data := Data + ']';
 
     Result := BuildSuccessResponse(RequestId, '{"outjob_path":"' + EscapeJsonString(OutJobPath) + '","containers":' + Data + '}');
+End;
+
+{..............................................................................}
+{ ProjectFromParams - the project named by project_path, else the focused one.}
+{..............................................................................}
+Function ProjectFromParams(Params : String) : IProject;
+Var
+    Workspace : IWorkspace;
+    Path : String;
+Begin
+    Result := Nil;
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Exit;
+    Path := ExtractJsonValue(Params, 'project_path');
+    If Path <> '' Then Result := FindProjectByPath(Workspace, Path)
+    Else
+    Begin
+        Try Result := Workspace.DM_FocusedProject; Except Result := Nil; End;
+    End;
+End;
+
+{..............................................................................}
+{ OutputerJson - one outputer of an OutJob: its index, the name the OutJob    }
+{ gives it, Altium's generator name, the source document kind and path.      }
+{..............................................................................}
+Function OutputerJson(O : IOutputer; OIdx : Integer) : String;
+Var
+    ViewName, Generator, Kind, DocPath, Descr : String;
+Begin
+    ViewName := ''; Generator := ''; Kind := ''; DocPath := ''; Descr := '';
+    Try ViewName := O.DM_ViewName; Except End;
+    Try Generator := O.DM_GeneratorName; Except End;
+    Try Kind := O.DM_GetDocumentKind; Except End;
+    Try DocPath := O.DM_GetDocumentPath; Except End;
+    Try Descr := O.DM_GetDescription; Except End;
+    Result := '{"index":' + IntToStr(OIdx)
+        + ',"name":"' + EscapeJsonString(ViewName) + '"'
+        + ',"generator":"' + EscapeJsonString(Generator) + '"'
+        + ',"document_kind":"' + EscapeJsonString(Kind) + '"'
+        + ',"document_path":"' + EscapeJsonString(DocPath) + '"'
+        + ',"description":"' + EscapeJsonString(Descr) + '"}';
+End;
+
+{ Every outputer of OJ as a JSON array. }
+Function OutputersArray(OJ : IWSM_OutputJobDocument) : String;
+Var
+    I, N : Integer;
+    O : IOutputer;
+Begin
+    Result := '[';
+    N := 0;
+    Try N := OJ.GetState_OutputerCount; Except N := 0; End;
+    For I := 0 To N - 1 Do
+    Begin
+        O := Nil;
+        Try O := OJ.GetState_Outputer(I); Except O := Nil; End;
+        If O = Nil Then Continue;
+        If Result <> '[' Then Result := Result + ',';
+        Result := Result + OutputerJson(O, I);
+    End;
+    Result := Result + ']';
+End;
+
+{..............................................................................}
+{ Proj_OutJobEdit - list, re-point or add the outputers of an OutJob, through }
+{ the OutJob document's own API (IWSM_OutputJobDocument).                     }
+{ Params: outjob_path (required), action list | set_source | add,            }
+{   set_source: outputer (its name) or index, document_path ('' = the        }
+{   project's default document for its kind);                                 }
+{   add: category (e.g. "Fabrication Outputs"), output_type (e.g. "Gerber     }
+{   Files"), name (optional).                                                 }
+{ An edit marks the OutJob modified and saves it when save is "true".        }
+{..............................................................................}
+Function Proj_OutJobEdit(Params : String; RequestId : String) : String;
+Var
+    Path, Op, Wanted, Source, Category, OutType, NewName, Before, After, Extra : String;
+    SDoc : IServerDocument;
+    OJ : IWSM_OutputJobDocument;
+    O : IOutputer;
+    I, N, OIdx, CountBefore, CountAfter : Integer;
+    Save, Saved, Held : Boolean;
+Begin
+    Path := ExtractJsonValue(Params, 'outjob_path');
+    Op := LowerCase(ExtractJsonValue(Params, 'action'));
+    If Op = '' Then Op := 'list';
+    Save := LowerCase(ExtractJsonValue(Params, 'save')) = 'true';
+    If (Path = '') Or Not FileExists(Path) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'FILE_NOT_FOUND', 'OutJob file not found: ' + Path);
+        Exit;
+    End;
+    SDoc := OutJobServerDocument(Path);
+    If SDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_OPENED', 'Altium could not open the OutJob: ' + Path);
+        Exit;
+    End;
+    OJ := SDoc;
+    Extra := '';
+    Saved := False;
+    CountBefore := 0;
+    Try CountBefore := OJ.GetState_OutputerCount; Except End;
+
+    If Op = 'set_source' Then
+    Begin
+        Wanted := ExtractJsonValue(Params, 'outputer');
+        OIdx := StrToIntDef(ExtractJsonValue(Params, 'index'), -1);
+        Source := ExtractJsonValue(Params, 'document_path');
+        O := Nil;
+        If (OIdx >= 0) And (OIdx < CountBefore) Then
+        Begin
+            Try O := OJ.GetState_Outputer(OIdx); Except O := Nil; End;
+        End
+        Else
+        Begin
+            For I := 0 To CountBefore - 1 Do
+            Begin
+                O := Nil;
+                Try O := OJ.GetState_Outputer(I); Except O := Nil; End;
+                If O <> Nil Then
+                    If O.DM_ViewName = Wanted Then
+                    Begin
+                        OIdx := I;
+                        Break;
+                    End;
+                O := Nil;
+            End;
+        End;
+        If O = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NO_OUTPUTER',
+                'No outputer named "' + Wanted + '" (or at that index) in the OutJob');
+            Exit;
+        End;
+        Before := '';
+        Try Before := O.DM_GetDocumentPath; Except End;
+        { Not bracketed with BeginModifyOutputer / EndModifyOutputer:
+          EndModifyOutputer puts the old document back. }
+        Try O.DM_SetDocumentPath(Source); Except End;
+        After := '';
+        Try After := O.DM_GetDocumentPath; Except End;
+        Extra := ',"outputer":' + OutputerJson(O, OIdx)
+            + ',"document_before":"' + EscapeJsonString(Before) + '"'
+            + ',"document_after":"' + EscapeJsonString(After) + '"'
+            + ',"changed":' + BoolToJsonStr(Before <> After);
+        If Before <> After Then
+        Begin
+            Try SDoc.SetModified(True); Except NoteWriteFailed('OutJob modified flag (save may skip it)'); End;
+        End;
+    End
+    Else If Op = 'add' Then
+    Begin
+        Category := ExtractJsonValue(Params, 'category');
+        OutType := ExtractJsonValue(Params, 'output_type');
+        NewName := ExtractJsonValue(Params, 'name');
+        If NewName = '' Then NewName := OutType;
+        O := Nil;
+        Try O := OJ.CreateOutputer(Category, OutType, NewName); Except O := Nil; End;
+        CountAfter := 0;
+        Try CountAfter := OJ.GetState_OutputerCount; Except End;
+        If O = Nil Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'NOT_CREATED',
+                'Altium made no outputer for category "' + Category + '" and type "'
+                + OutType + '": both must be names Altium lists in the OutJob''s Add New Output menu');
+            Exit;
+        End;
+        Extra := ',"created":' + OutputerJson(O, CountAfter - 1);
+        Try SDoc.SetModified(True); Except NoteWriteFailed('OutJob modified flag (save may skip it)'); End;
+    End
+    Else If Op <> 'list' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_ACTION', 'action is list, set_source or add');
+        Exit;
+    End;
+
+    Held := False;
+    If Save And (Op <> 'list') Then
+    Begin
+        Held := SaveHeldBack(Path);
+        If Not Held Then
+        If Not ReadOnlyHeld(Path, True) Then
+        Begin
+            Try Saved := SDoc.DoFileSave(''); Except Saved := False; End;
+        End;
+    End;
+    CountAfter := 0;
+    Try CountAfter := OJ.GetState_OutputerCount; Except End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"outjob_path":"' + EscapeJsonString(Path) + '"'
+        + ',"action":"' + Op + '"'
+        + ',"outputers_before":' + IntToStr(CountBefore)
+        + ',"outputers_after":' + IntToStr(CountAfter)
+        + ',"saved":' + BoolToJsonStr(Saved)
+        + ',"save_held":' + BoolToJsonStr(Held)
+        + Extra
+        + ',"outputers":' + OutputersArray(OJ) + '}');
+End;
+
+{..............................................................................}
+{ Proj_DeviceSheetFolders - the folders a project searches for device sheets, }
+{ and adding one. Params: project_path, action list | add, folder,          }
+{ include_subfolders ("true"). The project is not saved.                     }
+{..............................................................................}
+Function Proj_DeviceSheetFolders(Params : String; RequestId : String) : String;
+Var
+    Project : IProject;
+    Op, Folder, Rows, FPath : String;
+    Sub, FSub : Boolean;
+    I, N, Before : Integer;
+    F : IDeviceSheetFolder;
+Begin
+    Project := ProjectFromParams(Params);
+    If Project = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found (give project_path or focus one)');
+        Exit;
+    End;
+    Op := LowerCase(ExtractJsonValue(Params, 'action'));
+    If Op = '' Then Op := 'list';
+    Before := 0;
+    Try Before := Project.DM_DeviceSheetFolderCount; Except End;
+    If Op = 'add' Then
+    Begin
+        Folder := ExtractJsonValue(Params, 'folder');
+        Sub := LowerCase(ExtractJsonValue(Params, 'include_subfolders')) <> 'false';
+        If Folder = '' Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'folder is required');
+            Exit;
+        End;
+        Try Project.DM_AddDeviceSheetFolder(Folder, Sub); Except End;
+    End
+    Else If Op <> 'list' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_ACTION', 'action is list or add');
+        Exit;
+    End;
+    Rows := '';
+    N := 0;
+    Try N := Project.DM_DeviceSheetFolderCount; Except End;
+    For I := 0 To N - 1 Do
+    Begin
+        F := Nil;
+        Try F := Project.DM_DeviceSheetFolders(I); Except F := Nil; End;
+        If F = Nil Then Continue;
+        FPath := ''; FSub := False;
+        Try FPath := F.DM_FolderPath; Except End;
+        Try FSub := F.DM_IncludeSubFolders; Except End;
+        If Rows <> '' Then Rows := Rows + ',';
+        Rows := Rows + '{"folder":"' + EscapeJsonString(FPath) + '","include_subfolders":'
+            + BoolToJsonStr(FSub) + '}';
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"project":"' + EscapeJsonString(Project.DM_ProjectFullPath) + '"'
+        + ',"action":"' + Op + '"'
+        + ',"count_before":' + IntToStr(Before)
+        + ',"count":' + IntToStr(N)
+        + ',"folders":[' + Rows + ']}');
+End;
+
+{..............................................................................}
+{ Proj_VcsBinding - whether the project is bound to version control, as far  }
+{ as a script can see it: the binding object and whether it is connected.   }
+{..............................................................................}
+Function Proj_VcsBinding(Params : String; RequestId : String) : String;
+Var
+    Project : IProject;
+    VP : Variant;
+    Bound, Connected, GotConn, GotBinding : Boolean;
+Begin
+    Project := ProjectFromParams(Params);
+    If Project = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PROJECT', 'No project found (give project_path or focus one)');
+        Exit;
+    End;
+    Bound := False; Connected := False; GotConn := False; GotBinding := False;
+    VP := Nil;
+    Try
+        VP := Project.DM_GetVCSProject;
+        GotBinding := True;
+    Except
+        VP := Nil;
+    End;
+    Try Bound := VP <> Nil; Except Bound := False; End;
+    If Bound Then
+    Begin
+        Try
+            Connected := VP.GetConnected;
+            GotConn := True;
+        Except
+            GotConn := False;
+        End;
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"project":"' + EscapeJsonString(Project.DM_ProjectFullPath) + '"'
+        + ',"binding_read":' + BoolToJsonStr(GotBinding)
+        + ',"bound":' + BoolToJsonStr(Bound)
+        + ',"connected_read":' + BoolToJsonStr(GotConn)
+        + ',"connected":' + BoolToJsonStr(Connected) + '}');
+End;
+
+{..............................................................................}
+{ Proj_DrawingUpdate - open a Draftsman drawing (.PCBDwf) and run its own     }
+{ Import Changes From Board (PcbDrawing:UpdateBoard). Params: drawing_path,  }
+{ save ("true" saves the drawing afterwards).                                }
+{..............................................................................}
+Function Proj_DrawingUpdate(Params : String; RequestId : String) : String;
+Var
+    Path : String;
+    Doc : IServerDocument;
+    Opened, Save, Saved, Held, ModBefore, ModAfter : Boolean;
+Begin
+    Path := ExtractJsonValue(Params, 'drawing_path');
+    Save := LowerCase(ExtractJsonValue(Params, 'save')) = 'true';
+    If (Path = '') Or Not FileExists(Path) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'FILE_NOT_FOUND', 'Drawing not found: ' + Path);
+        Exit;
+    End;
+    Opened := False;
+    Doc := Nil;
+    Try Doc := Client.GetDocumentByPath(Path); Except Doc := Nil; End;
+    If Doc = Nil Then
+    Begin
+        Try Doc := Client.OpenDocument('PcbDrawing', Path); Except Doc := Nil; End;
+        Opened := Doc <> Nil;
+    End;
+    If Doc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NOT_OPENED', 'Altium could not open the drawing: ' + Path);
+        Exit;
+    End;
+    Try Client.ShowDocument(Doc); Except End;
+    ModBefore := False;
+    Try ModBefore := Doc.Modified; Except End;
+    ResetParameters;
+    RunProcess('PcbDrawing:UpdateBoard');
+    ModAfter := False;
+    Try ModAfter := Doc.Modified; Except End;
+    Saved := False;
+    Held := False;
+    If Save Then
+    Begin
+        Held := SaveHeldBack(Path);
+        If Not Held Then
+        If Not ReadOnlyHeld(Path, True) Then
+        Begin
+            Try Saved := Doc.DoFileSave(''); Except Saved := False; End;
+        End;
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"drawing_path":"' + EscapeJsonString(Path) + '"'
+        + ',"opened":' + BoolToJsonStr(Opened)
+        + ',"modified_before":' + BoolToJsonStr(ModBefore)
+        + ',"modified_after":' + BoolToJsonStr(ModAfter)
+        + ',"saved":' + BoolToJsonStr(Saved)
+        + ',"save_held":' + BoolToJsonStr(Held) + '}');
 End;
 
 {..............................................................................}
@@ -20980,6 +21584,10 @@ Begin
         'export_dxf':        Result := Proj_ExportDXF(Params, RequestId);
         'export_image':      Result := Proj_ExportImage(Params, RequestId);
         'get_outjob_containers': Result := Proj_GetOutJobContainers(Params, RequestId);
+        'outjob_edit':       Result := Proj_OutJobEdit(Params, RequestId);
+        'device_sheet_folders': Result := Proj_DeviceSheetFolders(Params, RequestId);
+        'vcs_binding':       Result := Proj_VcsBinding(Params, RequestId);
+        'drawing_update':    Result := Proj_DrawingUpdate(Params, RequestId);
         'run_outjob':        Result := Proj_RunOutJob(Params, RequestId);
         'get_variants':      Result := Proj_GetVariants(Params, RequestId);
         'get_variant_matrix': Result := Proj_GetVariantMatrix(Params, RequestId);
@@ -21607,8 +22215,16 @@ Begin
         ServerDoc := Client.GetDocumentByPath(LibPath);
         If ServerDoc <> Nil Then
         Begin
-            Try ServerDoc.SetModified(True); Except NoteWriteFailed('mark library modified before reload'); End;
-            Try ServerDoc.DoFileSave(''); Except NoteWriteFailed('save library before reload (unsaved edits are lost)'); End;
+            If ReadOnlyHeld(LibPath, ServerDoc.Modified Or DocWasEdited(LibPath)) Then
+            Begin
+                { Edits that cannot be written would be dropped by the reopen. }
+                If ServerDoc.Modified Or DocWasEdited(LibPath) Then Exit;
+            End
+            Else
+            Begin
+                Try ServerDoc.SetModified(True); Except NoteWriteFailed('mark library modified before reload'); End;
+                Try ServerDoc.DoFileSave(''); Except NoteWriteFailed('save library before reload (unsaved edits are lost)'); End;
+            End;
         End;
     Except NoteWriteFailed('save library before reload (unsaved edits are lost)'); End;
 
@@ -23023,6 +23639,62 @@ Begin
         <> UpperCase(StringReplace(LibPath, '/', '\', -1)) Then
         Result := 'The focused PCB library is ' + Focused + ', not ' + LibPath
             + '. Focus the library you named and retry; nothing was changed.';
+End;
+
+{ Why LibPath names no library, or '': neither open in Altium nor on disk.   }
+Function MissingLibraryProblem(LibPath : String) : String;
+Var
+    Open : IServerDocument;
+Begin
+    Result := '';
+    Open := Nil;
+    Try Open := Client.GetDocumentByPath(LibPath); Except Open := Nil; End;
+    If Open <> Nil Then Exit;
+    If FileExists(LibPath) And LooksAbsolutePath(LibPath) Then Exit;
+    Result := 'No library is open at ' + LibPath + ' and there is no such file. '
+        + 'Give library_path in full, folder included.';
+End;
+
+{ True when the current PCB or schematic library is the one at LibPath.      }
+Function LibraryIsCurrent(LibPath : String) : Boolean;
+Var
+    PcbLib : IPCB_Library;
+    SchLib : ISch_Lib;
+Begin
+    Result := False;
+    If LowerCase(ExtractFileExt(LibPath)) = '.pcblib' Then
+    Begin
+        PcbLib := Nil;
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then Result := (PcbLibPathProblem(PcbLib, LibPath) = '');
+    End
+    Else
+    Begin
+        SchLib := Nil;
+        Try SchLib := SchServer.GetCurrentSchDocument; Except SchLib := Nil; End;
+        If SchLib <> Nil Then Result := SchLibIsAtPath(SchLib, LibPath);
+    End;
+End;
+
+{ Open LibPath, and show its own document when that left another in front.    }
+{ False when it is still not the current library.                            }
+Function BringLibraryForward(LibPath : String) : Boolean;
+Var
+    ServerDoc : IServerDocument;
+Begin
+    Result := LibraryIsCurrent(LibPath);
+    If Result Then Exit;
+    ResetParameters;
+    AddStringParameter('ObjectKind', 'Document');
+    AddStringParameter('FileName', LibPath);
+    RunProcess('WorkspaceManager:OpenObject');
+    Result := LibraryIsCurrent(LibPath);
+    If Result Then Exit;
+    ServerDoc := Nil;
+    Try ServerDoc := Client.GetDocumentByPath(LibPath); Except ServerDoc := Nil; End;
+    If ServerDoc = Nil Then Exit;
+    Try Client.ShowDocument(ServerDoc); Except End;
+    Result := LibraryIsCurrent(LibPath);
 End;
 
 { Modify one via inside a footprint (issue #84). The via is addressed by its }
@@ -26241,7 +26913,7 @@ Var
     AnchorX, AnchorY, FrameW, FrameH, FX, FY : Integer;
     Ang : Double;
     SingleLine, MultiRead : Boolean;
-    ReadX, ReadY : Integer;
+    ReadX, ReadY, JustRead : Integer;
 Begin
     UnitsStr := ExtractJsonValue(Params, 'units');
     If UnitsProblem(UnitsStr) <> '' Then
@@ -26453,6 +27125,8 @@ Begin
         End;
         MultiRead := False;
         Try MultiRead := Text.Multiline; Except End;
+        JustRead := -1;
+        Try JustRead := Text.MultilineTextAutoPosition; Except End;
         ReadX := Text.XLocation - Footprint.X;
         ReadY := Text.YLocation - Footprint.Y;
     Finally
@@ -26469,6 +27143,7 @@ Begin
         ',"text":"' + EscapeJsonString(TextStr) + '"' +
         ',"font_name":"' + EscapeJsonString(FontNameStr) + '"' +
         ',"justification":' + IntToStr(Just) +
+        ',"justification_read":' + IntToStr(JustRead) +
         ',"layer":"' + EscapeJsonString(LayerStr) + '"' +
         ',"x":' + FloatToJsonStr(X) +
         ',"y":' + FloatToJsonStr(Y) + '}';
@@ -26567,6 +27242,178 @@ Begin
         ',"current":"' + EscapeJsonString(CurName) + '"' +
         ',"footprints":' + FpsJson + '}';
     Result := BuildSuccessResponse(RequestId, RespJson);
+End;
+
+{..............................................................................}
+{ Lib_BodiesToGeneric - give the extruded, cylinder and sphere 3D bodies of a }
+{ PcbLib's footprints a generic (STEP) model of the same shape, through       }
+{ IPCB_Model.I_ReplicateToGeneric. Each body keeps its place; only its model  }
+{ changes, and the model type is read back. The library is not saved.        }
+{ Params: library_path (default the focused PcbLib), footprint (exact name,  }
+{ default every footprint), dry_run ("true": count only).                    }
+{..............................................................................}
+Function Lib_BodiesToGeneric(Params : String; RequestId : String) : String;
+Var
+    LibPath, FocusedPath, Wanted, FpName, RowsJson, Problem : String;
+    DryRun : Boolean;
+    Workspace : IWorkspace;
+    Doc : IDocument;
+    PcbLib : IPCB_Library;
+    Iter : IPCB_LibraryIterator;
+    Footprint : IPCB_LibComponent;
+    GrpIter : IPCB_GroupIterator;
+    Prim : IPCB_Primitive;
+    Body : IPCB_ComponentBody;
+    Model, Generic : IPCB_Model;
+    Before, After, Footprints, Bodies, Converted, Failed, Already, NoModel : Integer;
+    FpBodies, FpConverted, WouldConvert : Integer;
+    FpKey : String;
+Begin
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    Wanted := ExtractJsonValue(Params, 'footprint');
+    DryRun := LowerCase(ExtractJsonValue(Params, 'dry_run')) = 'true';
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_WORKSPACE', 'No workspace');
+        Exit;
+    End;
+    FocusedPath := '';
+    Doc := Workspace.DM_FocusedDocument;
+    If Doc <> Nil Then Try FocusedPath := CanonicalPathValue('path', Doc.DM_FullPath); Except End;
+    If LibPath = '' Then LibPath := FocusedPath;
+    If LibPath = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_LIBRARY',
+            'No library is active and library_path was not supplied');
+        Exit;
+    End;
+    If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    Begin
+        ResetParameters;
+        AddStringParameter('ObjectKind', 'Document');
+        AddStringParameter('FileName', LibPath);
+        RunProcess('WorkspaceManager:OpenObject');
+    End;
+    PcbLib := PCBServer.GetCurrentPCBLibrary;
+    If PcbLib = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCBLIB',
+            'Failed to focus PCB library at ' + LibPath);
+        Exit;
+    End;
+
+    Footprints := 0; Bodies := 0; Converted := 0; Failed := 0;
+    Already := 0; NoModel := 0; WouldConvert := 0;
+    If DryRun Then FpKey := 'would_convert' Else FpKey := 'converted';
+    RowsJson := '';
+    If Not DryRun Then
+    Begin
+        PcbBeginEdit(0);
+    End;
+    Iter := PcbLib.LibraryIterator_Create;
+    Try
+        Footprint := Iter.FirstPCBObject;
+        While Footprint <> Nil Do
+        Begin
+            FpName := '';
+            Try FpName := Footprint.Name; Except End;
+            If (Wanted = '') Or (UpperCase(Wanted) = UpperCase(FpName)) Then
+            Begin
+                Inc(Footprints);
+                FpBodies := 0;
+                FpConverted := 0;
+                Problem := '';
+                GrpIter := Footprint.GroupIterator_Create;
+                Try
+                    GrpIter.AddFilter_ObjectSet(MkSet(eComponentBodyObject));
+                    Prim := GrpIter.FirstPCBObject;
+                    While Prim <> Nil Do
+                    Begin
+                        Inc(Bodies);
+                        Inc(FpBodies);
+                        Body := Prim;
+                        Model := Nil;
+                        Try Model := Body.Model; Except Model := Nil; End;
+                        If Model = Nil Then Inc(NoModel)
+                        Else
+                        Begin
+                            Before := -1;
+                            Try Before := Model.ModelType; Except End;
+                            If Before = 1 Then Inc(Already)
+                            Else If Not DryRun Then
+                            Begin
+                                Generic := Nil;
+                                Try Generic := Model.I_ReplicateToGeneric; Except Generic := Nil; End;
+                                After := -1;
+                                If Generic <> Nil Then
+                                Begin
+                                    Try
+                                        Body.BeginModify;
+                                        Body.SetModel(Generic);
+                                        Body.EndModify;
+                                    Except
+                                        Problem := 'SetModel raised';
+                                    End;
+                                    Try After := Body.Model.ModelType; Except After := -1; End;
+                                End
+                                Else Problem := 'I_ReplicateToGeneric gave nothing';
+                                If After = 1 Then
+                                Begin
+                                    Inc(Converted);
+                                    Inc(FpConverted);
+                                End
+                                Else
+                                Begin
+                                    Inc(Failed);
+                                    If Problem = '' Then Problem := 'model type ' + IntToStr(After) + ' after SetModel';
+                                End;
+                            End
+                            Else
+                            Begin
+                                Inc(FpConverted);
+                                Inc(WouldConvert);
+                            End;
+                        End;
+                        Prim := GrpIter.NextPCBObject;
+                    End;
+                Finally
+                    Footprint.GroupIterator_Destroy(GrpIter);
+                End;
+                If FpBodies > 0 Then
+                Begin
+                    If RowsJson <> '' Then RowsJson := RowsJson + ',';
+                    RowsJson := RowsJson + '{"footprint":"' + EscapeJsonString(FpName) + '"'
+                        + ',"bodies":' + IntToStr(FpBodies)
+                        + ',"' + FpKey + '":' + IntToStr(FpConverted)
+                        + ',"problem":"' + EscapeJsonString(Problem) + '"}';
+                End;
+            End;
+            Footprint := Iter.NextPCBObject;
+        End;
+    Finally
+        PcbLib.LibraryIterator_Destroy(Iter);
+    End;
+    If Not DryRun Then
+    Begin
+        PcbEndEdit(0);
+        If Converted > 0 Then
+        Begin
+            Try PcbLib.Board.ViewManager_FullUpdate; Except End;
+            MarkDocDirtyByPath(LibPath);
+        End;
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"library_path":"' + EscapeJsonString(LibPath) + '"'
+        + ',"dry_run":' + BoolToJsonStr(DryRun)
+        + ',"footprints":' + IntToStr(Footprints)
+        + ',"bodies":' + IntToStr(Bodies)
+        + ',"already_generic":' + IntToStr(Already)
+        + ',"without_model":' + IntToStr(NoModel)
+        + ',"converted":' + IntToStr(Converted)
+        + ',"would_convert":' + IntToStr(WouldConvert)
+        + ',"failed":' + IntToStr(Failed)
+        + ',"per_footprint":[' + RowsJson + ']}');
 End;
 
 { Lib_GetFootprintPads - Read the pad geometry of one footprint in the active }
@@ -30931,6 +31778,7 @@ Begin
             Exit;
         End;
         SchBeginEdit(DestLib, '');
+        ForgetLibComponent(DestLib, Existing);
         DestLib.RemoveSchComponent(Existing);
         SchEndEdit(DestLib, 'Edit');
         Overwrote := True;
@@ -34209,6 +35057,7 @@ Begin
     End;
 
     SchBeginEdit(SchLib, '');
+    ForgetLibComponent(SchLib, Component);
     SchLib.RemoveSchComponent(Component);
     SchEndEdit(SchLib, 'Delete component');
     MarkLibDirty(SchLib);
@@ -35601,7 +36450,11 @@ Begin
         NewComp.LibReference := Name;
 
         SchBeginEdit(DestLib, '');
-        If Existing <> Nil Then Try DestLib.RemoveSchComponent(Existing); Except End;
+        If Existing <> Nil Then
+        Begin
+            ForgetLibComponent(DestLib, Existing);
+            Try DestLib.RemoveSchComponent(Existing); Except End;
+        End;
         DestLib.AddSchComponent(NewComp);
         { REGISTER IT IN THE DESTINATION, or the move does not reach disk.
           Same defect as the copy path: the component is added to a library
@@ -35618,6 +36471,7 @@ Begin
         If DeleteFromSource Then
         Begin
             SchBeginEdit(SourceLib, '');
+            ForgetLibComponent(SourceLib, SourceComp);
             Try SourceLib.RemoveSchComponent(SourceComp); Except End;
             SchEndEdit(SourceLib, 'Move component');
         End;
@@ -36007,6 +36861,36 @@ Begin
     Else If State = eCacheInvalid Then Result := 'invalid';
 End;
 
+{ The shape a pad holds of its own on one mask or paste layer: expansion  }
+{ when it has none (eNoShape), so the opening is the copper grown by the }
+{ expansion; otherwise the shape, which Altium draws instead of the      }
+{ copper outline and which no expansion value changes.                   }
+Function PadOpeningShapeName(Pad : IPCB_Pad; Layer : Integer) : String;
+Var
+    S : Integer;
+Begin
+    Result := 'unknown';
+    Try
+        S := Pad.StackShapeOnLayer[Layer];
+        If S = eNoShape Then Result := 'expansion'
+        Else If S = eRectangular Then Result := 'rectangular'
+        Else If S = eOctagonal Then Result := 'octagonal'
+        Else If S = eRoundedRectangular Then Result := 'roundrect'
+        Else If ShapeIsCustom(S) Then Result := 'custom'
+        Else Result := 'round';
+    Except End;
+End;
+
+{ The four openings of a pad as reply fields: mask_shape and paste_shape, }
+{ each with its top and bottom side.                                     }
+Function PadOpeningShapesJson(Pad : IPCB_Pad) : String;
+Begin
+    Result := ',"mask_shape":{"top":"' + PadOpeningShapeName(Pad, eTopSolder)
+        + '","bottom":"' + PadOpeningShapeName(Pad, eBottomSolder) + '"}'
+        + ',"paste_shape":{"top":"' + PadOpeningShapeName(Pad, eTopPaste)
+        + '","bottom":"' + PadOpeningShapeName(Pad, eBottomPaste) + '"}';
+End;
+
 { Lib_GetPadGeometry - full-precision pad dump for the datasheet land-pattern }
 { audit. Every dimension is emitted in MILLIMETRES as a float (datasheets     }
 { dimension land patterns metrically; the integer-mil dump used by the policy }
@@ -36282,7 +37166,8 @@ Begin
                 ',"mask_bottom_expansion_mm":' + FloatToJsonStr(ExpBottom) +
                 ',"mask_separate":' + BoolToJsonStr(ExpSeparate) +
                 ',"mask_expansion_source":"' + ExpSrc + '"' +
-                ',"mask_expansion_state":"' + CacheStateName(Pad, True) + '"}';
+                ',"mask_expansion_state":"' + CacheStateName(Pad, True) + '"'
+                + PadOpeningShapesJson(Pad) + '}';
 
             Inc(Count);
             Pad := GrpIter.NextPCBObject;
@@ -36420,6 +37305,17 @@ Begin
         Code := 'BAD_PARAM';
         Result := ('paste_manual=false hands the paste to the design rule, so a paste '
             + 'value with it would be ignored; nothing was changed');
+        Exit;
+    End;
+    If ((PadArg(Src, IsOp, 'mask_shape') <> '')
+        And (LowerCase(PadArg(Src, IsOp, 'mask_shape')) <> 'expansion'))
+        Or ((PadArg(Src, IsOp, 'paste_shape') <> '')
+        And (LowerCase(PadArg(Src, IsOp, 'paste_shape')) <> 'expansion')) Then
+    Begin
+        Code := 'BAD_PARAM';
+        Result := ('mask_shape and paste_shape take expansion, which removes a shape '
+            + 'the pad holds of its own on those layers so the opening follows the '
+            + 'copper and the expansion; nothing was changed');
         Exit;
     End;
 End;
@@ -36626,6 +37522,27 @@ Begin
         Except Ok := False; End;
     End;
 
+    { A shape of the pad's own on a mask or paste layer is drawn in place  }
+    { of the copper grown by the expansion, so it goes before any value.   }
+    If LowerCase(PadArg(Src, IsOp, 'mask_shape')) = 'expansion' Then
+    Begin
+        Try
+            Pad.SetState_StackShapeOnLayer(eTopSolder, eNoShape);
+            Pad.SetState_StackShapeOnLayer(eBottomSolder, eNoShape);
+            If (Pad.StackShapeOnLayer[eTopSolder] <> eNoShape)
+                Or (Pad.StackShapeOnLayer[eBottomSolder] <> eNoShape) Then Ok := False;
+        Except Ok := False; End;
+    End;
+    If LowerCase(PadArg(Src, IsOp, 'paste_shape')) = 'expansion' Then
+    Begin
+        Try
+            Pad.SetState_StackShapeOnLayer(eTopPaste, eNoShape);
+            Pad.SetState_StackShapeOnLayer(eBottomPaste, eNoShape);
+            If (Pad.StackShapeOnLayer[eTopPaste] <> eNoShape)
+                Or (Pad.StackShapeOnLayer[eBottomPaste] <> eNoShape) Then Ok := False;
+        Except Ok := False; End;
+    End;
+
     If (PadArg(Src, IsOp, 'paste_expansion') <> '')
         Or (PadArg(Src, IsOp, 'mask_expansion') <> '')
         Or (PadArg(Src, IsOp, 'mask_bottom_expansion') <> '')
@@ -36744,6 +37661,7 @@ Begin
         + ',"mask_separate":' + BoolToJsonStr(MaskSeparate(Pad))
         + ',"mask_from_hole_edge":' + EdgeStr
         + ',"paste_top_enabled":' + PadPasteTopJson(Pad)
+        + PadOpeningShapesJson(Pad)
         + ',"all_writes_ran":' + BoolToJsonStr(Ok) + '}';
 End;
 
@@ -36776,7 +37694,11 @@ End;
 { units, x_size, y_size, bottom_x_size, bottom_y_size, shape,                 }
 { corner_radius_pct, stack_mode, rotation, hole_type, hole_size, hole_width,  }
 { hole_rotation, plated, paste_expansion, paste_manual, mask_expansion,       }
-{ mask_manual, mask_from_hole_edge (all optional).                            }
+{ mask_manual, mask_from_hole_edge, mask_shape, paste_shape (all optional).    }
+{ mask_shape / paste_shape = expansion remove a shape the pad holds of its   }
+{ own on the mask or paste layers (both sides), so the opening follows the   }
+{ copper and the expansion again. MEASURED (AD 26.11): eNoShape written on   }
+{ those layers reads back and holds through a save and reopen.               }
 {..............................................................................}
 Function Lib_SetPadProperties(Params : String; RequestId : String) : String;
 Var
@@ -41455,6 +42377,44 @@ Begin
 End;
 
 {..............................................................................}
+{ Lib_ShowHiddenPins - read, or set, whether a schematic library shows its    }
+{ hidden pins (ISch_Lib.ShowHiddenPins, the Show Hidden Pins box of Tools >  }
+{ Document Options), read back. The box beside it, Show Comment/Designator,   }
+{ has no member in Altium's scripting engine (AD 26), so it is not offered.   }
+{ Params: library_path (optional, the open SchLib otherwise), show ('true' /  }
+{ 'false'; empty = read).                                                    }
+{..............................................................................}
+Function Lib_ShowHiddenPins(Params : String; RequestId : String) : String;
+Var
+    LibPath, ShowStr : String;
+    SchLib : ISch_Lib;
+Begin
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    ShowStr := LowerCase(ExtractJsonValue(Params, 'show'));
+    If (ShowStr <> '') And (ShowStr <> 'true') And (ShowStr <> 'false') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'show is true or false');
+        Exit;
+    End;
+    SchLib := FocusSchLib(LibPath);
+    If SchLib = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_SCHLIB', 'No schematic library at ' + LibPath);
+        Exit;
+    End;
+    If ShowStr <> '' Then
+    Begin
+        SchBeginEdit(SchLib, '');
+        Try SchLib.ShowHiddenPins := (ShowStr = 'true'); Except { read back below } End;
+        SchEndEdit(SchLib, 'Show hidden pins');
+        SchLib.GraphicallyInvalidate;
+    End;
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('library', SchLib.DocumentName) + ','
+        + JsonBool('show_hidden_pins', SchLib.ShowHiddenPins)));
+End;
+
+{..............................................................................}
 { Lib_CheckSchLib - run Altium's own component rule check on a schematic     }
 { library (ISch_Lib.Sch_LibraryRuleChecker_Create ... Run) with no report    }
 { window. Altium writes its report next to the library; the server reads it. }
@@ -45825,8 +46785,72 @@ Begin
     Try PcbLib.SetState_CurrentComponent(Cur); Except NoteWriteFailed('settle current footprint (a later walk may meet a primitive twice)'); End;
 End;
 
+{ The commands that open library_path and then work on whichever library    }
+{ Altium has current. The rest resolve the library by path or check it       }
+{ themselves.                                                                }
+Function LibActionOpensNamedLibrary(Action : String) : Boolean;
+Begin
+    Result := (Action = 'get_mech_layers')
+           Or (Action = 'add_footprint_text')
+           Or (Action = 'get_footprints')
+           Or (Action = 'bodies_to_generic')
+           Or (Action = 'get_footprint_pads')
+           Or (Action = 'get_library_geometry')
+           Or (Action = 'set_designator')
+           Or (Action = 'set_designators')
+           Or (Action = 'convert_designators_to_stroke')
+           Or (Action = 'probe_designator')
+           Or (Action = 'delete_footprint')
+           Or (Action = 'rename_footprint')
+           Or (Action = 'set_footprint_description')
+           Or (Action = 'probe_footprint')
+           Or (Action = 'get_pad_geometry')
+           Or (Action = 'set_pad_properties')
+           Or (Action = 'set_pad_geometry')
+           Or (Action = 'get_footprint_primitives')
+           Or (Action = 'delete_footprint_primitives')
+           Or (Action = 'set_3d_body')
+           Or (Action = 'export_model_step')
+           Or (Action = 'set_mech_layers')
+           Or (Action = 'batch_set_params')
+           Or (Action = 'batch_rename')
+           Or (Action = 'delete_component')
+           Or (Action = 'rename_component');
+End;
+
+{ The error to answer with when library_path cannot be worked on, or ''.     }
+{ A path that is neither open nor on disk is refused before anything opens   }
+{ it: OpenObject makes a new, empty library of that name (AD 26.12). Then,   }
+{ for the commands above, the named library is brought forward here and must }
+{ be the one Altium has current, or the command would read or write another. }
+Function NamedLibraryProblem(Action : String; Params : String; RequestId : String) : String;
+Var
+    LibPath, Ext, Problem : String;
+Begin
+    Result := '';
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    If LibPath = '' Then Exit;
+    Ext := LowerCase(ExtractFileExt(LibPath));
+    If (Ext <> '.pcblib') And (Ext <> '.schlib') Then Exit;
+    { A library whose file is gone can still be taken off the installed list. }
+    If Action = 'uninstall_library' Then Exit;
+    Problem := MissingLibraryProblem(LibPath);
+    If Problem <> '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'LIBRARY_NOT_FOUND', Problem);
+        Exit;
+    End;
+    If Not LibActionOpensNamedLibrary(Action) Then Exit;
+    If Not BringLibraryForward(LibPath) Then
+        Result := BuildErrorResponse(RequestId, 'WRONG_LIBRARY',
+            'Altium did not bring ' + LibPath + ' forward: the active document is "'
+            + CurrentFocusedDocPath(0) + '". Nothing was read or changed. '
+            + 'Focus the library with app_set_active_document and retry.');
+End;
+
 Function HandleLibraryCommand(Action : String; Params : String; RequestId : String) : String;
 Var
+    LibraryProblem : String;
     SweepLibs, SweepAction, OnePath, OneParams, OneReply : String;
     ItemsJson, DataJson, ErrJson, OkStr : String;
     SavedFocus : String;
@@ -45965,6 +46989,14 @@ Begin
     SavedFocus := '';
     If LibActionIsReadOnly(Action) Then SavedFocus := CurrentFocusedDocPath(0);
 
+    LibraryProblem := NamedLibraryProblem(Action, Params, RequestId);
+    If LibraryProblem <> '' Then
+    Begin
+        RestoreFocusedDoc(SavedFocus);
+        Result := LibraryProblem;
+        Exit;
+    End;
+
     Case Action Of
         'create_symbol':        Result := Lib_CreateSymbol(Params, RequestId);
         'add_pin':              Result := Lib_AddPin(Params, RequestId);
@@ -46032,6 +47064,7 @@ Begin
         'install_library':      Result := Lib_InstallLibrary(Params, RequestId);
         'uninstall_library':    Result := Lib_UninstallLibrary(Params, RequestId);
         'get_vault_name':       Result := Lib_GetVaultName(Params, RequestId);
+        'bodies_to_generic':    Result := Lib_BodiesToGeneric(Params, RequestId);
         'set_pad_properties':   Result := Lib_SetPadProperties(Params, RequestId);
         'get_symbol_geometry':  Result := Lib_GetSymbolGeometry(Params, RequestId);
         'set_footprint_mask':   Result := Lib_SetFootprintMask(Params, RequestId);
@@ -46047,6 +47080,7 @@ Begin
         'set_3d_body':          Result := Lib_Set3DBody(Params, RequestId);
         'set_symbol_parts':     Result := Lib_SetSymbolParts(Params, RequestId);
         'set_symbol_aliases':   Result := Lib_SetSymbolAliases(Params, RequestId);
+        'show_hidden_pins':     Result := Lib_ShowHiddenPins(Params, RequestId);
         'check_schlib':         Result := Lib_CheckSchLib(Params, RequestId);
         'check_pcblib':         Result := Lib_CheckPcbLib(Params, RequestId);
         'set_pin_timing':       Result := Lib_SetPinTiming(Params, RequestId);
@@ -56564,6 +57598,14 @@ Begin
                 Continue;
             End;
 
+            { Routed copper only: a line on a mechanical, keep-out or overlay }
+            { layer is not a trace, nor is the hatching of a pour.            }
+            If (Not ILayer.IsSignalLayer(Obj.Layer)) Or PourOwnsPrim(Obj) Then
+            Begin
+                Obj := Iterator.NextPCBObject;
+                Continue;
+            End;
+
             SegLen := 0;
             If Obj.ObjectId = eTrackObject Then
             Begin
@@ -65379,43 +66421,72 @@ Begin
 End;
 
 {..............................................................................}
-{ PolygonAreaSqMils - Compute a polygon's outline area in SQUARE MILS via the  }
-{ shoelace formula over its line vertices. Altium's IPCB_Polygon.AreaSize is   }
-{ unreliable (it can exceed the bounding box) and IPCB_Polygon.GeometricPolygon }
-{ is undeclared in this script binding, so this vertex sum is the trustworthy   }
-{ area. CRITICAL: convert each coord to mils (/ 10000.0, a REAL division)       }
-{ BEFORE multiplying -- raw internal coords (~2e7) overflow 32-bit integer      }
+{ PolygonAreaSqMils - Compute a polygon's outline area in SQUARE MILS by the   }
+{ shoelace formula. An arc edge is walked in steps of at most 2 degrees from    }
+{ its start vertex to the next one, so a rounded or arc-sided pour counts its   }
+{ bulge. IPCB_Polygon.GeometricPolygon is undeclared in this script binding.    }
+{ CRITICAL: convert each coord to mils (/ 10000.0, a REAL division) BEFORE      }
+{ multiplying -- raw internal coords (~2e7) overflow 32-bit integer             }
 { multiplication and yield garbage.                                            }
 {..............................................................................}
 
 Function PolygonAreaSqMils(Poly : IPCB_Polygon) : Double;
 Var
-    I, N : Integer;
-    Ax, Ay, Bx, By, Sum : Double;
+    I, K, N, Steps : Integer;
+    Vx, Vy, Cx, Cy, Rr, A1, A2, Sweep, Ang, Sx, Sy, ToRad : Double;
+    PrevX, PrevY, FirstX, FirstY, Qx, Qy, Sum : Double;
+    IsFwd : Boolean;
 Begin
     Result := 0;
     N := 0;
     Try N := Poly.PointCount; Except End;
     If N < 3 Then Exit;
+    ToRad := 3.14159265358979 / 180.0;
     Sum := 0;
+    PrevX := 0; PrevY := 0; FirstX := 0; FirstY := 0;
     For I := 0 To N - 1 Do
     Begin
         Try
-            Ax := Poly.Segments[I].vx / 10000.0;
-            Ay := Poly.Segments[I].vy / 10000.0;
-            If I < N - 1 Then
+            Vx := Poly.Segments[I].vx / 10000.0;
+            Vy := Poly.Segments[I].vy / 10000.0;
+            If I = 0 Then
             Begin
-                Bx := Poly.Segments[I + 1].vx / 10000.0;
-                By := Poly.Segments[I + 1].vy / 10000.0;
+                FirstX := Vx; FirstY := Vy;
             End
             Else
+                Sum := Sum + (PrevX * Vy - Vx * PrevY);
+            PrevX := Vx; PrevY := Vy;
+            If Poly.Segments[I].Kind <> ePolySegmentLine Then
             Begin
-                Bx := Poly.Segments[0].vx / 10000.0;
-                By := Poly.Segments[0].vy / 10000.0;
+                Cx := Poly.Segments[I].cx / 10000.0;
+                Cy := Poly.Segments[I].cy / 10000.0;
+                A1 := Poly.Segments[I].Angle1;
+                A2 := Poly.Segments[I].Angle2;
+                Rr := Sqrt((Vx - Cx) * (Vx - Cx) + (Vy - Cy) * (Vy - Cy));
+                Sweep := A2 - A1;
+                While Sweep < 0 Do Sweep := Sweep + 360.0;
+                While Sweep >= 360.0 Do Sweep := Sweep - 360.0;
+                If Sweep = 0 Then Sweep := 360.0;
+                { The arc runs from this vertex to the next: from Angle1 when  }
+                { its Angle1 end sits on this vertex, else from Angle2 back.   }
+                Sx := Cx + Rr * Cos(A1 * ToRad);
+                Sy := Cy + Rr * Sin(A1 * ToRad);
+                IsFwd := (Sx - Vx) * (Sx - Vx) + (Sy - Vy) * (Sy - Vy) < Rr * Rr * 0.0001 + 1e-12;
+                Steps := Trunc(Sweep / 2.0);
+                If Steps < 2 Then Steps := 2;
+                For K := 1 To Steps - 1 Do
+                Begin
+                    If IsFwd Then Ang := A1 + Sweep * K / Steps
+                    Else Ang := A2 - Sweep * K / Steps;
+                    Qx := Cx + Rr * Cos(Ang * ToRad);
+                    Qy := Cy + Rr * Sin(Ang * ToRad);
+                    Sum := Sum + (PrevX * Qy - Qx * PrevY);
+                    PrevX := Qx; PrevY := Qy;
+                End;
             End;
-            Sum := Sum + (Ax * By - Bx * Ay);
         Except End;
     End;
+    Sum := Sum + (PrevX * FirstY - FirstX * PrevY);
     Result := Abs(Sum) / 2.0;
 End;
 
@@ -66931,6 +68002,7 @@ Var
     Iterator : IPCB_BoardIterator;
     Obj : IPCB_Primitive;
     TrkObj : IPCB_Track;
+    ArcObj : IPCB_Arc;
     Outline : IPCB_BoardOutline;
     LayerStack : IPCB_LayerStack_V7;
     LayerObj : IPCB_LayerObject_V7;
@@ -66939,7 +68011,7 @@ Var
     TrackCount, ViaCount, PadCount, CompCount : Integer;
     FillCount, TextCount, PolyCount, ConnCount : Integer;
     LayerCount : Integer;
-    TotalTraceLen, DX, DY : Double;
+    TotalTraceLen, DX, DY, Sweep : Double;
     BoardWidth, BoardHeight, BoardArea : Double;
 Begin
     Board := GetPCBBoardAnywhere(0);
@@ -66959,9 +68031,11 @@ Begin
     ConnCount := 0;
     TotalTraceLen := 0;
 
-    // Count all object types in a single pass
+    { Count all object types in a single pass. The trace length is routed  }
+    { copper only, tracks and arcs on signal layers: a line on a mechanical, }
+    { keep-out or overlay layer is not a trace, nor is a pour's hatching.   }
     Iterator := Board.BoardIterator_Create;
-    Iterator.AddFilter_ObjectSet(MkSet(eTrackObject, eViaObject, ePadObject,
+    Iterator.AddFilter_ObjectSet(MkSet(eTrackObject, eArcObject, eViaObject, ePadObject,
         eComponentObject, eFillObject, eTextObject, ePolyObject, eConnectionObject));
     Iterator.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
     Iterator.AddFilter_Method(eProcessAll);
@@ -66973,9 +68047,25 @@ Begin
         Begin
             Inc(TrackCount);
             TrkObj := Obj;
-            DX := CoordToMilsF(TrkObj.X2) - CoordToMilsF(TrkObj.X1);
-            DY := CoordToMilsF(TrkObj.Y2) - CoordToMilsF(TrkObj.Y1);
-            TotalTraceLen := TotalTraceLen + Sqrt(DX * DX + DY * DY);
+            If ILayer.IsSignalLayer(TrkObj.Layer) And (Not PourOwnsPrim(Obj)) Then
+            Begin
+                DX := CoordToMilsF(TrkObj.X2) - CoordToMilsF(TrkObj.X1);
+                DY := CoordToMilsF(TrkObj.Y2) - CoordToMilsF(TrkObj.Y1);
+                TotalTraceLen := TotalTraceLen + Sqrt(DX * DX + DY * DY);
+            End;
+        End
+        Else If Obj.ObjectId = eArcObject Then
+        Begin
+            ArcObj := Obj;
+            Try
+                If ILayer.IsSignalLayer(ArcObj.Layer) And (Not PourOwnsPrim(Obj)) Then
+                Begin
+                    Sweep := ArcObj.EndAngle - ArcObj.StartAngle;
+                    If Sweep <= 0 Then Sweep := Sweep + 360;
+                    TotalTraceLen := TotalTraceLen
+                        + CoordToMilsF(ArcObj.Radius) * Sweep * 3.14159265358979 / 180.0;
+                End;
+            Except End;
         End
         Else If Obj.ObjectId = eViaObject Then Inc(ViaCount)
         Else If Obj.ObjectId = ePadObject Then Inc(PadCount)
@@ -69501,6 +70591,51 @@ Begin
         + '"net":"' + EscapeJsonString(NetStr) + '"}');
 End;
 
+{ Primitives a component holds besides its designator and comment texts:     }
+{ none means no footprint came with it.                                       }
+Function ComponentPrimitiveCount(Comp : IPCB_Component) : Integer;
+Var
+    It : IPCB_GroupIterator;
+    P : IPCB_Primitive;
+    N : Integer;
+Begin
+    N := 0;
+    It := Comp.GroupIterator_Create;
+    Try
+        It.AddFilter_ObjectSet(MkSet(ePadObject, eTrackObject, eArcObject, eFillObject,
+            eRegionObject, eComponentBodyObject, eViaObject));
+        P := It.FirstPCBObject;
+        While P <> Nil Do
+        Begin
+            N := N + 1;
+            P := It.NextPCBObject;
+        End;
+    Finally
+        Comp.GroupIterator_Destroy(It);
+    End;
+    Result := N;
+End;
+
+{ Load a footprint into a new component. FileName names the PcbLib itself;  }
+{ SourceComponentLibrary names a component library (IntLib, DbLib) and      }
+{ finds the footprint by name among the installed libraries, so it is the  }
+{ second try. False when neither brought any primitive.                     }
+Function LoadFootprintInto(Comp : IPCB_Component; Footprint, LibRef, LibPath : String) : Boolean;
+Var
+    Loaded : Boolean;
+Begin
+    Try Comp.LoadFromLibrary('FootPrint=' + Footprint + '|FileName=' + LibPath); Except End;
+    If ComponentPrimitiveCount(Comp) = 0 Then
+    Begin
+        Try
+            Comp.LoadFromLibrary('SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
+                + '|SourceComponentLibrary=' + LibPath);
+        Except End;
+    End;
+    Loaded := ComponentPrimitiveCount(Comp) > 0;
+    Result := Loaded;
+End;
+
 {..............................................................................}
 { PCB_PlaceComponent - Place a footprint from a PcbLib directly onto the      }
 { board, WITHOUT an ECO. This is the scriptable substitute for Design >       }
@@ -69590,9 +70725,13 @@ Begin
         End;
 
         Comp.Board := Board;
-        LoadStr := 'SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
-                 + '|SourceComponentLibrary=' + LibPath;
-        Comp.LoadFromLibrary(LoadStr);
+        If Not LoadFootprintInto(Comp, Footprint, LibRef, LibPath) Then
+        Begin
+            PCBServer.DestroyPCBObject(Comp);
+            Result := BuildErrorResponse(RequestId, 'FOOTPRINT_NOT_FOUND',
+                'No footprint ' + Footprint + ' was loaded from ' + LibPath + '; nothing was placed');
+            Exit;
+        End;
         { Side, then turn, then origin: the origin is assigned last so it }
         { lands exactly, whatever the side and the turn did to it.      }
         Comp.Layer := CompLayer;
@@ -69763,7 +70902,7 @@ Var
     Net : IPCB_Net;
     PlacementsStr, BoardPathStr, OnePlace, Remaining, LoadStr : String;
     Footprint, LibPath, LibRef, Designator, Comment, LayerStr : String;
-    UniqueIdStr, PadNetsStr, PadName, NetName, BadLayers : String;
+    UniqueIdStr, PadNetsStr, PadName, NetName, BadLayers, MissingFp : String;
     PlacedCount, FailedCount, SepPos, LabelsOff : Integer;
     X, Y : Double;
     OldX, OldY, DX, DY, CenterX, CenterY : TCoord;
@@ -69773,6 +70912,7 @@ Var
 Begin
     BoardPathStr  := ExtractJsonValue(Params, 'board_path');
     PlacementsStr := ExtractJsonValue(Params, 'placements');
+    MissingFp := '';
     LabelsOff := 0;
     Board := ResolvePCBBoard(BoardPathStr);
     If Board = Nil Then
@@ -69844,9 +70984,15 @@ Begin
             End;
 
             Comp.Board := Board;
-            LoadStr := 'SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
-                     + '|SourceComponentLibrary=' + LibPath;
-            Comp.LoadFromLibrary(LoadStr);
+            If Not LoadFootprintInto(Comp, Footprint, LibRef, LibPath) Then
+            Begin
+                PCBServer.DestroyPCBObject(Comp);
+                FailedCount := FailedCount + 1;
+                If MissingFp = '' Then MissingFp := Footprint
+                Else If Pos(Footprint, MissingFp) = 0 Then
+                    MissingFp := MissingFp + ', ' + Footprint;
+                Continue;
+            End;
             { Load on the TOP layer whatever the caller asked for. The side
               change happens once, after registration, because that is what
               makes Altium MIRROR the primitives: assigning Comp.Layer here
@@ -69961,6 +71107,7 @@ Begin
         '{"placed":' + IntToStr(PlacedCount)
         + ',"failed":' + IntToStr(FailedCount)
         + ',"unknown_layers":"' + EscapeJsonString(BadLayers) + '"'
+        + ',"missing_footprints":"' + EscapeJsonString(MissingFp) + '"'
         + ',"label_layers_unknown":' + IntToStr(LabelsOff)
         + ',"total":' + IntToStr(PlacedCount + FailedCount) + '}');
 End;
@@ -73474,6 +74621,119 @@ Begin
         '{"launched":true,"modal":true,'
         + '"note":"The Teardrop dialog is modal and cannot be suppressed from '
         + 'script; choose Add or Remove and confirm it in Altium."}');
+End;
+
+{..............................................................................}
+{ BoardObjectTallyJson - how many objects of each kind lie on each layer of   }
+{ the board, as a JSON object of "kind@layer": count, for before / after.    }
+{..............................................................................}
+Function BoardObjectTallyJson(Board : IPCB_Board) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    Obj : IPCB_Primitive;
+    Key, Kind : String;
+    Idx, I, Id : Integer;
+    T : TStringList;
+Begin
+    T := TStringList.Create;
+    Try
+        Iter := Board.BoardIterator_Create;
+        Try
+            Iter.AddFilter_ObjectSet(MkSet(eTrackObject, eArcObject, eTextObject, eFillObject,
+                eRegionObject, ePolyObject, ePadObject, eViaObject, eComponentBodyObject,
+                eDimensionObject));
+            Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+            Iter.AddFilter_Method(eProcessAll);
+            Obj := Iter.FirstPCBObject;
+            While Obj <> Nil Do
+            Begin
+                Id := Obj.ObjectId;
+                If Id = eTrackObject Then Kind := 'track'
+                Else If Id = eArcObject Then Kind := 'arc'
+                Else If Id = eTextObject Then Kind := 'text'
+                Else If Id = eFillObject Then Kind := 'fill'
+                Else If Id = eRegionObject Then Kind := 'region'
+                Else If Id = ePolyObject Then Kind := 'polygon'
+                Else If Id = ePadObject Then Kind := 'pad'
+                Else If Id = eViaObject Then Kind := 'via'
+                Else If Id = eComponentBodyObject Then Kind := 'body'
+                Else If Id = eDimensionObject Then Kind := 'dimension'
+                Else Kind := 'other';
+                Key := Kind + '@';
+                Try Key := Key + LayerDisplayName(Obj.Layer); Except End;
+                Idx := T.IndexOfName(Key);
+                If Idx < 0 Then T.Add(Key + '=1')
+                Else T.Values[Key] := IntToStr(StrToIntDef(T.Values[Key], 0) + 1);
+                Obj := Iter.NextPCBObject;
+            End;
+        Finally
+            Board.BoardIterator_Destroy(Iter);
+        End;
+        Result := '{';
+        For I := 0 To T.Count - 1 Do
+        Begin
+            If I > 0 Then Result := Result + ',';
+            Key := T.Names[I];
+            Result := Result + '"' + EscapeJsonString(Key) + '":'
+                + IntToStr(StrToIntDef(T.Values[Key], 0));
+        End;
+        Result := Result + '}';
+    Finally
+        T.Free;
+    End;
+End;
+
+{..............................................................................}
+{ PCB_ImportDxf - import an AutoCAD .dxf or .dwg into the focused board with  }
+{ Altium's own importer (File > Import, PCB:Import). The importer always     }
+{ shows its "Import from AutoCAD" dialog, which the caller answers. The      }
+{ board's objects are counted per kind and layer before and after.           }
+{ Params: file_path (required).                                              }
+{..............................................................................}
+Function PCB_ImportDxf(Params : String; RequestId : String) : String;
+Var
+    Board : IPCB_Board;
+    FilePath, Ext, BeforeJson, AfterJson, BoardName : String;
+Begin
+    FilePath := ExtractJsonValue(Params, 'file_path');
+    Ext := LowerCase(ExtractFileExt(FilePath));
+    If (FilePath = '') Or Not FileExists(FilePath) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'FILE_NOT_FOUND', 'Drawing not found: ' + FilePath);
+        Exit;
+    End;
+    If (Ext <> '.dxf') And (Ext <> '.dwg') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_FILE', 'The importer reads .dxf and .dwg files');
+        Exit;
+    End;
+    Board := GetPCBBoardAnywhere(0);
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+        Exit;
+    End;
+    BoardName := '';
+    Try BoardName := Board.FileName; Except End;
+    BeforeJson := BoardObjectTallyJson(Board);
+
+    ResetParameters;
+    AddStringParameter('Format', 'AutoCAD Files (*.DXF; *.DWG)');
+    AddStringParameter('Filename', FilePath);
+    RunProcess('PCB:Import');
+
+    Board := GetPCBBoardAnywhere(0);
+    AfterJson := '{}';
+    If Board <> Nil Then
+    Begin
+        Try Board.ViewManager_FullUpdate; Except End;
+        AfterJson := BoardObjectTallyJson(Board);
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"file_path":"' + EscapeJsonString(FilePath) + '"'
+        + ',"board":"' + EscapeJsonString(BoardName) + '"'
+        + ',"before":' + BeforeJson
+        + ',"after":' + AfterJson + '}');
 End;
 
 { True when Angle reads the same as one of the angles in Rots (degrees, any  }
@@ -87621,6 +88881,7 @@ Begin
         'apply_silk_clip_plan': Result := PCB_ApplySilkClipPlan(Params, RequestId);
         'clone_silk_track_fragment': Result := PCB_CloneSilkTrackFragment(Params, RequestId);
         'get_overlay_tracks':  Result := PCB_GetOverlayTracks(Params, RequestId);
+        'import_dxf':              Result := PCB_ImportDxf(Params, RequestId);
         'autoplace_silkscreen':    Result := PCB_AutoplaceSilkscreen(Params, RequestId);
         'tune_length':             Result := PCB_TuneLength(Params, RequestId);
         'panelize':                Result := PCB_Panelize(Params, RequestId);
@@ -97504,6 +98765,95 @@ Begin
 End;
 
 {..............................................................................}
+{ Gen_PlaceDeviceSheet - place a device sheet (a reusable sheet found in the  }
+{ project's device sheet folders) as a sheet symbol on the sheet in front,    }
+{ through Altium's own Sch:CreateSheetSymbolFromSheet, with no dialog and no }
+{ cursor. Params: name (the device sheet's file name, no extension), x, y   }
+{ (mils). The sheet symbols on the sheet are counted before and after, and   }
+{ the new one is read back.                                                  }
+{..............................................................................}
+Function Gen_PlaceDeviceSheet(Params : String; RequestId : String) : String;
+Var
+    SchDoc : ISch_Document;
+    Iter : ISch_Iterator;
+    Obj : ISch_GraphicalObject;
+    Sym : ISch_SheetSymbol;
+    Name, NewFile, NewName, Response : String;
+    X, Y : Double;
+    Before, After, SymType : Integer;
+Begin
+    Name := ExtractJsonValue(Params, 'name');
+    X := StrToFloatDef(ExtractJsonValue(Params, 'x'), 0);
+    Y := StrToFloatDef(ExtractJsonValue(Params, 'y'), 0);
+    If Name = '' Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'name is required');
+        Exit;
+    End;
+    SchDoc := SchServer.GetCurrentSchDocument;
+    If SchDoc = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_SCHDOC', 'No schematic document is active');
+        Exit;
+    End;
+    Before := 0;
+    Iter := SchDoc.SchIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(eSheetSymbol));
+        Obj := Iter.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            Inc(Before);
+            Obj := Iter.NextSchObject;
+        End;
+    Finally
+        SchDoc.SchIterator_Destroy(Iter);
+    End;
+
+    ResetParameters;
+    AddStringParameter('SymbolType', 'Device Sheet');
+    AddStringParameter('InteractiveCreate', 'False');
+    AddStringParameter('InteractivePlace', 'False');
+    AddStringParameter('LocationX', IntToStr(MilsToCoordF(X)));
+    AddStringParameter('LocationY', IntToStr(MilsToCoordF(Y)));
+    AddStringParameter('SourceSheetID', Name);
+    RunProcess('Sch:CreateSheetSymbolFromSheet');
+
+    After := 0;
+    NewFile := '';
+    NewName := '';
+    SymType := -1;
+    Iter := SchDoc.SchIterator_Create;
+    Try
+        Iter.AddFilter_ObjectSet(MkSet(eSheetSymbol));
+        Obj := Iter.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            Inc(After);
+            Sym := Obj;
+            If After > Before Then
+            Begin
+                Try NewFile := Sym.SheetFileName.Text; Except End;
+                Try NewName := Sym.SheetName.Text; Except End;
+                Try SymType := Sym.SymbolType; Except End;
+            End;
+            Obj := Iter.NextSchObject;
+        End;
+    Finally
+        SchDoc.SchIterator_Destroy(Iter);
+    End;
+    Response := BuildSuccessResponse(RequestId,
+        '{"name":"' + EscapeJsonString(Name) + '"'
+        + ',"sheet_symbols_before":' + IntToStr(Before)
+        + ',"sheet_symbols_after":' + IntToStr(After)
+        + ',"placed":' + BoolToJsonStr(After > Before)
+        + ',"sheet_file_name":"' + EscapeJsonString(NewFile) + '"'
+        + ',"sheet_name":"' + EscapeJsonString(NewName) + '"'
+        + ',"is_device_sheet":' + BoolToJsonStr(SymType = eSheetSymbolType_DeviceSheet) + '}');
+    Result := Response;
+End;
+
+{..............................................................................}
 { Place a sheet symbol on the schematic, reference to a child SchDoc.        }
 { Params: x1,y1,x2,y2 in mils, sheet_file_name (e.g. PSU.SchDoc),             }
 {         sheet_name (display name)                                           }
@@ -107364,6 +108714,12 @@ Begin
     Done := False;
     If Mode = 'save' Then
     Begin
+        If ReadOnlyHeld(FilePath, True) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'READ_ONLY',
+                FilePath + ' is marked read-only on disk, so it was not saved');
+            Exit;
+        End;
         Try
             ServerDoc.SetModified(True);
             ServerDoc.DoFileSave('');
@@ -112372,6 +113728,7 @@ Begin
         'place_line':       Result := Gen_PlaceLine(Params, RequestId);
         'place_note':       Result := Gen_PlaceNote(Params, RequestId);
         'place_sheet_symbol': Result := Gen_PlaceSheetSymbol(Params, RequestId);
+        'place_device_sheet': Result := Gen_PlaceDeviceSheet(Params, RequestId);
         'place_sheet_entry': Result := Gen_PlaceSheetEntry(Params, RequestId);
         'place_bus_entry':   Result := Gen_PlaceBusEntry(Params, RequestId);
         'get_harness':       Result := Gen_GetHarness(Params, RequestId);
@@ -113946,12 +115303,21 @@ Begin
         Problem := 'No library is active and library_path was not supplied';
         Exit;
     End;
-    If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(UsedPath)) Then
+    If LibPath <> '' Then
     Begin
-        ResetParameters;
-        AddStringParameter('ObjectKind', 'Document');
-        AddStringParameter('FileName', UsedPath);
-        RunProcess('WorkspaceManager:OpenObject');
+        Problem := MissingLibraryProblem(LibPath);
+        If Problem <> '' Then Exit;
+        If LowerCase(ExtractFileExt(LibPath)) <> '.pcblib' Then
+        Begin
+            Problem := LibPath + ' is not a .PcbLib';
+            Exit;
+        End;
+        If Not BringLibraryForward(LibPath) Then
+        Begin
+            Problem := 'Altium did not bring ' + LibPath + ' forward: the active document is "'
+                + CurrentFocusedDocPath(0) + '"';
+            Exit;
+        End;
     End;
     Result := PCBServer.GetCurrentPCBLibrary;
     If Result = Nil Then Problem := 'No PCB library open at ' + UsedPath;
@@ -114379,14 +115745,15 @@ Begin
         + '|keepout:b:r|selected:b:r';
 End;
 
-{ A track's length in coordinates, as a Double (the square of a board-sized }
-{ difference does not fit an Integer).                                       }
+{ A track's length in coordinates. Reals from the first read: the Var types }
+{ do not hold in DelphiScript, so Track.X2 - Track.X1 stays an Integer and   }
+{ its square wraps past 46341 (a track 4.6 mil long).                       }
 Function RowsTrackLength(Track : IPCB_Track) : Double;
 Var
     DX, DY : Double;
 Begin
-    DX := Track.X2 - Track.X1;
-    DY := Track.Y2 - Track.Y1;
+    DX := Track.X2 * 1.0 - Track.X1 * 1.0;
+    DY := Track.Y2 * 1.0 - Track.Y1 * 1.0;
     Result := Sqrt(DX * DX + DY * DY);
 End;
 
@@ -114961,13 +116328,15 @@ End;
 
 { The text table. height = Altiums Size, stroke_width = its Width (stroke }
 { texts); text_kind 0 stroke / 1 TrueType / 2 barcode; font_id 1 Default /  }
-{ 2 Sans Serif / 3 Serif (stroke fonts).                                    }
+{ 2 Sans Serif / 3 Serif (stroke fonts). justification = Altium's          }
+{ MultilineTextAutoPosition: 1 top left .. 5 centre .. 9 bottom right, 0    }
+{ none (the anchor is the lower-left corner of the baseline).              }
 Function RowsPcbLibTextSpec(Dummy : Integer) : String;
 Begin
     Result := 'id:s:r|footprint:s:r|description:s:r|layer:s:w|layer_name:s:r'
         + '|text:s:w|shown:s:r|special:b:r|x:l:w|y:l:w|height:l:w'
         + '|stroke_width:l:w|rotation:a:w|mirrored:b:w|text_kind:i:r'
-        + '|font_id:i:r|font_name:s:r|bold:b:r|italic:b:r|multiline:b:r'
+        + '|font_id:i:r|font_name:s:r|bold:b:r|italic:b:r|multiline:b:r|justification:i:r'
         + '|inverted:b:r|is_designator:b:r|is_comment:b:r'
         + '|keepout:b:r|selected:b:r';
 End;
@@ -115100,6 +116469,7 @@ Begin
             'bold':          V := BoolToJsonStr(Txt.Bold);
             'italic':        V := BoolToJsonStr(Txt.Italic);
             'multiline':     V := BoolToJsonStr(Txt.Multiline);
+            'justification': V := IntToStr(Txt.MultilineTextAutoPosition);
             'inverted':      V := BoolToJsonStr(Txt.Inverted);
             'is_designator': V := BoolToJsonStr(Txt.IsDesignator);
             'is_comment':    V := BoolToJsonStr(Txt.IsComment);
@@ -132198,6 +133568,29 @@ Begin
     Result := Copy(Response, 1, P - 1) + Added + Copy(Response, P, Length(Response));
 End;
 
+{ ReadOnlyNote - names the files this command did not write because they are }
+{ marked read-only on disk. See ReadOnlyHeld.                               }
+Function ReadOnlyNote(Response : String) : String;
+Var
+    Marker, Added : String;
+    P : Integer;
+Begin
+    Result := Response;
+    If ReadOnlyFiles = '' Then Exit;
+    Marker := '"success":true,"data":' + Chr(123);
+    P := Pos(Marker, Response);
+    If P = 0 Then Exit;
+    P := P + Length(Marker);
+    Added := '"read_only_not_saved":' + PipePathsToJsonArray(ReadOnlyFiles)
+        + ',"read_only_unsaved":' + IntToStr(ReadOnlyUnsaved)
+        + ',"read_only_note":"These files are marked read-only on disk, so '
+        + 'they were not written. read_only_unsaved of them hold edits that '
+        + 'are in Altium only: check the file out or clear its read-only '
+        + 'attribute, then save again."';
+    If Copy(Response, P, 1) <> Chr(125) Then Added := Added + ',';
+    Result := Copy(Response, 1, P - 1) + Added + Copy(Response, P, Length(Response));
+End;
+
 {..............................................................................}
 { Per-request state, set back to its starting value in one place.             }
 {                                                                              }
@@ -132224,6 +133617,8 @@ Begin
     BoardMissWhy := '';
     SavesHeld := 0;
     HeldFiles := '';
+    ReadOnlyFiles := '';
+    ReadOnlyUnsaved := 0;
 End;
 
 Procedure ResetRequestState(Dummy : Integer);
@@ -132287,6 +133682,7 @@ Begin
     Result := WriteFailures(Result);
     Result := BoardFallbackNote(Result);
     Result := SavingNote(Result);
+    Result := ReadOnlyNote(Result);
 End;
 
 {..............................................................................}

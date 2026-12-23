@@ -83,6 +83,11 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "Where Python writes the resolved workspace path for the Altium "
            "script to read (DelphiScript cannot read environment variables). "
            "Mainly for tests."),
+    EnvVar("EDA_AGENT_ALTIUM_SCRIPT_PROJECT", "Workspace and Altium bridge",
+           "off",
+           "Full path of the installed `Altium_API.PrjScr`. When set, the "
+           "first design command starts the polling loop in the open Altium "
+           "if it is not running."),
     EnvVar("EDA_AGENT_ALTIUM_PROCESS", "Workspace and Altium bridge",
            "`X2.exe`, then `DXP.exe`",
            "The Altium process name `doctor` and the bridge look for, if "
@@ -115,6 +120,10 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar("EDA_AGENT_LOG_DIR", "Logs and token usage",
            r"`%USERPROFILE%\EDA Agent\logs`",
            "Folder of the rotating, secret-redacting server log."),
+    EnvVar("EDA_AGENT_REPLY_DIR", "Logs and token usage", "off",
+           "A folder that keeps every bridge reply whole, one JSON file per "
+           "call with its command and parameters, for debugging. The files "
+           "hold design data and are never cleared."),
     EnvVar("EDA_AGENT_LOG_MAX_MB", "Logs and token usage", "10",
            "Rotate a log file at this size."),
     EnvVar("EDA_AGENT_LOG_BACKUPS", "Logs and token usage", "5",
@@ -291,12 +300,27 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "the solver run, so the bindings find their DLLs."),
     EnvVar("EDA_AGENT_OPENEMS_PYTHON", "Simulation", "this Python, then `python` on PATH",
            "A Python that can `import openEMS`, used to run the solver."),
+    EnvVar("EDA_AGENT_OPENEMS_ENGINE", "Simulation", "openEMS's own default",
+           "The engine openEMS solves with: `gpu`, `cpu` (both need a version "
+           "after 0.37.0), `multithreaded` or `basic`. When openEMS has no such "
+           "engine, or no usable graphics card, its default runs and the "
+           "results say so."),
     EnvVar("EDA_AGENT_HERTZON_CLI", "Simulation",
            r"`hertzon-cli` on `PATH`, then `%LOCALAPPDATA%\Programs\Hertzon`, "
            "then `~/.local/share/hertzon`",
            "Hertzon's command line (`hertzon-cli`), or a Hertzon folder that "
            "holds it (directly or in `.venv`), for the `hertzon` simulation "
            "engine and `sim_hertzon_solve`."),
+    EnvVar("EDA_AGENT_FYPA", "Simulation", "`FYPA` on `PATH`",
+           "The FYPA folder (a source checkout with its `.venv`) or its program, for the "
+           "`fypa` engine: a second opinion on a supply rail's DC drop."),
+    EnvVar("EDA_AGENT_FYTA", "Simulation", "`FYTA` on `PATH`",
+           "The FYTA folder (a source checkout with its `.venv`), for the `fyta` engine: "
+           "a second opinion on the board's temperature."),
+    EnvVar("EDA_AGENT_ALTIUM_CRUNCHER", "3D models and Altium SDK",
+           "`altium-cruncher` or `acr` on `PATH`",
+           "The altium-cruncher program (the command line of altium_monkey) or the folder "
+           "that holds it, for `proj_export_offline`."),
     # ---- 3D and SDK -----------------------------------------------------
     EnvVar("EDA_AGENT_STEP_WRITER", "3D models and Altium SDK", "cadquery",
            "`freecad` tries FreeCAD before CadQuery when building a STEP "
@@ -426,10 +450,28 @@ PROFILE_KEYS: dict[str, dict[str, str]] = {
     },
     "document_settings.json": {
         "schematic_units": "Units for new schematic documents.",
-        "pcb_units": "Units for new boards (documentation only: no bridge "
-                     "command sets them on a live board).",
+        "pcb_units": "Units for new boards (documentation only for a board; "
+                     "a footprint library follows them when it has none of "
+                     "its own).",
         "schematic_snap_grid_mil": "Schematic snap grid, in mils.",
         "schematic_visible_grid_mil": "Schematic visible grid, in mils.",
+        "symbol_units": "Units `lib_open_library` sets on a symbol library "
+                        "(default: `schematic_units`).",
+        "symbol_snap_grid_mil": "Its snap grid, in mils (default: the "
+                                "schematic's).",
+        "symbol_visible_grid_mil": "Its visible grid, in mils (default: the "
+                                   "schematic's).",
+        "symbol_show_hidden_pins": "Whether it shows hidden pins.",
+        "symbol_show_comment_designator": "Whether it shows Comment and "
+                                          "Designator; no script can set it, so "
+                                          "it is listed to be ticked by hand.",
+        "footprint_units": "Units `lib_open_library` sets on a footprint "
+                           "library, `mm` or `mil` (default: `pcb_units`).",
+        "footprint_snap_grid_mm": "Its Global Board Snap Grid step, in mm.",
+        "footprint_snap_distance_mm": "Its Snap Distance, in mm; listed to be "
+                                      "set by hand.",
+        "footprint_axis_snap_range_mm": "Its Axis Snap Range, in mm; listed "
+                                        "to be set by hand.",
     },
     "phase_gates.json": {
         "stages": "The NPI stages this owner runs, e.g. `[\"evt\", \"dvt\", "
