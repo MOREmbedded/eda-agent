@@ -155,10 +155,13 @@ reference against the registered tools, folded family members included.
 
 ## In the dashboard
 
-The Workspace view of `eda-agent dashboard` carries the same switch and
-shows where each board stands.
+The **Stages** tab of `eda-agent dashboard` shows where every board
+stands. While the gates are off it explains them and offers a button that
+turns them on.
 
-**The switch** is a row in the Settings card, *Project stages
+![eda-agent web dashboard, Stages tab: six boards on the road from Feasibility to Production, every check of every gate, and when each gate was passed](../assets/web_stages.png)
+
+**The switch** is also a row in the Workspace view's Settings card, *Project stages
 (Feasibility to PVT)*: Off, or On for every stage. It writes `stages`
 in the profile's `phase_gates.json`, the same write `phases-enable`
 makes, so the dashboard and the three tools can never disagree about
@@ -166,23 +169,41 @@ whether the gates are on. A subset set from the command line shows as
 itself and is left alone. While `EDA_AGENT_PHASES` is set the row is
 read-only, because the variable decides.
 
-**The pipeline.** With the gates on, a *Project stages* card lists the
-tracked design projects (`.PrjPcb`), each as a stepper from Feasibility
-to Production:
+**The view.** With the gates on, the Stages tab draws the tracked design
+projects (`.PrjPcb`) four ways:
 
-| Mark | Means |
+- **Figures** across the top: how many projects are on track, need
+  attention, are blocked or are in production, and the checks, waivers and
+  expired answers behind that.
+- **The road**: a column for each stage from Feasibility to Production,
+  each project standing in the one it is in, with its required checks as a
+  ring, its days in the stage, the first check that holds it and its
+  answers per week over the last 12 weeks.
+- **Every gate, check by check**: a row for each project and a cell for
+  each gate, one square per check.
+- **When each gate was passed**: a bar for each stage on a calendar. A gate
+  is passed on the day its last required check came good; answering a check
+  again before or after it expires does not move that day.
+
+| Project | Means |
 | --- | --- |
-| green tick | the stage's gate is passed |
-| blue ring | the stage the project is in: the first gate in force that does not pass |
-| grey | ahead |
-| dashed, struck through | a stage this profile does not run |
+| Blocked | a check of the stage it is in is unmet |
+| Needs attention | nothing unmet, but an answer stopped counting or the stage leans on a waiver |
+| On track | the stage is only waiting for answers |
+| In production | every stage in force is passed |
+
+| Square | Means |
+| --- | --- |
+| green | met |
+| striped amber | waived, with a reason |
+| red | unmet |
+| grey | open: no answer yet |
+| amber outline | answered, but the answer no longer counts |
 
 A later stage whose checks happen to be met still reads *ahead* while an
-earlier one is open: the order is the point of the gates. Each step
-shows its required checks passed (`3 of 8`), and a `!` when an answer
-stopped counting.
+earlier one is open: the order is the point of the gates.
 
-Click a step to open its gate: every check with what it asks, what
+Click a project, or any gate, to open the gate: every check with what it asks, what
 counts as done (its *why now* on hover), the tools that answer it, and
 its outcome. Mark a check Met, Unmet, Waived or Open, with the evidence
 in the box beside it; a waiver without a reason is refused, as it is

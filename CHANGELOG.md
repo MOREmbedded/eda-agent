@@ -56,6 +56,10 @@ maturity classification for every tool.
 
 ### Added
 
+- **A Stages tab in the dashboard.** Every tracked project on the road from
+  Feasibility through EVT, DVT and PVT to Production: which stage it is in
+  and what holds it, every gate check by check, and when each gate was
+  passed. It replaces the stepper card in the Workspace view.
 - **Skills with structured rules and an enforced rule gate.** Skills carry
   category metadata and a `rules.yaml` (schema `eda-agent/skill-rules/v1`)
   rendered to `RULES.md`; a workspace's house rules replace generic rules
