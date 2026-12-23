@@ -929,7 +929,7 @@
  "Check thoroughly": "Проверить тщательно",
  "Created": "Создано",
  "Engines are installed under {0}; switches are kept in {1}.": "Движки устанавливаются в {0}; переключатели хранятся в {1}.",
- "Every simulator is an engine: this project's own solvers, scikit-rf, openEMS and any plugin. A job is one problem; each engine's answer is kept beside the others, so they can be compared.": "Каждый симулятор является движком: собственные решатели проекта, scikit-rf, openEMS и любые плагины. Задание соответствует одной задаче; ответ каждого движка хранится рядом с остальными, чтобы их можно было сравнить.",
+ "Every simulator is an engine: this project's own solvers, scikit-rf, SPICE, openEMS, Hertzon, FYPA, FYTA and any plugin. A job is one problem; each engine's answer is kept beside the others, so they can be compared.": "Каждый симулятор является движком: собственные решатели проекта, scikit-rf, SPICE, openEMS, Hertzon, FYPA, FYTA и любые плагины. Задание соответствует одной задаче; ответ каждого движка хранится рядом с остальными, чтобы их можно было сравнить.",
  "Fail": "Не пройдено",
  "Features": "Функции",
  "Features and dependencies: what is installed, what each part offers, install and switch": "Функции и зависимости: что установлено, что даёт каждая часть, установка и переключение",

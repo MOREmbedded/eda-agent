@@ -932,7 +932,7 @@
 "Check thoroughly",
 "Created",
 "Engines are installed under {0}; switches are kept in {1}.",
-"Every simulator is an engine: this project's own solvers, scikit-rf, openEMS and any plugin. A job is one problem; each engine's answer is kept beside the others, so they can be compared.",
+"Every simulator is an engine: this project's own solvers, scikit-rf, SPICE, openEMS, Hertzon, FYPA, FYTA and any plugin. A job is one problem; each engine's answer is kept beside the others, so they can be compared.",
 "Fail",
 "Features",
 "Features and dependencies: what is installed, what each part offers, install and switch",

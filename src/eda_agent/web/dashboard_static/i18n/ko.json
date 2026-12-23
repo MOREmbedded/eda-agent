@@ -929,7 +929,7 @@
  "Check thoroughly": "자세히 확인",
  "Created": "생성",
  "Engines are installed under {0}; switches are kept in {1}.": "엔진은 {0}에 설치되고 켜기/끄기는 {1}에 저장됩니다.",
- "Every simulator is an engine: this project's own solvers, scikit-rf, openEMS and any plugin. A job is one problem; each engine's answer is kept beside the others, so they can be compared.": "모든 시뮬레이터는 엔진입니다: 이 프로젝트의 솔버, scikit-rf, openEMS, 모든 플러그인. 작업은 하나의 문제이며, 각 엔진의 결과가 나란히 보관되어 비교할 수 있습니다.",
+ "Every simulator is an engine: this project's own solvers, scikit-rf, SPICE, openEMS, Hertzon, FYPA, FYTA and any plugin. A job is one problem; each engine's answer is kept beside the others, so they can be compared.": "모든 시뮬레이터는 엔진입니다: 이 프로젝트의 솔버, scikit-rf, SPICE, openEMS, Hertzon, FYPA, FYTA, 모든 플러그인. 작업은 하나의 문제이며, 각 엔진의 결과가 나란히 보관되어 비교할 수 있습니다.",
  "Fail": "불합격",
  "Features": "기능",
  "Features and dependencies: what is installed, what each part offers, install and switch": "기능과 의존성: 설치 상태, 각 부분이 제공하는 것, 설치와 켜기/끄기",

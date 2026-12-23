@@ -929,7 +929,7 @@
  "Check thoroughly": "Gründlich prüfen",
  "Created": "Erstellt",
  "Engines are installed under {0}; switches are kept in {1}.": "Engines werden unter {0} installiert; die Schalter stehen in {1}.",
- "Every simulator is an engine: this project's own solvers, scikit-rf, openEMS and any plugin. A job is one problem; each engine's answer is kept beside the others, so they can be compared.": "Jeder Simulator ist eine Engine: die eigenen Solver dieses Projekts, scikit-rf, openEMS und jedes Plugin. Ein Auftrag ist ein Problem; die Antwort jeder Engine liegt neben den anderen, damit sie verglichen werden können.",
+ "Every simulator is an engine: this project's own solvers, scikit-rf, SPICE, openEMS, Hertzon, FYPA, FYTA and any plugin. A job is one problem; each engine's answer is kept beside the others, so they can be compared.": "Jeder Simulator ist eine Engine: die eigenen Solver dieses Projekts, scikit-rf, SPICE, openEMS, Hertzon, FYPA, FYTA und jedes Plugin. Ein Auftrag ist ein Problem; die Antwort jeder Engine liegt neben den anderen, damit sie verglichen werden können.",
  "Fail": "Nicht bestanden",
  "Features": "Funktionen",
  "Features and dependencies: what is installed, what each part offers, install and switch": "Funktionen und Abhängigkeiten: was installiert ist, was jeder Teil bietet, installieren und schalten",

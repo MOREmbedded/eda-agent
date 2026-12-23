@@ -929,7 +929,7 @@
  "Check thoroughly": "全面检查",
  "Created": "创建时间",
  "Engines are installed under {0}; switches are kept in {1}.": "引擎安装在 {0}；开关保存在 {1}。",
- "Every simulator is an engine: this project's own solvers, scikit-rf, openEMS and any plugin. A job is one problem; each engine's answer is kept beside the others, so they can be compared.": "每个仿真器都是一个引擎：本项目自己的求解器、scikit-rf、openEMS 以及任何插件。一个任务就是一个问题；各引擎的结果并排保存，便于比较。",
+ "Every simulator is an engine: this project's own solvers, scikit-rf, SPICE, openEMS, Hertzon, FYPA, FYTA and any plugin. A job is one problem; each engine's answer is kept beside the others, so they can be compared.": "每个仿真器都是一个引擎：本项目自己的求解器、scikit-rf、SPICE、openEMS、Hertzon、FYPA、FYTA 以及任何插件。一个任务就是一个问题；各引擎的结果并排保存，便于比较。",
  "Fail": "不通过",
  "Features": "功能",
  "Features and dependencies: what is installed, what each part offers, install and switch": "功能与依赖：已安装内容、各部分提供什么、安装与开关",
