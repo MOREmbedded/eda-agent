@@ -825,7 +825,8 @@ const num = (v, d) => v == null || v === "" ? "-" : Number(v).toLocaleString(LAN
 const store = {get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
                set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }};
 const baseName = p => String(p || "").split(/[\\/]/).pop();
-const MODES = ["place", "route", "review", "library", "assemble", "engines", "tools", "workspace", "stages", "usage", "calc", "sim", "features"];
+/* Keys 1 to 9 pick from the front of this list, so a new mode goes at its end. */
+const MODES = ["place", "route", "review", "library", "assemble", "engines", "tools", "workspace", "usage", "calc", "sim", "features", "stages"];
 const PANE_MODES = ["library", "tools", "workspace", "stages", "usage", "calc", "sim", "features"];
 /* Modes that change the page's grid: a change into or out of one re-measures the sheet. */
 const WIDE_MODES = ["calc", "sim", "features", "stages"];
