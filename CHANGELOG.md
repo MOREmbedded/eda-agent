@@ -145,9 +145,9 @@ maturity classification for every tool.
   the first design command (off by default), and `eda-agent relaunch` needs
   no Global Projects entry. `EDA_AGENT_REPLY_DIR` keeps every reply whole
   for debugging.
-- **Kept from this fork:** the connectivity rebuild before nets are analysed
-  (every net is then analysed too, as upstream does), top-side placement
-  followed by the flip, and this fork's own symbol preview.
+- **Kept from this fork:** the net rebuild before unrouted nets are counted
+  (upstream's `Board.AnalyzeNet` can clear the only line of an open net),
+  top-side placement followed by the flip, and the symbol preview.
 - **Left out:** the status window's new layout, language switch and icons,
   and its sponsor button.
 
