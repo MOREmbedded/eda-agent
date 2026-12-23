@@ -69,7 +69,8 @@ hide:
     ---
 
     DC IR drop and PDN impedance on the real copper, and 3D board
-    temperatures and hotspots from the part powers.
+    temperatures and hotspots from the part powers. FYPA and FYTA can
+    solve the same board as a second opinion.
 
     [:octicons-arrow-right-24: PDN analysis](PDN.md) · [Thermal](THERMAL.md)
 
@@ -96,10 +97,11 @@ hide:
 
     ---
 
-    Symbols, footprints and 3D models, part search across providers,
-    replacement checks, and Altium 365 managed libraries.
+    Plan a part from your library's own patterns, take its pins from
+    vendor data, finish it like a reviewed one and check it against
+    every house rule. Then see which projects use it.
 
-    [:octicons-arrow-right-24: Part sourcing](PART_SOURCING.md)
+    [:octicons-arrow-right-24: Using the tools](USING_THE_TOOLS.md) · [Part sourcing](PART_SOURCING.md)
 
 -   :material-chip:{ .lg .middle } **Altium, KiCad, EasyEDA Pro**
 
@@ -142,7 +144,7 @@ hide:
     In Altium: **Preferences → Scripting System → Global Projects →
     Install from file**, then pick `Altium_API.PrjScr` (once). Start the
     link with **File → Run Script → Altium_API → Dispatcher.pas →
-    StartMCPServer**.
+    StartMCPServer**, or with `eda-agent relaunch` from a terminal.
 
 === "4 · Check"
 
@@ -174,7 +176,7 @@ hide:
 <p class="ea-section-lead">A local web dashboard places, routes and reviews the board, and carries the calculators, the simulation engines and the optional features.</p>
 
 <figure class="ea-shot-wide" markdown>
-![eda-agent web dashboard, Calculators tab: a microstrip from the 2D field solver with its sources and accuracy](../assets/web_calculators.png)
+![eda-agent web dashboard, Calculators tab: a microstrip solved by the 2D field solver, drawn to scale and checked against a published formula](../assets/web_calculators.png)
 </figure>
 
 <div class="ea-shots" markdown>
@@ -182,7 +184,7 @@ hide:
 ![eda-agent web dashboard, Features page: what is built in, installed or missing, with an installer](../assets/web_features.png)
 </figure>
 <figure markdown>
-![eda-agent web dashboard, Simulation page: the engines, a Touchstone check and a transmission line](../assets/web_simulation.png)
+![eda-agent web dashboard, Simulation page: seven engines with their licenses and jobs](../assets/web_simulation.png)
 </figure>
 </div>
 

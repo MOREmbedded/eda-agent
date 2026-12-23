@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">How eda-agent connects an AI to Altium Designer</title>
+  <desc id="d">Your AI talks MCP to eda-agent on your PC. eda-agent sends commands to a script loop inside your open Altium Designer and gets the answers back. Its own solvers run inside it; openEMS, Hertzon, FYPA, FYTA, SPICE and altium_monkey run as separate, optional programs. A web dashboard shows the same board.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0.8L9 5L0 9.2z" fill="#0A7E8C"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="958" height="398" rx="16" fill="#F5FAFB" stroke="#C9DEE2" stroke-width="1.5"/>
+
+  <!-- the AI -->
+  <rect x="32" y="84" width="180" height="116" rx="12" fill="#FFFFFF" stroke="#9CC3CA" stroke-width="1.5"/>
+  <text x="122" y="122" text-anchor="middle" font-size="19" font-weight="700" fill="#12343A">Your AI</text>
+  <text x="122" y="148" text-anchor="middle" font-size="14" fill="#48666C">Claude, or any</text>
+  <text x="122" y="167" text-anchor="middle" font-size="14" fill="#48666C">MCP client</text>
+
+  <!-- eda-agent -->
+  <rect x="318" y="32" width="324" height="220" rx="14" fill="#0A7E8C"/>
+  <text x="480" y="66" text-anchor="middle" font-size="21" font-weight="700" fill="#FFFFFF">eda-agent</text>
+  <text x="480" y="87" text-anchor="middle" font-size="13.5" fill="#D5EEF1">Python, on your PC</text>
+  <g fill="#FFFFFF" fill-opacity="0.13">
+    <rect x="338" y="102" width="284" height="38" rx="8"/>
+    <rect x="338" y="148" width="284" height="38" rx="8"/>
+    <rect x="338" y="194" width="284" height="38" rx="8"/>
+  </g>
+  <g font-size="14.5" fill="#FFFFFF" text-anchor="middle">
+    <text x="480" y="126">About 850 Altium tools, lists in one call</text>
+    <text x="480" y="172">House rules, profiles, permissions</text>
+    <text x="480" y="218">Own solvers: SI, PDN, thermal, EMI</text>
+  </g>
+
+  <!-- Altium -->
+  <rect x="748" y="84" width="180" height="116" rx="12" fill="#FFFFFF" stroke="#E8A02E" stroke-width="2"/>
+  <text x="838" y="122" text-anchor="middle" font-size="19" font-weight="700" fill="#12343A">Altium Designer</text>
+  <text x="838" y="148" text-anchor="middle" font-size="14" fill="#48666C">your open design,</text>
+  <text x="838" y="167" text-anchor="middle" font-size="14" fill="#48666C">edited live</text>
+
+  <!-- links -->
+  <g stroke="#0A7E8C" stroke-width="2.4" fill="none">
+    <path d="M220 142H310" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M650 142H740" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M480 260V294" marker-start="url(#a)" marker-end="url(#a)"/>
+  </g>
+  <g font-size="13" fill="#48666C" text-anchor="middle">
+    <text x="265" y="130">MCP</text>
+    <text x="695" y="130">script loop</text>
+  </g>
+
+  <!-- optional programs -->
+  <rect x="32" y="302" width="896" height="70" rx="12" fill="#FFFFFF" stroke="#9CC3CA" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <text x="480" y="330" text-anchor="middle" font-size="14.5" font-weight="700" fill="#12343A">Optional, each its own program</text>
+  <text x="480" y="354" text-anchor="middle" font-size="14" fill="#48666C">openEMS  ·  Hertzon  ·  FYPA  ·  FYTA  ·  ngspice  ·  LTspice  ·  altium_monkey</text>
+</svg>
