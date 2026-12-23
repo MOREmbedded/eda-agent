@@ -134,10 +134,10 @@ The gate reports; it does not run the checks. Each check names the tools
 that answer it, the client runs them and writes the outcome back, so the
 loop stays the client's and nothing happens that you did not ask for.
 
-**In the dashboard**, the Workspace view's Settings card switches the
-gates on, and a *Project stages* card draws every tracked `.PrjPcb` as
-a stepper from Feasibility to Production, with each gate's checklist a
-click away. See [NPI phase gates](NPI_PHASE_GATES.md).
+**In the dashboard**, the Stages tab switches the gates on and draws every
+tracked `.PrjPcb` on the road from Feasibility to Production, with the
+outcome of every check, the date each gate was passed, and each gate's
+checklist a click away. See [NPI phase gates](NPI_PHASE_GATES.md).
 
 Three rules make it hard to pass by accident: an answer expires, an
 answer belongs to a board revision and stops counting against another

@@ -10,6 +10,7 @@ workspace folder (eda_agent.design.project_stages), never in a repository.
 """
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ def state(workspace: Path) -> dict[str, Any]:
     found = profile_mod.describe_phase_stages()
     running = tuple(found["stages"])
     directory = profile_mod.resolve_profile_dir()
+    projects = ps.overview(workspace, running) if running else []
     return {"ok": True, "enabled": bool(running), "stages_run": list(running),
             "source": found["source"], "problem": found["problem"],
             "env": profile_mod.PHASE_STAGES_ENV,
@@ -37,7 +39,8 @@ def state(workspace: Path) -> dict[str, Any]:
             "all": [{"stage": s, "title": pg.TITLES[s], "short": ps.short_title(s)}
                     for s in pg.STAGES],
             "folder": str(ps.folder(workspace)),
-            "projects": ps.overview(workspace, running) if running else []}
+            "today": date.today().isoformat(),
+            "summary": ps.summary(projects, running), "projects": projects}
 
 
 def switch(on: bool) -> dict[str, Any]:

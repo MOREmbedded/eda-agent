@@ -91,15 +91,77 @@ def _ledger(workspace: Path, product: str) -> pg.Ledger:
     return pg.Ledger(folder(workspace) / pg.ledger_name(product))
 
 
-def _stage_row(review: pg.StageReview, state: str) -> dict[str, Any]:
+def _day(when: Optional[datetime]) -> Optional[str]:
+    return when.date().isoformat() if when is not None else None
+
+
+def passed_on(stage: str, answers: Iterable[pg.Answer], revision: str = "") -> Optional[datetime]:
+    """When the stage's gate was passed: the answer that brought its last
+    required check to met or waived, or None while one is short of that.
+
+    Repeating an answer that still stands does not move the date, so a
+    gate checked again every month keeps the day it was first passed. A
+    check that went unmet and was met again does move it. Answers given
+    for another revision do not count, as in phase_gates.review.
+    """
+    needed = {c.key for c in pg.checks_of(stage) if c.required}
+    good: set[str] = set()
+    passed: Optional[datetime] = None
+    for a in sorted(answers, key=lambda a: a.when):
+        if a.key not in needed or (revision and a.revision and a.revision != revision):
+            continue
+        if a.outcome in (pg.MET, pg.WAIVED):
+            good.add(a.key)
+        else:
+            good.discard(a.key)
+        if good != needed:
+            passed = None
+        elif passed is None:
+            passed = a.when
+    return passed
+
+
+def _stage_row(review: pg.StageReview, state: str,
+               answers: Iterable[pg.Answer] = ()) -> dict[str, Any]:
+    """One stage of one project, with a mark for each of its checks so the
+    dashboard can draw the gate as a strip of outcomes, not only a count.
+
+    ``cleared_on`` is the day the gate was passed (:func:`passed_on`). Only
+    a cleared stage has one.
+    """
     tally = review.tally()
     required = [line for line in review.lines if line.check.required]
+    done = sum(1 for line in required if not line.holding)
     return {"stage": review.stage, "title": pg.TITLES[review.stage],
             "short": short_title(review.stage), "state": state,
-            "checks": len(review.lines),
-            "done": sum(1 for line in required if not line.holding),
+            "checks": len(review.lines), "done": done,
             "required": len(required), "tally": tally,
-            "stale": sum(1 for line in review.lines if line.ignored_because)}
+            "percent": round(100 * done / len(required)) if required else 100,
+            "stale": sum(1 for line in review.lines if line.ignored_because),
+            "cleared_on": (_day(passed_on(review.stage, answers, review.revision))
+                           if state == "cleared" else None),
+            "marks": [{"key": line.check.key, "asks": line.check.asks,
+                       "outcome": line.outcome, "required": line.check.required,
+                       "stale": bool(line.ignored_because)} for line in review.lines]}
+
+
+#: How a project in flight is doing, worst first. ``blocked``: a check of
+#: the stage it is in was answered unmet. ``attention``: nothing unmet, but
+#: an answer stopped counting (too old, or for another revision) or the
+#: stage leans on a waiver. ``on_track``: the stage is only waiting for
+#: answers. ``production``: every stage in force is cleared.
+HEALTH = ("blocked", "attention", "on_track", "production")
+
+
+def _health(rows: list[dict[str, Any]], current: str) -> str:
+    if current == pg.DONE:
+        return "production"
+    here = next(r for r in rows if r["stage"] == current)
+    if here["tally"][pg.UNMET]:
+        return "blocked"
+    if here["tally"][pg.WAIVED] or any(r["stale"] for r in rows if r["state"] != "off"):
+        return "attention"
+    return "on_track"
 
 
 def pipeline(answers: Iterable[pg.Answer], stages: Iterable[str], revision: str = "",
@@ -112,6 +174,10 @@ def pipeline(answers: Iterable[pg.Answer], stages: Iterable[str], revision: str 
     met still reads ``ahead``: the order is the point of the gates, and a
     pipeline that showed DVT cleared beside an open EVT would be read as
     progress it is not.
+
+    ``since`` is the day the project entered the stage it is in (the day
+    the stage before it cleared; None when it is still in its first
+    stage), and ``blockers`` the checks that hold that stage, unmet first.
     """
     running = tuple(stages)
     given = list(answers)
@@ -120,15 +186,63 @@ def pipeline(answers: Iterable[pg.Answer], stages: Iterable[str], revision: str 
     rows, reached = [], False
     for stage in pg.STAGES:
         if stage not in running:
-            rows.append(_stage_row(pg.review(stage, given, revision, today), "off"))
+            rows.append(_stage_row(pg.review(stage, given, revision, today), "off", given))
             continue
         if stage == current:
             reached = True
-            rows.append(_stage_row(by_stage[stage], "current"))
+            rows.append(_stage_row(by_stage[stage], "current", given))
         else:
-            rows.append(_stage_row(by_stage[stage], "ahead" if reached else "cleared"))
+            rows.append(_stage_row(by_stage[stage], "ahead" if reached else "cleared", given))
+    cleared = [r["cleared_on"] for r in rows if r["state"] == "cleared" and r["cleared_on"]]
+    blockers = []
+    if current in by_stage:
+        held = by_stage[current].holding()
+        held.sort(key=lambda line: line.outcome != pg.UNMET)
+        blockers = [{"key": line.check.key, "asks": line.check.asks,
+                     "outcome": line.outcome, "stale": bool(line.ignored_because)}
+                    for line in held]
     return {"current": current, "title": pg.TITLES[current],
-            "in_production": current == pg.DONE, "stages": rows}
+            "in_production": current == pg.DONE, "stages": rows,
+            "since": max(cleared) if cleared else None,
+            "blockers": blockers, "health": _health(rows, current)}
+
+
+#: Weeks of answers the activity strip shows, oldest first.
+ACTIVITY_WEEKS = 12
+
+
+def activity(answers: Iterable[pg.Answer], today: Optional[datetime] = None,
+             weeks: int = ACTIVITY_WEEKS) -> list[int]:
+    """Answers recorded in each of the last ``weeks`` weeks, oldest first,
+    the last one being the seven days up to today."""
+    today = today or datetime.now()
+    out = [0] * weeks
+    for a in answers:
+        age = (today - a.when).days
+        if 0 <= age < 7 * weeks:
+            out[weeks - 1 - age // 7] += 1
+    return out
+
+
+def summary(projects: list[dict[str, Any]], stages: Iterable[str]) -> dict[str, Any]:
+    """The figures over the top of the pipeline: how many projects sit in
+    each stage, and what holds them."""
+    at = {s: 0 for s in (*pg.STAGES, pg.DONE)}
+    health = {h: 0 for h in HEALTH}
+    for p in projects:
+        at[p["current"]] += 1
+        health[p["health"]] += 1
+    here = [next((r for r in p["stages"] if r["stage"] == p["current"]), None)
+            for p in projects]
+    here = [r for r in here if r]
+    return {"tracked": len(projects), "at": at, "health": health,
+            "unmet": sum(r["tally"][pg.UNMET] for r in here),
+            "open": sum(r["required"] - r["done"] for r in here),
+            "waived": sum(r["tally"][pg.WAIVED] for p in projects for r in p["stages"]
+                          if r["state"] != "off"),
+            "stale": sum(r["stale"] for p in projects for r in p["stages"]
+                         if r["state"] != "off"),
+            "running": list(stages)}
 
 
 def overview(workspace: Path, stages: Iterable[str],
@@ -141,10 +255,13 @@ def overview(workspace: Path, stages: Iterable[str],
         path = str(entry.get("path") or "")
         revision = str(entry.get("revision") or "")
         answers = _ledger(workspace, product).answers()
+        added = str(entry.get("added") or "")[:10] or None
         out.append({"product": product, "path": path, "name": Path(path).name or product,
                     "revision": revision, "exists": bool(path) and Path(path).is_file(),
                     "open": path.upper() in opened, "answers": len(answers),
                     "last_answer": max((a.when for a in answers), default=None),
+                    "first_answer": _day(min((a.when for a in answers), default=None)),
+                    "added": added, "activity": activity(answers),
                     **pipeline(answers, running, revision)})
     for row in out:
         if row["last_answer"] is not None:

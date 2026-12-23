@@ -264,9 +264,86 @@ def test_the_overview_through_the_dashboard(client, tmp_path):
     assert not client.post("/api/wb/stages/project", json={"action": "rename"}).get_json()["ok"]
 
 
-def test_the_page_draws_the_pipeline_and_wires_the_switch():
+# -- what the Stages view draws ------------------------------------------------------
+
+NOW = datetime(2026, 6, 30, 12)
+
+
+def _answers(stage: str, day: int, outcome: str = pg.MET, revision: str = ""):
+    """An answer to every check of a stage, ``day`` days before NOW."""
+    return [pg.Answer(c.key, outcome, NOW - timedelta(days=day), "t", "why", revision)
+            for c in pg.checks_of(stage)]
+
+
+def test_checking_a_gate_again_keeps_the_day_it_was_first_passed():
+    first, again = _answers("feasibility", 100), _answers("feasibility", 5)
+    assert ps.passed_on("feasibility", first + again) == NOW - timedelta(days=100)
+    row = ps.pipeline(first + again, pg.STAGES, today=NOW)
+    assert row["stages"][0]["cleared_on"] == row["since"] == "2026-03-22"
+    assert row["current"] == "research" and row["stages"][1]["cleared_on"] is None
+
+
+def test_a_check_that_went_unmet_moves_the_day_the_gate_was_passed():
+    key = next(c.key for c in pg.checks_of("feasibility") if c.required)
+    given = _answers("feasibility", 20)
+    broke = pg.Answer(key, pg.UNMET, NOW - timedelta(days=10))
+    fixed = pg.Answer(key, pg.MET, NOW - timedelta(days=3))
+    assert ps.passed_on("feasibility", given + [broke]) is None
+    assert ps.passed_on("feasibility", given + [broke, fixed]) == fixed.when
+
+
+def test_a_gate_is_not_passed_on_another_revisions_answers():
+    given = _answers("feasibility", 20, revision="A")
+    assert ps.passed_on("feasibility", given, "B") is None
+    assert ps.passed_on("feasibility", given, "A") is not None
+
+
+def test_the_health_of_a_project_and_what_holds_it():
+    done = _answers("feasibility", 5)
+    keys = [c.key for c in pg.checks_of("research") if c.required]
+    at = lambda key, outcome, day=1: pg.Answer(key, outcome, NOW - timedelta(days=day))  # noqa: E731
+    look = lambda given, run=pg.STAGES: ps.pipeline(given, run, today=NOW)  # noqa: E731
+    assert look(done)["health"] == "on_track"
+    assert look(done + [at(keys[0], pg.WAIVED)])["health"] == "attention"
+    row = look(done + [at(keys[0], pg.WAIVED), at(keys[-1], pg.UNMET)])
+    assert row["health"] == "blocked"
+    assert [b["key"] for b in row["blockers"]][0] == keys[-1]
+    assert keys[0] not in [b["key"] for b in row["blockers"]]
+    assert look(done, ("feasibility",))["health"] == "production"
+    assert look(done, ("feasibility",))["blockers"] == []
+    old = look(_answers("feasibility", 200))      # expired: back to the first gate
+    assert old["current"] == "feasibility" and old["health"] == "attention"
+    assert any(m["stale"] and m["outcome"] == "open" for m in old["stages"][0]["marks"])
+
+
+def test_answers_are_counted_by_week():
+    days = (0, 6, 7, 83, 84, 400)
+    given = [pg.Answer("evt:heat", pg.MET, NOW - timedelta(days=d)) for d in days]
+    weeks = ps.activity(given, NOW)
+    assert len(weeks) == 12 and weeks[-1] == 2 and weeks[-2] == 1 and weeks[0] == 1
+    assert sum(weeks) == 4
+
+
+def test_the_figures_over_the_view_add_up(client, tmp_path, ws):
+    directory = _profile()
+    (directory / "phase_gates.json").write_text(json.dumps({"stages": "all"}), encoding="utf-8")
+    client.post("/api/wb/stages/project", json={"action": "add", "path": _project(tmp_path)})
+    got = client.get("/api/wb/stages").get_json()
+    here = got["projects"][0]["stages"][0]
+    assert got["summary"]["tracked"] == 1 and got["summary"]["at"]["feasibility"] == 1
+    assert sum(got["summary"]["at"].values()) == sum(got["summary"]["health"].values()) == 1
+    assert got["summary"]["open"] == here["required"] == len(got["projects"][0]["blockers"])
+    datetime.fromisoformat(got["today"])
+
+
+def test_the_page_draws_the_stages_view_and_wires_the_switch():
     page = (pathlib.Path(ps.__file__).parents[1] / "web" / "dashboard_static"
             / "workbench.html").read_text(encoding="utf-8")
     assert "${stagesCard()}" in page and "stagesRow(w.stages, from)" in page
     assert '"/api/wb/stages/switch"' in page and '"/api/wb/stages/answer"' in page
     assert "else if (e.target.dataset.wsstages != null) stagesSwitch(e.target);" in page
+    assert 'data-mode="stages"' in page and "return paintStagesPane();" in page
+    assert 'if (S.mode === "stages") return stvClick(e);' in page
+    for name in ("MODES", "PANE_MODES", "WIDE_MODES"):
+        line = next(x for x in page.splitlines() if x.startswith(f"const {name} = "))
+        assert '"stages"' in line, name
