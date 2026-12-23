@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
-"""Controlled-impedance trace WIDTH from a target impedance (inverse of the
-IPC-2141 / Wadell closed forms).
+"""Controlled-impedance trace WIDTH from a target impedance, and back.
+
+The answers come from the field solver behind the impedance calculators
+(``engineering/toolkit/line.py``): ``line_impedance`` forward,
+``trace_width_for_impedance`` inverse. Outer layers are taken under solder
+mask unless told otherwise. The IPC-2141 closed forms below stay as the
+instant estimate (``engine="closed"``) and as a cross-check.
 
 ``pcb_calc_impedance`` answers the forward question -- "what impedance does
 this trace width give?". The design-time question is the INVERSE: "I need a
@@ -21,8 +26,7 @@ round-trip):
 For a differential target the spacing ``s`` fixes the coupling factor ``k``,
 so the single-ended Z0 each conductor must hit is ``Zdiff / (2k)``; then the
 single-ended formula inverts directly for the width. Closed-form accuracy is
-+/- ~10 % (same caveat as the forward tool) -- good for picking a starting
-width; a fab field solver refines the real stackup. Pure math, no Altium.
++/- ~10 %, and they know nothing of solder mask. Pure math, no Altium.
 """
 
 from __future__ import annotations
@@ -30,7 +34,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ..engineering.toolkit import line as _line
 from ..units import OZ_TO_MILS as _OZ_TO_MILS
+
+#: Solder mask assumed over an outer layer when none is given, mils.
+MASK_MILS = _line.MASK_MILS
 
 _GEOMETRIES = ("microstrip", "microstrip_diff", "stripline", "stripline_diff")
 
@@ -56,6 +64,42 @@ def z0_stripline(width_mils, dielectric_height_mils, dielectric_constant,
                  (0.67 * math.pi * (0.8 * width_mils + t)))
 
 
+GEOMETRIES = _GEOMETRIES
+
+
+def impedance_reply(geometry: str, width_mils: float, dielectric_height_mils: float,
+                    dielectric_constant: float, copper_oz: float, spacing_mils: float,
+                    solder_mask_mils: float) -> dict:
+    """The reply of ``pcb_calc_impedance``, one body for every backend."""
+    geometry = geometry.strip().lower()
+    if geometry not in _GEOMETRIES:
+        return {"ok": False, "reason": "geometry must be one of " + ", ".join(_GEOMETRIES)}
+    if width_mils <= 0 or dielectric_height_mils <= 0:
+        return {"ok": False, "reason": "width_mils and dielectric_height_mils must be > 0"}
+    if dielectric_constant <= 0:
+        return {"ok": False, "reason": "dielectric_constant must be > 0"}
+    is_diff = geometry.endswith("_diff")
+    if is_diff and spacing_mils <= 0:
+        return {"ok": False, "reason": "spacing_mils must be > 0 for differential geometries"}
+    w, h, er = float(width_mils), float(dielectric_height_mils), float(dielectric_constant)
+    try:
+        got = line_impedance(geometry, w, h, er, copper_oz, float(spacing_mils),
+                             float(solder_mask_mils))
+    except ValueError as exc:
+        return {"ok": False, "reason": str(exc)}
+    out = {"ok": True, "geometry": geometry, "width_mils": w, "dielectric_height_mils": h,
+           "dielectric_constant": er, "thickness_mils": round(_t(copper_oz), 3),
+           "z0_ohms": round(got["z0_ohms"], 2), "er_eff": round(got["er_eff"], 4),
+           "propagation_delay_ps_per_inch": round(got["delay_ps_per_inch"], 2),
+           "engine": "field solver"}
+    if geometry.startswith("microstrip"):
+        out["solder_mask_mils"] = got["solder_mask_mils"]
+    if is_diff:
+        out["spacing_mils"] = float(spacing_mils)
+        out["zdiff_ohms"] = round(got["zdiff_ohms"], 2)
+    return out
+
+
 def diff_coupling_factor(geometry: str, spacing_mils: float,
                          dielectric_height_mils: float) -> float:
     """The ``k`` in ``Zdiff = 2 Z0 k`` for a differential geometry."""
@@ -74,7 +118,41 @@ class ImpedanceWidthResult:
     dielectric_height_mils: float
     dielectric_constant: float
     spacing_mils: float
-    feasible: bool                # False when the target needs a width <= 0
+    feasible: bool                # False when no width reaches the target
+    engine: str = "closed"        # "solver" or "closed"
+    solder_mask_mils: float = 0.0
+
+
+def _surroundings(geometry: str, height: float, er: float, copper_oz: float,
+                  solder_mask_mils: float) -> _line.Line:
+    """The layer as the solver takes it. A stripline's ``height`` is plane
+    to plane with the trace centred, as the closed form has it."""
+    t = _t(copper_oz)
+    if geometry.startswith("microstrip"):
+        return _line.Line("microstrip", h=height, er=er, t=t, mask=solder_mask_mils)
+    if height <= t:
+        raise ValueError("the plane spacing must be more than the copper thickness")
+    return _line.Line("stripline", h=(height - t) / 2.0, er=er, t=t)
+
+
+def line_impedance(geometry: str, width_mils: float, dielectric_height_mils: float,
+                   dielectric_constant: float = 4.2, copper_oz: float = 1.0,
+                   spacing_mils: float = 0.0,
+                   solder_mask_mils: float = MASK_MILS) -> dict:
+    """The solver's figures for one width: ``z0_ohms`` of a line alone,
+    ``zdiff_ohms`` for a ``*_diff`` geometry, ``er_eff`` and
+    ``delay_ps_per_inch`` of the mode asked for."""
+    layer = _surroundings(geometry, dielectric_height_mils, dielectric_constant,
+                          copper_oz, solder_mask_mils)
+    alone = _line.impedance(layer, width_mils)
+    out = {"z0_ohms": alone["z0"], "er_eff": alone["er_eff"],
+           "delay_ps_per_inch": alone["delay_ps_per_in"],
+           "solder_mask_mils": solder_mask_mils if geometry.startswith("microstrip") else 0.0}
+    if geometry.endswith("_diff"):
+        pair = _line.impedance(layer, width_mils, spacing_mils)
+        out.update(zdiff_ohms=pair["zdiff"], er_eff=pair["er_eff"],
+                   delay_ps_per_inch=pair["delay_ps_per_in"])
+    return out
 
 
 def trace_width_for_impedance(
@@ -85,14 +163,17 @@ def trace_width_for_impedance(
     dielectric_constant: float = 4.2,
     copper_oz: float = 1.0,
     spacing_mils: float = 0.0,
+    solder_mask_mils: float = MASK_MILS,
+    engine: str = "solver",
 ) -> ImpedanceWidthResult:
     """Trace width (mils) to hit ``target_ohms`` for the given geometry.
 
     ``target_ohms`` is the single-ended Z0 for ``microstrip``/``stripline`` or
     the differential Zdiff for the ``*_diff`` geometries. Differential needs
-    ``spacing_mils``. Returns ``feasible=False`` (width 0) when the target
-    impedance is too low for the stackup (the formula yields a non-positive
-    width) -- raise the dielectric height or lower the target.
+    ``spacing_mils``. Returns ``feasible=False`` (width 0) when no width
+    reaches the target on this stackup: raise the dielectric height or
+    lower the target. ``engine="closed"`` takes the IPC-2141 formulas
+    (instant, about 10 %, no solder mask) instead of the field solver.
     """
     geometry = geometry.strip().lower()
     if geometry not in _GEOMETRIES:
@@ -108,6 +189,22 @@ def trace_width_for_impedance(
     h = dielectric_height_mils
     er = dielectric_constant
     t = _t(copper_oz)
+
+    if engine == "solver":
+        mask = solder_mask_mils if geometry.startswith("microstrip") else 0.0
+        layer = _surroundings(geometry, h, er, copper_oz, mask)
+        width = _line.width_for(layer, target_ohms, spacing_mils if is_diff else None)
+        if width is None:
+            z0_se = target_ohms / 2.0 if is_diff else target_ohms
+        else:
+            z0_se = _line.impedance(layer, width)["z0"] if is_diff else target_ohms
+        return ImpedanceWidthResult(
+            geometry=geometry, target_ohms=target_ohms, single_ended_z0_ohms=z0_se,
+            width_mils=width or 0.0, dielectric_height_mils=h, dielectric_constant=er,
+            spacing_mils=spacing_mils, feasible=width is not None, engine="solver",
+            solder_mask_mils=mask)
+    if engine != "closed":
+        raise ValueError("engine must be solver or closed")
 
     if is_diff:
         k = diff_coupling_factor(geometry, spacing_mils, h)
@@ -195,4 +292,7 @@ __all__ = [
     "diff_coupling_factor",
     "trace_width_for_impedance",
     "impedance_validity",
+    "line_impedance",
+    "impedance_reply",
+    "MASK_MILS",
 ]

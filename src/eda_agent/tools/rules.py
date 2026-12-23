@@ -121,8 +121,8 @@ def register_rule_tools(mcp):
 
         Pure Python: reads the profile, runs the synthesis and returns the
         rules without touching Altium. Every value traces to a fab-profile
-        field or a verified calculator (IPC-2221 width, IPC-2141
-        impedance); a rule missing an input is skipped with a note rather
+        field or a verified calculator (IPC-2221 width,
+        field-solver impedance); a rule missing an input is skipped with a note rather
         than guessed.
 
         Args:

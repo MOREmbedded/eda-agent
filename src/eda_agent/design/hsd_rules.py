@@ -5,7 +5,7 @@
 A controlled-impedance board sizes each differential pair's traces to a target
 impedance (90 ohm USB, 100 ohm HDMI/LVDS) for the chosen stackup. This finds
 the pairs (the same role-driven detector the placement constraints use) and
-sizes each one with the verified IPC-2141 impedance inverse, so a planner gets
+sizes each one with the field-solver impedance inverse, so a planner gets
 the trace width for every pair in one call instead of identifying pairs and
 running the calculator by hand.
 
@@ -48,8 +48,8 @@ def suggest_diff_pair_traces(
 
     Detects the pairs (role ``differential``, see
     :func:`~eda_agent.design.diffpairs.detect_diff_pairs`) and sizes each to
-    ``target_ohms`` for the given stackup and ``spacing_mils`` via the IPC-2141
-    impedance inverse. Returns one :class:`DiffPairTrace` per pair (sorted);
+    ``target_ohms`` for the given stackup and ``spacing_mils`` via the field
+    solver's impedance inverse. Returns one :class:`DiffPairTrace` per pair (sorted);
     empty when the plan has no differential pairs. ``geometry`` must be a
     differential one (``microstrip_diff`` / ``stripline_diff``).
     """

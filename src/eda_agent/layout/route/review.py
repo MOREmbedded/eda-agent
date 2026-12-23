@@ -667,14 +667,13 @@ def findings(board: LayoutBoard, routed: LayoutBoard, tracks: list[dict], vias: 
                             "return current has no plane there: move the route, or pour "
                             f"{g['reference']} under it.", net=net, measured=round(g["uncovered"], 1)))
     for net, m in sorted(impedance_misses(board, tracks, brief).items()):
-        got = ("no impedance the stack gives (no dielectric there, or out of the closed "
-               "form's range)" if m["worst"] == "none" else f"{m['worst']} ohm")
+        got = ("no impedance the stack gives (no dielectric there, or a section "
+               "the solver refuses)" if m["worst"] == "none" else f"{m['worst']} ohm")
         out.append(_finding(f"impedance:{net}", "impedance",
                             f"{net}: {m['length']:.0f} mil off its {m['target']:g} ohm"
                             f"{' differential' if m['diff'] else ''} target, worst {got} at "
                             f"{m['width']:g} mil on {m['layer']}. Route it on a layer its width "
-                            "suits, or confirm the stack with a field solver and give the "
-                            "result as evidence.", net=net,
+                            "suits, or give the fab's field solver result as evidence.", net=net,
                             simulate=_simulate("impedance", net=net),
                             measured=None if m["worst"] == "none" else m["worst"],
                             limit=m["target"]))

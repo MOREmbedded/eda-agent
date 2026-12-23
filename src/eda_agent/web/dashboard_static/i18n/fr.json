@@ -1081,6 +1081,8 @@
  "Point at an input to find its dimension": "Pointez une entrée pour trouver sa cote",
  "Port": "Port",
  "Reference plane": "Plan de référence",
+ "Mask, silkscreen and finish": "Vernis, sérigraphie et finition",
+ "Silkscreen": "Sérigraphie",
  "Solder mask": "Vernis épargne",
  "Solver": "Solveur",
  "Top view": "Vue de dessus",

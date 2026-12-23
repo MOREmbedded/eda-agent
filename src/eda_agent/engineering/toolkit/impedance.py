@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Controlled-impedance calculators: single-ended and differential.
 
-Every structure is solved by the 2D field solver (fdsolver.py), with the
-grid refined twice and Richardson-extrapolated, then reported beside the
-closed form where one exists. Loss is computed at the frequency asked:
-dielectric loss from a causal Djordjevic-Sarkar Er(f), conductor loss
-from the solver's surface current with skin effect and a chosen
-roughness model.
+Every structure is solved by the 2D boundary-element solver (bem.py) on
+two panel sets and extrapolated, then reported beside the closed form
+where one exists. The finite-difference solver (fdsolver.py) shares no
+method with it and can be run beside it as a check.
+
+Everything is evaluated at the frequency asked: each dielectric, the
+solder mask and the silkscreen ink included, takes its own complex Er(f)
+from the causal Djordjevic-Sarkar model, and each copper face its own
+surface impedance (surface.py) with skin effect, roughness and, on bare
+outer copper, the plated finish.
 """
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ from typing import Any, Callable
 import numpy as np
 from scipy.linalg import sqrtm
 
+from . import bem, surface
 from . import fdsolver as fd
 from . import tline
 from .core import INCH, MIL, OZ_M, Input, Result, calculator, need
@@ -23,8 +28,8 @@ from .core import INCH, MIL, OZ_M, Input, Result, calculator, need
 NP_TO_DB = 20.0 / math.log(10.0)
 
 REFS_SOLVER = [
-    "2D quasi-static finite-difference solver (this project), "
-    "Richardson-extrapolated over two grids",
+    "2D quasi-static boundary-element solver (this project), "
+    "extrapolated over two panel sets",
     "Djordjevic, Sarkar et al., IEEE Trans. EMC 43(4), 2001 (causal Er(f))",
 ]
 
@@ -50,24 +55,36 @@ def _common_tail(freq_default: float = 1.0) -> list[Input]:
                    "0 gives the quasi-static answer with the data-sheet Er."),
         Input("roughness", "Copper roughness model", "choice", "huray",
               choices=[("none", "Smooth"), ("hammerstad", "Hammerstad (Rq)"),
-                       ("groisse", "Groisse (Rq)"), ("huray", "Huray snowball")]),
+                       ("modified_hammerstad", "Modified Hammerstad (Rq, RF)"),
+                       ("groisse", "Groisse (Rq)"), ("huray", "Huray snowball"),
+                       ("cannonball", "Huray cannonball (Rz)")]),
         Input("rq", "RMS roughness Rq", "length", 1.0, "um", min=0.0,
-              show_if={"roughness": ["hammerstad", "groisse"]}),
+              show_if={"roughness": ["hammerstad", "modified_hammerstad", "groisse"]}),
+        Input("rough_rf", "Roughness factor RF", "ratio", 2.0, min=1.0, max=20.0,
+              help="Largest loss increase. 2 gives the original Hammerstad formula.",
+              show_if={"roughness": ["modified_hammerstad"]}),
+        Input("rz", "Foil roughness Rz", "length", 3.0, "um", min=0.0,
+              help="From the foil data sheet, after the fab's oxide treatment.",
+              show_if={"roughness": ["cannonball"]}),
         Input("huray_radius", "Huray nodule radius", "length", 0.5, "um", min=0.01,
               show_if={"roughness": ["huray"]}),
         Input("huray_sr", "Huray surface ratio", "ratio", 1.8, min=0.0, max=20.0,
               help="N*4*pi*r^2/A_flat. About 1-2 for low-profile foil, 3-6 "
                    "for standard ED foil; fabs and foil makers publish it.",
               show_if={"roughness": ["huray"]}),
+        Input("rough_faces", "Rough faces", "choice", "all",
+              choices=[("all", "All faces"), ("bottom", "Laminate side and planes only")]),
         Input("method", "Engine", "choice", "solver",
               choices=[("solver", "Field solver (accurate)"),
+                       ("verify", "Two solvers, cross-checked"),
                        ("closed", "Closed form (instant)")]),
     ]
 
 
 def _copper(prefill="stackup.copper"):
     return Input("t", "Copper thickness", "length", 1.0, "oz", min=0.0,
-                 help="1 oz = 35 um finished.", prefill=prefill)
+                 help="Finished thickness: foil plus plating on outer layers. "
+                      "1 oz = 35 um.", prefill=prefill)
 
 
 def _etch():
@@ -76,36 +93,88 @@ def _etch():
                       "0 is a rectangle; about 1 mil per oz is typical.")
 
 
-def _mask():
-    return [
+def _mask(pair: bool = False):
+    """What lies on an outer layer: solder mask, silkscreen, finish."""
+    out = [
         Input("mask_t", "Solder mask thickness", "length", 0.0, "mil", min=0.0,
-              help="0 for none. About 0.5-1 mil over the trace.",
-              prefill="stackup.mask_t"),
+              help="On the laminate beside the trace. 0 for none. Usually 0.5-1.2 mil."),
+        Input("mask_over", "Solder mask over the trace", "length", 0.0, "mil", min=0.0,
+              help="On top of the copper and on its sides. 0 = same as beside it; "
+                   "usually thinner, 0.4-0.8 mil."),
+    ]
+    if pair:
+        out.append(Input("mask_gap", "Solder mask in the gap", "length", 0.0, "mil", min=0.0,
+                         help="Between the traces, where mask pools. 0 = same as beside them."))
+    return out + [
         Input("mask_er", "Solder mask Er", "ratio", 3.5, min=1.0, max=10.0),
+        Input("mask_tand", "Solder mask loss tangent", "ratio", 0.02, min=0.0, max=0.2),
+        Input("silk_t", "Silkscreen thickness", "length", 0.0, "mil", min=0.0,
+              help="Legend ink over the line, on top of the mask. 0 for none. Usually 0.4-1 mil."),
+        Input("silk_er", "Silkscreen Er", "ratio", 3.5, min=1.0, max=10.0,
+              help="Ink makers rarely publish it; 3 to 4 is typical of filled epoxy."),
+        Input("finish", "Surface finish", "choice", "none",
+              choices=[("none", "Bare copper or OSP"), ("enig", "ENIG"), ("enepig", "ENEPIG"),
+                       ("hard_gold", "Hard gold"), ("silver", "Immersion silver"),
+                       ("tin", "Immersion tin"), ("hasl", "HASL")],
+              help="Plated only where the trace has no solder mask over it."),
+        Input("nickel_t", "Nickel thickness", "length", 5.0, "um", min=0.0, max=50.0,
+              show_if={"finish": ["enig", "enepig", "hard_gold"]}),
+        Input("nickel_rho", "Nickel resistivity", "resistivity", 10.0, "uohm.cm", min=5.0,
+              max=1000.0, help="About 6-10 measured on ENIG traces; 50-100 and more for "
+                               "high-phosphorus nickel.",
+              show_if={"finish": ["enig", "enepig", "hard_gold"]}),
+        Input("nickel_magnetic", "Magnetic nickel", "bool", True,
+              help="Low and medium phosphorus. Turn off for high-phosphorus nickel.",
+              show_if={"finish": ["enig", "enepig", "hard_gold"]}),
     ]
 
 
 # ------------------------------------------------------------- engine
 
 
-def _metal(xc, w, y0, t, etch, net):
+def _metal(xc, w, y0, t, etch, net, grow=0.0):
+    """A trace; ``grow`` is a finish plated on its top and sides."""
     top = max(w - etch, w * 0.05)
-    return fd.Metal(xc - w / 2, xc + w / 2, y0, y0 + t, net,
-                    xc - top / 2, xc + top / 2)
+    return fd.Metal(xc - w / 2 - grow, xc + w / 2 + grow, y0, y0 + t + grow, net,
+                    xc - top / 2 - grow, xc + top / 2 + grow)
 
 
-def _solve(build: Callable[[float], fd.CrossSection], f: float, materials, fast=False):
-    """Solve on two grids, the second twice as fine everywhere, and
-    extrapolate C, C0 and G to zero cell size.
+def _finish(a: dict[str, Any]) -> list:
+    """The plated layers on this trace: none where mask covers it."""
+    if (a.get("finish") or "none") == "none" or a.get("mask_t", 0.0) > 0:
+        return []
+    return surface.finish_layers(a["finish"], a.get("nickel_t"), a.get("nickel_rho"),
+                                 bool(a.get("nickel_magnetic", True)))
+
+
+def _grow(a: dict[str, Any]) -> float:
+    return sum(t for _, t in _finish(a)) if a["t"] > 0 else 0.0
+
+
+def _coat(xs: fd.CrossSection, a: dict[str, Any], h: float) -> fd.CrossSection:
+    """Solder mask and silkscreen on the outer surface at ``h``."""
+    mt, st = a.get("mask_t", 0.0), a.get("silk_t", 0.0)
+    over = (a.get("mask_over") or mt) if mt > 0 else 0.0
+    gap = (a.get("mask_gap") or None) if mt > 0 else None
+    if st > 0:
+        # The ink is laid first and the mask cut out of it.
+        xs.coatings.append(fd.Conformal(h, mt + st, a["silk_er"], a.get("silk_tand", 0.02),
+                                        over=over + st, gap=None if gap is None else gap + st,
+                                        kind="silkscreen"))
+    if mt > 0:
+        xs.coatings.append(fd.Conformal(h, mt, a["mask_er"], a["mask_tand"], over=over, gap=gap))
+    return xs
+
+
+def _solve_fd(xs: fd.CrossSection, res: tuple[float, float] = (40.0, 80.0)):
+    """The finite-difference check: two grids, the second twice as fine
+    everywhere, extrapolated to zero cell size.
 
     The error is set by the field singularity at the conductor edges. At
     the knife edge of a zero-thickness strip the capacitance error falls
     as h; at the 90 degree corner of a real trace as h^(4/3). Both
-    orders were measured (tests/toolkit/test_fdsolver.py); extrapolating
-    with them brings a 0.5 % grid error under 0.05 %.
+    orders were measured (tests/toolkit/test_fdsolver.py).
     """
-    xs = build(f)
-    res = (30.0, 60.0) if fast else (40.0, 80.0)
     s1 = fd.solve(xs, res[0])
     s2 = fd.solve(xs, res[1])
     thin = any(m.net >= 0 and m.y1 - m.y0 <= 0 for m in xs.metals)
@@ -121,36 +190,58 @@ def _solve(build: Callable[[float], fd.CrossSection], f: float, materials, fast=
     return s2
 
 
-def _rs(a) -> float:
-    f = a["frequency"]
-    if f <= 0:
-        return 0.0
-    k = tline.rough_factor(f, a["roughness"], rq=a.get("rq") or 0.0,
-                           radius=a.get("huray_radius") or 0.5e-6,
-                           sr=a.get("huray_sr") or 0.0)
-    return tline.surface_resistance(f) * k
+def _solve(build: Callable[[float], fd.CrossSection], f: float, materials, engine="bem"):
+    """Solve the section ``build`` gives, with the boundary-element solver.
+
+    Two floating lines with no reference copper at all have no even mode
+    to speak of, so that one case stays with the grid solver, whose
+    distant box serves as the reference.
+    """
+    xs = build(f)
+    referenced = (xs.ground_bottom is not None or xs.ground_top is not None
+                  or any(m.net < 0 for m in xs.metals))
+    if engine == "fd" or not referenced:
+        return _solve_fd(xs)
+    try:
+        return bem.solve(xs)
+    except bem.TooManyPanels:
+        return _solve_fd(xs)           # foil far thinner than it is wide
+
+
+def _moved(er: float, tand: float, fs: float, f: float) -> tuple[float, float]:
+    return tline.djordjevic_sarkar(er, tand, fs, f)
 
 
 def at_frequency(a: dict[str, Any]) -> dict[str, Any]:
-    """Move Er and tan d from the data-sheet frequency to the analysis one.
+    """Move every Er and tan d from the data-sheet frequency to the analysis one.
 
     A laminate's Er falls and its tan d changes with frequency; holding
     the data-sheet figures fixed everywhere is the commonest silent error
     in impedance work. The causal Djordjevic-Sarkar model carries them.
     """
+    b = dict(a)
+    b.setdefault("silk_tand", 0.02)
     f, fs = a.get("frequency") or 0.0, a.get("f_spec") or 0.0
     if f <= 0 or fs <= 0 or abs(f - fs) / fs < 1e-9:
-        return a
-    b = dict(a)
-    b["er"], b["tand"] = tline.djordjevic_sarkar(a["er"], a["tand"], fs, f)
-    if b.get("er2"):
-        b["er2"], _ = tline.djordjevic_sarkar(a["er2"], a["tand"], fs, f)
+        return b
+    b["er"], b["tand"] = _moved(a["er"], a["tand"], fs, f)
+    for k in ("er2", "er_res"):
+        if b.get(k):
+            b[k], _ = _moved(a[k], a["tand"], fs, f)
+    for k in ("mask", "silk"):
+        if b.get(k + "_er"):
+            b[k + "_er"], b[k + "_tand"] = _moved(b[k + "_er"], b[k + "_tand"], fs, f)
     b["er_spec"] = a["er"]
     return b
 
 
-def _mode_figures(sol, v, a, w_eff_t):
-    """Z, Er_eff, delay, L, C, and loss for one drive pattern."""
+def _mode_figures(sol, v, a):
+    """Z, Er_eff, delay, L, C, and loss for one drive pattern.
+
+    ``z`` is the lossless figure sqrt(L/C) with the external inductance,
+    which is what fabs and most calculators quote. ``z_ac`` is the full
+    sqrt((R + jwL) / (G + jwC)) with the copper's internal inductance.
+    """
     v = np.asarray(v, dtype=float)
     n = float(v @ v)
     c = float(v @ sol.C @ v) / n
@@ -160,25 +251,38 @@ def _mode_figures(sol, v, a, w_eff_t):
     ee = c / c0
     f = a["frequency"]
     w = 2 * math.pi * f
-    ad = 0.5 * w * g * z
-    ac = 0.0
-    if f > 0 and w_eff_t > 0:
-        rs = _rs(a)
-        ac2 = fd.conductor_loss_np_per_m(sol, v, z, rs)
-        ac1 = fd.conductor_loss_np_per_m(sol.coarse, v, z, rs)
+    out = {"z": z, "ee": ee, "c": c, "l": z * z * c, "delay": math.sqrt(ee) / fd.C0,
+           "ad": 0.5 * w * g * z, "ac": 0.0, "r": 0.0, "z_ac": complex(z)}
+    if f <= 0:
+        return out
+    j2 = getattr(sol, "j2", None)
+    if j2:
+        zs = bem.series_impedance(sol, v, surface.faces(f, a, a["t"], _finish(a)))
+    elif isinstance(sol, fd.Solution) and a["t"] > 0:
+        # The grid solver has no faces: one surface impedance for all.
+        zf = surface.faces(f, a, a["t"])["bottom"]
+        ac2 = fd.conductor_loss_np_per_m(sol, v, z, zf.real)
+        ac1 = fd.conductor_loss_np_per_m(sol.coarse, v, z, zf.real)
         # The surface current at a square corner goes as r^-1/3, so the
-        # discrete loss integral converges as h^(1/3). Extrapolate with
-        # that exponent (measured: within 1 % of Pozar/Wheeler stripline
-        # loss, against 5-7 % for the finer grid alone).
+        # discrete loss integral converges as h^(1/3).
         ac = ac2 + (ac2 - ac1) / (2.0 ** (1.0 / 3.0) - 1.0)
-    return {"z": z, "ee": ee, "c": c, "l": z * z * c,
-            "delay": math.sqrt(ee) / fd.C0, "ad": ad, "ac": ac}
+        zs = 2.0 * z * ac * zf / zf.real
+    else:
+        return out                       # a zero-thickness strip has no defined loss
+    out["r"] = zs.real
+    out["ac"] = zs.real / (2.0 * z)
+    out["z_ac"] = complex(np.sqrt((zs + 1j * w * out["l"]) / (w * g + 1j * w * c)))
+    return out
 
 
 def _report_line(r: Result, m: dict, prefix: str = "", label: str = "",
                  primary_z: bool = True) -> None:
     r.add(prefix + "z0", label or "Characteristic impedance Z0", m["z"], "resistance",
           primary=primary_z)
+    if m.get("r"):
+        r.add(prefix + "z0_ac", "Z0 with skin effect and loss at f", m["z_ac"].real, "resistance",
+              note="what a frequency-domain measurement sees; Z0 above is the lossless "
+                   "figure fabs quote")
     r.add(prefix + "er_eff", "Effective Er", m["ee"], "ratio")
     r.add(prefix + "delay_per_in", "Propagation delay", m["delay"] * INCH, "time",
           note="per inch")
@@ -186,6 +290,8 @@ def _report_line(r: Result, m: dict, prefix: str = "", label: str = "",
     r.add(prefix + "c_per_in", "Capacitance per inch", m["c"] * INCH, "capacitance")
     r.add(prefix + "l_per_in", "Inductance per inch", m["l"] * INCH, "inductance")
     if m.get("ac") is not None:
+        if m.get("r"):
+            r.add(prefix + "r_ac", "AC resistance", m["r"] * INCH, "resistance", note="per inch")
         r.add(prefix + "loss_conductor", "Conductor loss", m["ac"] * NP_TO_DB * INCH,
               "db", note="dB per inch")
         r.add(prefix + "loss_dielectric", "Dielectric loss", m["ad"] * NP_TO_DB * INCH,
@@ -194,16 +300,34 @@ def _report_line(r: Result, m: dict, prefix: str = "", label: str = "",
               "db", note="dB per inch")
 
 
+def _surface_notes(r: Result, a: dict[str, Any]) -> None:
+    f, t = a.get("frequency") or 0.0, a.get("t") or 0.0
+    if (a.get("finish") or "none") != "none" and a.get("mask_t", 0.0) > 0:
+        r.warnings.append("The surface finish is left out: this trace is under solder mask, and "
+                          "the finish is plated only on copper the mask leaves bare. Set the "
+                          "mask to 0 for a mask opening over the line.")
+    if f > 0 and t <= 0:
+        r.warnings.append("No conductor loss for zero-thickness copper; give the thickness.")
+    if f > 0 and t > 0 and tline.skin_depth(f) > t / 4:
+        r.warnings.append("The copper is less than 4 skin depths thick at this frequency; the "
+                          "conductor loss and the AC figures are approximate there.")
+
+
 def _solver_note(r: Result, sol) -> None:
     r.status = "solver"
-    r.accuracy = ("Field solver: Z0 within 0.1 % of the exact conformal-mapping "
-                  "results (Cohn stripline and coupled stripline) and within "
-                  "0.3 % of Hammerstad-Jensen microstrip in the tests; the "
-                  f"extrapolation to zero cell size moved C by {sol.extrapolation * 100:.2f} %. "
-                  "Conductor loss within 2 % of Wheeler's stripline "
-                  "result for smooth copper; with roughness, the roughness "
-                  "parameters dominate the error.")
-    r.references = list(REFS_SOLVER)
+    if isinstance(sol, bem.BemSolution):
+        r.accuracy = ("Boundary-element field solver: Z0 within 0.02 % of the exact "
+                      "conformal-mapping results (Cohn stripline and coupled stripline); the "
+                      f"extrapolation moved C by {sol.extrapolation * 100:.2f} %. AC resistance "
+                      "within 3 % of a full eddy-current solve above 100 MHz. On a real board "
+                      "the Er, the etch and the pressed thickness you type in dominate.")
+    else:
+        r.accuracy = ("Finite-difference field solver, within 0.4 % of exact results; the "
+                      f"extrapolation to zero cell size moved C by {sol.extrapolation * 100:.2f} %.")
+        r.references[:0] = ["2D quasi-static finite-difference solver (this project), "
+                            "Richardson-extrapolated over two grids", REFS_SOLVER[1]]
+    if not r.references:
+        r.references = list(REFS_SOLVER)
     r.extra["solver_nodes"] = sol.nodes
     r.extra["section"] = _section(sol.xs)
 
@@ -217,7 +341,11 @@ def _section(xs: fd.CrossSection) -> dict[str, Any]:
                        "y0": m.y0, "y1": m.y1, "net": m.net})
     return {"metals": metals,
             "dielectrics": [{"y0": d.y0, "y1": d.y1, "er": d.er} for d in xs.dielectrics],
-            "coatings": [{"y": c.surface_y, "t": c.thickness, "er": c.er} for c in xs.coatings],
+            "coatings": [{"y": c.surface_y, "t": c.thickness, "er": c.er, "kind": c.kind,
+                          "over": c.over_metal,
+                          "gaps": [{"x0": g0, "x1": g1, "t": gt}
+                                   for g0, g1, gt in fd.coating_gaps(xs, c)]}
+                         for c in xs.coatings],
             "ground_bottom": xs.ground_bottom, "ground_top": xs.ground_top}
 
 
@@ -243,13 +371,14 @@ def _single(a: dict[str, Any], build, closed: Callable[[], tuple[float, float]] 
         r.accuracy = "See the model's stated range; use the field solver for real stackups."
         return r
     sol = _solve(build, a["frequency"], None)
-    m = _mode_figures(sol, [1.0], a, a["t"])
+    m = _mode_figures(sol, [1.0], a)
     f = a["frequency"]
     if ms_dispersion and f > 0:
         w, h, er_ = ms_dispersion
         eef = tline.microstrip_dispersion(m["ee"], er_, w, h, f)
         m["z_static"] = m["z"]
         m["z"] = tline.dispersive_z(m["z"], m["ee"], eef)
+        m["z_ac"] *= m["z"] / m["z_static"]
         m["ee"] = eef
         m["delay"] = math.sqrt(eef) / fd.C0
     _report_line(r, m)
@@ -257,6 +386,10 @@ def _single(a: dict[str, Any], build, closed: Callable[[], tuple[float, float]] 
         r.add("z0_static", "Z0 at DC (quasi-static)", m["z_static"], "resistance")
     r.model = "Field solver" + (" + Kirschning-Jansen dispersion" if ms_dispersion else "")
     _solver_note(r, sol)
+    _surface_notes(r, a)
+    if a["method"] == "verify":
+        m2 = _mode_figures(_solve(build, f, None, engine="fd"), [1.0], a)
+        r.check("Z0", m.get("z_static", m["z"]), m2["z"], "Finite-difference solver (independent)")
     if ms_dispersion:
         r.references.append("Kirschning, Jansen, Electronics Letters 18(6), 1982")
     if closed is not None:
@@ -288,12 +421,9 @@ def microstrip(a):
     er, tand = a["er"], a["tand"]
 
     def build(_f):
-        xs = fd.CrossSection(metals=[_metal(0.0, w, h, t, a["etch"], 0)],
-                             dielectrics=[fd.Dielectric(0.0, h, er, tand)],
-                             ground_bottom=0.0)
-        if a["mask_t"] > 0:
-            xs.coatings.append(fd.Conformal(h, a["mask_t"], a["mask_er"], 0.02))
-        return xs
+        return _coat(fd.CrossSection(metals=[_metal(0.0, w, h, t, a["etch"], 0, _grow(a))],
+                                     dielectrics=[fd.Dielectric(0.0, h, er, tand)],
+                                     ground_bottom=0.0), a, h)
     r = _single(a, build, lambda: tline.microstrip_hj(w, h, t, er),
                 "Hammerstad-Jensen 1980" + (" (no solder mask)" if a["mask_t"] > 0 else ""),
                 ms_dispersion=(w, h, er))
@@ -341,6 +471,9 @@ def embedded_microstrip(a):
      _copper(), _etch(),
      Input("er2", "Er above the trace (0 = same)", "ratio", 0.0, min=0.0, max=50.0,
            help="Prepreg and core often differ; 0 uses the same Er both sides."),
+     Input("er_res", "Er beside the trace (0 = as above it)", "ratio", 0.0, min=0.0, max=50.0,
+           help="The resin pressed in at trace level, which carries no glass and has a "
+                "lower Er than the prepreg."),
      *_common_tail()],
     status="solver")
 def stripline(a):
@@ -351,9 +484,11 @@ def stripline(a):
 
     def build(_f):
         return fd.CrossSection(metals=[_metal(0.0, w, h1, t, a["etch"], 0)],
-                               dielectrics=[fd.Dielectric(0.0, h1 + t, er, tand),
+                               dielectrics=[fd.Dielectric(0.0, h1, er, tand),
+                                            fd.Dielectric(h1, h1 + t, a.get("er_res") or er2, tand),
                                             fd.Dielectric(h1 + t, b, er2, tand)],
                                ground_bottom=0.0, ground_top=b)
+    er_res = a.get("er_res") or er2
     sym = abs(h1 - h2) < 1e-12 and er2 == er
 
     def closed():
@@ -361,9 +496,13 @@ def stripline(a):
         z = (tline.stripline_wheeler(w, b, t, er_mix) if sym
              else tline.stripline_asym(w, h1, h2, t, er_mix))
         return z, er_mix
+    if er_res != er2:
+        name_note = " (without the resin at trace level)"
+    else:
+        name_note = ""
     name = ("Wheeler 1978" if t > 0 else "Cohn 1954 (exact)") if sym else \
         "Cohn parallel-line offset stripline"
-    return _single(a, build, closed, name)
+    return _single(a, build, closed, name + name_note)
 
 
 @calculator(
@@ -381,7 +520,7 @@ def dual_stripline(a):
     # adds to the spacing.
     t = a["t"]
     above = a["h_layer"] + t + a["h2"]
-    b = dict(a, h2=above, er2=0.0)
+    b = dict(a, h2=above, er2=0.0, er_res=0.0)
     r = stripline(b)
     r.model = "Dual stripline as offset stripline: " + r.model
     return r
@@ -406,15 +545,14 @@ def coplanar(a):
     gw = max(a["gw"], w)
 
     def build(_f):
-        ms = [_metal(0.0, w, h, t, a["etch"], 0),
-              _metal(-(w / 2 + g + gw / 2), gw, h, t, a["etch"], -1),
-              _metal(+(w / 2 + g + gw / 2), gw, h, t, a["etch"], -1)]
+        k = _grow(a)
+        ms = [_metal(0.0, w, h, t, a["etch"], 0, k),
+              _metal(-(w / 2 + g + gw / 2), gw, h, t, a["etch"], -1, k),
+              _metal(+(w / 2 + g + gw / 2), gw, h, t, a["etch"], -1, k)]
         xs = fd.CrossSection(metals=ms, dielectrics=[fd.Dielectric(0.0, h, er, tand)],
                              ground_bottom=0.0 if a["grounded"] else None,
                              feature=min(w, g, t if t > 0 else w))
-        if a["mask_t"] > 0:
-            xs.coatings.append(fd.Conformal(h, a["mask_t"], a["mask_er"], 0.02))
-        return xs
+        return _coat(xs, a, h)
     r = _single(a, build, lambda: tline.cpw(w, g, h, er, a["grounded"]),
                 "Conformal mapping, Simons 2001 (zero thickness, infinite grounds)")
     return r
@@ -423,11 +561,11 @@ def coplanar(a):
 # ------------------------------------------------------------ pairs
 
 
-def _pair_report(a, sol, r: Result) -> None:
+def _pair_report(a, sol, r: Result, build=None) -> None:
     sym = abs(sol.C[0, 0] - sol.C[1, 1]) / sol.C[0, 0] < 1e-3
-    odd = _mode_figures(sol, [1.0, -1.0], a, a.get("t", 0.0))
-    even = _mode_figures(sol, [1.0, 1.0], a, a.get("t", 0.0))
-    single = _mode_figures(sol, [1.0, 0.0], a, a.get("t", 0.0))
+    odd = _mode_figures(sol, [1.0, -1.0], a)
+    even = _mode_figures(sol, [1.0, 1.0], a)
+    single = _mode_figures(sol, [1.0, 0.0], a)
     if sym:
         zdiff, zcomm = 2.0 * odd["z"], even["z"] / 2.0
     else:
@@ -437,6 +575,10 @@ def _pair_report(a, sol, r: Result) -> None:
         zdiff = float(Zc[0, 0] + Zc[1, 1] - 2 * Zc[0, 1])
         zcomm = float(Zc[0, 0] + Zc[1, 1] + 2 * Zc[0, 1]) / 4.0
     r.add("zdiff", "Differential impedance Zdiff", zdiff, "resistance", primary=True)
+    if odd["r"]:
+        r.add("zdiff_ac", "Zdiff with skin effect and loss at f", 2.0 * odd["z_ac"].real,
+              "resistance", note="what a frequency-domain measurement sees; Zdiff above is the "
+                                 "lossless figure fabs quote")
     r.add("zodd", "Odd-mode impedance", odd["z"], "resistance")
     r.add("zeven", "Even-mode impedance", even["z"], "resistance")
     r.add("zcomm", "Common-mode impedance", zcomm, "resistance")
@@ -463,6 +605,11 @@ def _pair_report(a, sol, r: Result) -> None:
         "L_nH_per_in": (sol.L * INCH * 1e9).round(5).tolist(),
     }
     _solver_note(r, sol)
+    _surface_notes(r, a)
+    if a.get("method") == "verify" and build is not None and isinstance(sol, bem.BemSolution):
+        s2 = _solve(build, f, None, engine="fd")
+        r.check("Zdiff", 2.0 * odd["z"], 2.0 * _mode_figures(s2, [1.0, -1.0], a)["z"],
+                "Finite-difference solver (independent)")
 
 
 def _pair_inputs(extra_geo: list[Input], tail=True) -> list[Input]:
@@ -475,7 +622,7 @@ def _pair_inputs(extra_geo: list[Input], tail=True) -> list[Input]:
     "edge_coupled_microstrip", "Edge-coupled microstrip", "pairs",
     "Differential pair on an outer layer over a plane, with optional solder mask.",
     _pair_inputs([_geo("h", "Dielectric height to plane", 4.0, prefill="stackup.dielectric_height"),
-                  *_mask()]),
+                  *_mask(True)]),
     status="solver")
 def edge_coupled_microstrip(a):
     a = at_frequency(a)
@@ -483,15 +630,14 @@ def edge_coupled_microstrip(a):
     need(s > 0, "the gap must be greater than zero")
 
     def build(_f):
-        xs = fd.CrossSection(metals=[_metal(-(s + w) / 2, w, h, t, a["etch"], 0),
-                                     _metal(+(s + w) / 2, w, h, t, a["etch"], 1)],
+        k = _grow(a)
+        xs = fd.CrossSection(metals=[_metal(-(s + w) / 2, w, h, t, a["etch"], 0, k),
+                                     _metal(+(s + w) / 2, w, h, t, a["etch"], 1, k)],
                              dielectrics=[fd.Dielectric(0.0, h, er, tand)],
                              ground_bottom=0.0, feature=min(w, s, h))
-        if a["mask_t"] > 0:
-            xs.coatings.append(fd.Conformal(h, a["mask_t"], a["mask_er"], 0.02))
-        return xs
+        return _coat(xs, a, h)
     r = Result(model="Field solver, edge-coupled microstrip (quasi-static)")
-    _pair_report(a, _solve(build, a["frequency"], None), r)
+    _pair_report(a, _solve(build, a["frequency"], None), r, build)
     return r
 
 
@@ -511,7 +657,7 @@ def edge_coupled_embedded(a):
                                dielectrics=[fd.Dielectric(0.0, h + a["cover"], er, tand)],
                                ground_bottom=0.0, feature=min(w, s, h))
     r = Result(model="Field solver, embedded edge-coupled microstrip")
-    _pair_report(a, _solve(build, a["frequency"], None), r)
+    _pair_report(a, _solve(build, a["frequency"], None), r, build)
     return r
 
 
@@ -520,7 +666,11 @@ def edge_coupled_embedded(a):
     "Differential pair on an inner layer between two planes, centred or offset.",
     _pair_inputs([_geo("h1", "Height: plane below to traces", 5.0, prefill="stackup.h_below"),
                   _geo("h2", "Height: trace top to plane above", 5.0, prefill="stackup.h_above"),
-                  Input("er2", "Er above the traces (0 = same)", "ratio", 0.0, min=0.0)]),
+                  Input("er2", "Er above the traces (0 = same)", "ratio", 0.0, min=0.0),
+                  Input("er_res", "Er between the traces (0 = as above them)", "ratio", 0.0,
+                        min=0.0, max=50.0,
+                        help="The resin pressed in at trace level, which carries no glass and "
+                             "has a lower Er than the prepreg.")]),
     status="solver")
 def edge_coupled_stripline(a):
     a = at_frequency(a)
@@ -531,12 +681,13 @@ def edge_coupled_stripline(a):
     def build(_f):
         return fd.CrossSection(metals=[_metal(-(s + w) / 2, w, h1, t, a["etch"], 0),
                                        _metal(+(s + w) / 2, w, h1, t, a["etch"], 1)],
-                               dielectrics=[fd.Dielectric(0.0, h1 + t, er, tand),
+                               dielectrics=[fd.Dielectric(0.0, h1, er, tand),
+                                            fd.Dielectric(h1, h1 + t, a.get("er_res") or er2, tand),
                                             fd.Dielectric(h1 + t, b, er2, tand)],
                                ground_bottom=0.0, ground_top=b, feature=min(w, s, h1, h2))
     r = Result(model="Field solver, edge-coupled stripline")
     sol = _solve(build, a["frequency"], None)
-    _pair_report(a, sol, r)
+    _pair_report(a, sol, r, build)
     if abs(h1 - h2) < 1e-12 and t == 0 and er2 == er:
         ze, zo = tline.coupled_stripline_cohn(w, s, b, er)
         r.check("Zdiff", r.value("zdiff"), 2 * zo, "Cohn 1955 (exact, zero thickness)")
@@ -573,7 +724,7 @@ def broadside_coupled_stripline(a):
             feature=min(w, s, t if t > 0 else s))
     r = Result(model="Field solver, broadside-coupled "
                + ("shielded stripline" if a["shielded"] else "lines, no planes"))
-    _pair_report(a, _solve(build, a["frequency"], None), r)
+    _pair_report(a, _solve(build, a["frequency"], None), r, build)
     return r
 
 
@@ -583,7 +734,7 @@ def broadside_coupled_stripline(a):
     _pair_inputs([_geo("g", "Gap to side ground", 6.0),
                   _geo("h", "Dielectric height", 8.0, prefill="stackup.dielectric_height"),
                   _geo("gw", "Side ground width", 40.0),
-                  Input("grounded", "Plane below", "bool", True), *_mask()]),
+                  Input("grounded", "Plane below", "bool", True), *_mask(True)]),
     status="solver")
 def coplanar_diff(a):
     a = at_frequency(a)
@@ -592,18 +743,17 @@ def coplanar_diff(a):
     xo = s / 2 + w + g + gw / 2
 
     def build(_f):
-        ms = [_metal(-(s + w) / 2, w, h, t, a["etch"], 0),
-              _metal(+(s + w) / 2, w, h, t, a["etch"], 1),
-              _metal(-xo, gw, h, t, a["etch"], -1),
-              _metal(+xo, gw, h, t, a["etch"], -1)]
+        k = _grow(a)
+        ms = [_metal(-(s + w) / 2, w, h, t, a["etch"], 0, k),
+              _metal(+(s + w) / 2, w, h, t, a["etch"], 1, k),
+              _metal(-xo, gw, h, t, a["etch"], -1, k),
+              _metal(+xo, gw, h, t, a["etch"], -1, k)]
         xs = fd.CrossSection(metals=ms, dielectrics=[fd.Dielectric(0.0, h, er, tand)],
                              ground_bottom=0.0 if a["grounded"] else None,
                              feature=min(w, s, g, h))
-        if a["mask_t"] > 0:
-            xs.coatings.append(fd.Conformal(h, a["mask_t"], a["mask_er"], 0.02))
-        return xs
+        return _coat(xs, a, h)
     r = Result(model="Field solver, coplanar differential pair")
-    _pair_report(a, _solve(build, a["frequency"], None), r)
+    _pair_report(a, _solve(build, a["frequency"], None), r, build)
     return r
 
 

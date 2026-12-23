@@ -419,15 +419,16 @@ table.grid.usage td:not(:first-child), table.grid.usage th:not(:first-child) { t
 .tkmeth dl { display:grid; grid-template-columns:max-content 1fr; gap:6px var(--s4); margin:0; padding:0 16px 14px; font-size:12px; }
 .tkmeth dt { color:var(--ink3); } .tkmeth dd { margin:0; color:var(--ink2); }
 /* The drawings. */
-.tkd { --cuA:#F0B27A; --cuB:#C9773A; --cuC:#8E4C1E; --cuE:#6E3A16; --lam:#E4E3CF; --lam2:#D8DCC4; --hatch:#A9AE8E; --sm:#2E7A4F;
+.tkd { --cuA:#F0B27A; --cuB:#C9773A; --cuC:#8E4C1E; --cuE:#6E3A16; --lam:#E4E3CF; --lam2:#D8DCC4; --hatch:#A9AE8E; --sm:#2E7A4F; --sk:#DDD8BC;
   --dim:#3C4A55; font-family:var(--f); }
-:root[data-theme="dark"] .tkd { --cuA:#F4BE8A; --cuB:#D0814A; --cuC:#9A5426; --cuE:#5E3013; --lam:#2C3328; --lam2:#333B2D; --hatch:#4A5440; --sm:#3E9A66; --dim:#B9C3CB; }
+:root[data-theme="dark"] .tkd { --cuA:#F4BE8A; --cuB:#D0814A; --cuC:#9A5426; --cuE:#5E3013; --lam:#2C3328; --lam2:#333B2D; --hatch:#4A5440; --sm:#3E9A66; --sk:#E9E6D6; --dim:#B9C3CB; }
 .tkd text { font-family:var(--f); fill:var(--ink2); font-size:11px; }
 .tkd .lbl { fill:var(--ink2); font-size:11.5px; }
 .tkd .lbl tspan.m { font-family:var(--mono); fill:var(--ink); font-size:11px; }
 .tkd .cu { stroke:var(--cuE); stroke-width:.8; }
 .tkd .lam { fill:var(--lam); } .tkd .lam.b { fill:var(--lam2); }
 .tkd .sm { fill:var(--sm); opacity:.78; }
+.tkd .sk { fill:var(--sk); opacity:.92; }
 .tkd .air { fill:none; }
 .tkd .ld { stroke:var(--ink3); stroke-width:.8; fill:none; }
 .tkd .ldot { fill:var(--ink3); }
@@ -2495,12 +2496,14 @@ function tkFigKeys(c) {
    fold away, with the choice they hold shown when folded. */
 const TK_GRP_OF = {solve_for: "cfg", structure: "cfg", kind: "cfg", shape: "cfg", path: "cfg", fraction: "cfg", layer: "cfg",
   fill: "cfg", grounded: "cfg", shielded: "cfg", collapsing: "cfg", solder_mask_defined: "cfg", environment: "cfg",
-  er: "mat", er2: "mat", tand: "mat", f_spec: "mat", mask_er: "mat", er_eff: "mat",
-  roughness: "rough", rq: "rough", huray_radius: "rough", huray_sr: "rough",
+  er: "mat", er2: "mat", tand: "mat", f_spec: "mat", er_res: "mat", er_eff: "mat",
+  mask_t: "coat", mask_over: "coat", mask_gap: "coat", mask_er: "coat", mask_tand: "coat", silk_t: "coat", silk_er: "coat",
+  finish: "coat", nickel_t: "coat", nickel_rho: "coat", nickel_magnetic: "coat",
+  roughness: "rough", rq: "rough", huray_radius: "rough", huray_sr: "rough", rz: "rough", rough_rf: "rough", rough_faces: "rough",
   laminate: "board", k_xy: "board", k_z: "board", planes: "board", plane_distance: "board", plane_copper: "board",
   board_width: "board", board_length: "board", orientation: "board", airflow: "board", ambient: "board", mask: "board",
   board_thickness: "board", method: "solver"};
-const TK_GRP_ORDER = ["cfg", "geo", "mat", "op", "rough", "board", "solver"];
+const TK_GRP_ORDER = ["cfg", "geo", "mat", "coat", "op", "rough", "board", "solver"];
 const TK_FOLD = ["rough", "board"];
 function tkGroupOf(i) { return TK_GRP_OF[i.key] || (i.kind === "length" ? "geo" : "op"); }
 function tkField(c, i) {
@@ -2524,7 +2527,7 @@ function tkForm() {
   const shown = c.inputs.filter(i => tkShown(c, i)), by = {};
   for (const i of shown) (by[tkGroupOf(i)] = by[tkGroupOf(i)] || []).push(i);
   const keys = TK_GRP_ORDER.filter(k => by[k]), one = keys.length < 2;
-  const name = k => T({cfg: "Configuration", geo: "Geometry", mat: "Material", op: "Operating point", rough: "Copper roughness", board: "Board and surroundings", solver: "Solver"}[k]);
+  const name = k => T({cfg: "Configuration", geo: "Geometry", mat: "Material", coat: "Mask, silkscreen and finish", op: "Operating point", rough: "Copper roughness", board: "Board and surroundings", solver: "Solver"}[k]);
   return `<form class="tkform" autocomplete="off">${keys.map(k => {
     const rows = by[k].map(i => tkField(c, i)).join("");
     if (one) return `<div class="tkgrp">${rows}</div>`;
@@ -2634,7 +2637,7 @@ function tkSection(sec, c) {
   const yb = gb != null ? gb : Math.min(...D.map(d => d.y0));
   const dTop = Math.max(...D.map(d => d.y1));
   let ytop = Math.max(dTop, ...M.map(m => m.y1));
-  for (const k of coats) ytop = Math.max(ytop, k.y + k.t, ...M.filter(m => Math.abs(m.y0 - k.y) < tol).map(m => m.y1 + k.t));
+  for (const k of coats) ytop = Math.max(ytop, k.y + k.t, ...M.filter(m => Math.abs(m.y0 - k.y) < tol).map(m => m.y1 + (k.over == null ? k.t : k.over)));
   if (gt != null) ytop = gt;
   const Hs = (ytop - yb) || 1e-4;
   const sx0 = Math.min(...sig.map(m => m.x0)), sx1 = Math.max(...sig.map(m => m.x1)), sw = sx1 - sx0;
@@ -2653,15 +2656,18 @@ function tkSection(sec, c) {
   });
   if (gb != null) { lay += tkCu(X(xa), yBot, X(xb), yBot + plane); call.push({y: yBot + plane / 2, t: T("Reference plane")}); }
   if (gt != null) { lay += tkCu(X(xa), Y(gt) - plane, X(xb), Y(gt)); call.push({y: Y(gt) - plane / 2, t: T("Reference plane")}); }
-  // Solder mask follows the copper it covers.
+  // Solder mask and silkscreen follow the copper they cover: their own
+  // thickness on the laminate, over the copper and between the traces.
   for (const k of coats) {
-    const tp = Math.max(k.t * ky, 3), tx = Math.max(k.t * kx, 3);
-    lay += `<rect class="sm" x="${tkF(X(xa))}" y="${tkF(Y(k.y) - tp)}" width="${tkF(X(xb) - X(xa))}" height="${tkF(tp)}"/>`;
+    const over = k.over == null ? k.t : k.over, silk = k.kind === "silkscreen", cls = silk ? "sk" : "sm", least = silk ? 6 : 3;
+    const tp = Math.max(k.t * ky, least), tc = Math.max(over * ky, least), tx = Math.max(over * kx, least);
+    lay += `<rect class="${cls}" x="${tkF(X(xa))}" y="${tkF(Y(k.y) - tp)}" width="${tkF(X(xb) - X(xa))}" height="${tkF(tp)}"/>`;
+    for (const g of k.gaps || []) { const tg = Math.max(g.t * ky, least); lay += `<rect class="${cls}" x="${tkF(X(g.x0))}" y="${tkF(Y(k.y) - tg)}" width="${tkF(X(g.x1) - X(g.x0))}" height="${tkF(tg)}"/>`; }
     for (const m of M.filter(m => Math.abs(m.y0 - k.y) < tol)) {
-      const yb0 = Y(m.y0), yt0 = Math.min(Y(m.y1), yb0 - 5) - tp;
-      lay += `<polygon class="sm" points="${tkF(X(m.x0) - tx)},${tkF(yb0)} ${tkF(X(m.x1) + tx)},${tkF(yb0)} ${tkF(X(m.xt1) + tx)},${tkF(yt0)} ${tkF(X(m.xt0) - tx)},${tkF(yt0)}"/>`;
+      const yb0 = Y(m.y0), yt0 = Math.min(Y(m.y1), yb0 - 5) - tc;
+      lay += `<polygon class="${cls}" points="${tkF(X(m.x0) - tx)},${tkF(yb0)} ${tkF(X(m.x1) + tx)},${tkF(yb0)} ${tkF(X(m.xt1) + tx)},${tkF(yt0)} ${tkF(X(m.xt0) - tx)},${tkF(yt0)}"/>`;
     }
-    call.push({y: Y(k.y) - tp / 2, t: T("Solder mask"), m: tkEr(k.er)});
+    call.push({y: Y(k.y) - (silk ? tp - 2 : tp / 2), t: silk ? T("Silkscreen") : T("Solder mask"), m: tkEr(k.er)});
   }
   if (ghost && isFinite(ghost.y0)) {
     const g0 = Y(ghost.y0), g1 = Math.min(Y(ghost.y0 + ghost.t), g0 - 5);

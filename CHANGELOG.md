@@ -14,6 +14,22 @@ maturity classification for every tool.
 
 ## [Unreleased]
 
+### Changed
+
+- **Impedance is solved with a boundary-element field solver**, in the
+  calculators and in every layout tool that sizes a trace: the router's
+  brief, the routing review, the impedance and synthesized width rules,
+  the fab stackup library and `pcb_calc_impedance` /
+  `pcb_calc_trace_width_for_impedance`, which were IPC-2141 closed forms
+  good to about 10 %. It agrees with the exact stripline solutions
+  within 0.02 %. Solder mask has its own thickness beside, over and
+  between the traces, and silkscreen, surface finish (ENIG and others,
+  with magnetic nickel), foil roughness by Rz and the resin beside an
+  inner trace are inputs. Widths from these tools change: an outer
+  layer now counts 0.6 mil of solder mask unless told otherwise. A
+  second solver can check any result (*Engine*). See
+  `docs/PCB_TOOLKIT.md`.
+
 ### Removed
 
 - `altium365_create_draft_item`, which drove Altium's Explorer panel and

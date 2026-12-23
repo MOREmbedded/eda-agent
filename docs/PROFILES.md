@@ -334,8 +334,8 @@ in the profile's `fab_profiles/` (or carries the profile inline);
 `net_classes` and `options` feed the same synthesis `design_synthesize_rules`
 uses. The rules themselves are derived on every call, because
 `design/rule_synthesis.py` asserts that each number it emits traces to a
-fab-profile field or a verified calculator (IPC-2221 width, IPC-2141
-impedance). A rule stored here could only drift away from the calculator
+fab-profile field or a verified calculator (IPC-2221 width,
+field-solver impedance). A rule stored here could only drift away from the calculator
 that justified it.
 
 **Apply is idempotent, and never deletes.** A rule already on the board is

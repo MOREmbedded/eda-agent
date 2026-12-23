@@ -1081,6 +1081,8 @@
  "Point at an input to find its dimension": "입력을 가리키면 해당 치수가 표시됩니다",
  "Port": "포트",
  "Reference plane": "기준 플레인",
+ "Mask, silkscreen and finish": "마스크, 실크스크린, 표면 처리",
+ "Silkscreen": "실크스크린",
  "Solder mask": "솔더 마스크",
  "Solver": "솔버",
  "Top view": "평면도",

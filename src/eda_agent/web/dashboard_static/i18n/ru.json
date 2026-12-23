@@ -1081,6 +1081,8 @@
  "Point at an input to find its dimension": "Наведите на поле, чтобы найти его размер",
  "Port": "Порт",
  "Reference plane": "Опорный полигон",
+ "Mask, silkscreen and finish": "Маска, шелкография и покрытие",
+ "Silkscreen": "Шелкография",
  "Solder mask": "Паяльная маска",
  "Solver": "Решатель",
  "Top view": "Вид сверху",

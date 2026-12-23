@@ -86,7 +86,7 @@ def test_thick_stripline_matches_wheeler():
 def test_coplanar_in_air_matches_the_exact_conformal_map():
     # With no substrate the conformal map is exact: Z0 = (eta0/4) K(k')/K(k).
     r = impedance.coplanar(impedance.coplanar.__wrapped_parse__(
-        {"t": "0 mil", "grounded": False, "frequency": 0, "gw": 600, "er": 1.0}))
+        {"t": "0 mil", "grounded": False, "frequency": 0, "gw": 600, "er": 1.0, "tand": 0}))
     k0 = 10.0 / 22.0
     assert r.value("z0") == pytest.approx(tline.ETA0 / 4 / tline.k_ratio(k0), rel=0.002)
     assert r.value("er_eff") == pytest.approx(1.0, abs=1e-9)
@@ -204,9 +204,11 @@ def test_a_mesh_that_cannot_be_built_is_refused_not_marched_forever():
 
 def test_a_grid_too_large_to_solve_is_refused_with_its_size(monkeypatch):
     from eda_agent.engineering import toolkit
-    assert toolkit.run("microstrip", {})["ok"]
+    # Two lines with no plane are the one structure the grid still solves alone.
+    lone = {"shielded": False}
+    assert toolkit.run("broadside_coupled_stripline", lone)["ok"]
     monkeypatch.setattr(fd, "MAX_NODES", 5000)
-    got = toolkit.run("microstrip", {})
+    got = toolkit.run("broadside_coupled_stripline", lone)
     assert not got["ok"] and "nodes" in got["reason"] and "5000" in got["reason"]
     # The widest and thinnest geometry stays far inside the real limit.
     monkeypatch.undo()

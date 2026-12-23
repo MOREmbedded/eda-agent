@@ -11,7 +11,7 @@ caller dispatches the returned dicts verbatim.
 
 Every synthesized number traces to either a profile field or one of the
 verified calculators (``trace_sizing`` IPC-2221 inverse, ``impedance_sizing``
-IPC-2141 inverse); an internal provenance assert enforces that no value can
+field-solver inverse); an internal provenance assert enforces that no value can
 reach the output any other way. Nothing here carries capability numbers --
 when an input needed for a rule is missing (no impedance target, no er on
 the stackup), the rule is skipped with a note rather than guessed.
@@ -191,7 +191,7 @@ def synthesize_rules(
             f"+{sized.delta_t_c} degC via IPC-2221 inverse -> "
             f"{sized.recommended_width_mils} mil (rule {width} mil)")
 
-    # --- differential pair rules from the IPC-2141 impedance inverse ------
+    # --- differential pair rules from the impedance inverse ------
     if "differential" in classes_present:
         diff = _diff_rules(
             prof, stk, opts, copper_oz, min_track, min_gap, rec,
@@ -306,7 +306,7 @@ def _diff_rules(prof, stk, opts, copper_oz, min_track, min_gap, rec,
     ]
     notes.append(
         f"differential: {target} ohm {geometry} on h={span.height_mils} mil "
-        f"er={span.er} at gap {spacing} mil via IPC-2141 inverse -> "
+        f"er={span.er} at gap {spacing} mil via the field solver -> "
         f"{round(sized.width_mils, 2)} mil (rule {width} mil, "
         f"SE Z0 {round(sized.single_ended_z0_ohms, 1)} ohm)")
     return rules, notes

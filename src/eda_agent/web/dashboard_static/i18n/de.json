@@ -1081,6 +1081,8 @@
  "Point at an input to find its dimension": "Auf eine Eingabe zeigen, um ihr Maß zu finden",
  "Port": "Port",
  "Reference plane": "Bezugslage",
+ "Mask, silkscreen and finish": "Lötstopplack, Bestückungsdruck und Oberfläche",
+ "Silkscreen": "Bestückungsdruck",
  "Solder mask": "Lötstopplack",
  "Solver": "Löser",
  "Top view": "Draufsicht",

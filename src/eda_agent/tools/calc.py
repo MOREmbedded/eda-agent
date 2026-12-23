@@ -13,6 +13,7 @@ Offline family: ``{"ok": True, ...}`` / ``{"ok": False, "reason": ...}``.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from typing import Any, Optional
 
@@ -80,23 +81,15 @@ def register_calc_tools(mcp) -> None:
         dielectric_constant: float = 4.2,
         copper_oz: float = 1.0,
         spacing_mils: float = 0.0,
+        solder_mask_mils: float = 0.6,
     ) -> dict[str, Any]:
-        """Characteristic impedance of a PCB trace (IPC-2141 / Wadell).
+        """Impedance of a PCB trace, by field solver.
 
         The forward direction of ``pcb_calc_trace_width_for_impedance``:
         instead of "how wide for 50 ohms?", it answers "what impedance
-        does this width give?". Pure physics, no EDA tool involved.
-
-        Measured against a live editor: this existed only on the Altium
-        backend,
-        so KiCad and EasyEDA users could size a width for a target but
-        could not check an existing one. The signature and reply match
-        the Altium tool exactly, and both now compute through
-        design/impedance_sizing, so the two backends cannot answer
-        differently.
-
-        Accuracy is the usual closed-form +/-10 percent; a fab's field
-        solver refines it against the real stackup.
+        does this width give?". Pure physics, no EDA tool involved. The
+        Altium backend's tool has the same body, so the backends cannot
+        answer differently.
 
         Args:
             geometry: microstrip / microstrip_diff / stripline /
@@ -104,151 +97,44 @@ def register_calc_tools(mcp) -> None:
             width_mils: trace width.
             dielectric_height_mils: for microstrip the height above the
                 reference plane; for stripline the FULL thickness
-                between the two planes.
+                between the two planes, trace centred.
             dielectric_constant: er, 4.2 for common FR-4.
             copper_oz: copper weight; 1 oz is 1.378 mils finished.
             spacing_mils: edge-to-edge gap, required for the _diff
                 geometries.
+            solder_mask_mils: solder mask over a microstrip (er 3.5);
+                0 for bare copper.
 
         Returns:
             {ok, geometry, width_mils, dielectric_height_mils,
-             dielectric_constant, thickness_mils, z0_ohms,
-             propagation_delay_ps_per_inch}, plus spacing_mils and
+             dielectric_constant, thickness_mils, z0_ohms, er_eff,
+             propagation_delay_ps_per_inch, engine}, plus
+            solder_mask_mils for a microstrip, and spacing_mils and
             zdiff_ohms for a differential geometry.
         """
-        import math
-
-        from ..design.impedance_sizing import (
-            diff_coupling_factor, z0_microstrip, z0_stripline,
-        )
-        from ..units import OZ_TO_MILS
-
-        geometry = geometry.strip().lower()
-        valid = ("microstrip", "microstrip_diff",
-                 "stripline", "stripline_diff")
-        if geometry not in valid:
-            return {"ok": False,
-                    "reason": "geometry must be one of " + ", ".join(valid)}
-        if width_mils <= 0 or dielectric_height_mils <= 0:
-            return {"ok": False, "reason":
-                    "width_mils and dielectric_height_mils must be > 0"}
-        if dielectric_constant <= 0:
-            return {"ok": False, "reason": "dielectric_constant must be > 0"}
-        is_diff = geometry.endswith("_diff")
-        if is_diff and spacing_mils <= 0:
-            return {"ok": False, "reason":
-                    "spacing_mils must be > 0 for differential geometries"}
-
-        w = float(width_mils)
-        h = float(dielectric_height_mils)
-        er = float(dielectric_constant)
-        t = copper_oz * OZ_TO_MILS
-
-        if geometry.startswith("microstrip"):
-            z0 = z0_microstrip(w, h, er, copper_oz=copper_oz)
-            er_eff = (er + 1.0) / 2.0
-        else:
-            z0 = z0_stripline(w, h, er, copper_oz=copper_oz)
-            er_eff = er
-
-        # A NON-POSITIVE IMPEDANCE IS NOT AN ANSWER.
-        #
-        # Both closed forms are a logarithm of (reference spacing over
-        # conductor width), so once the trace is wide enough relative to
-        # the dielectric the argument passes 1 and the result goes
-        # through zero and negative. Measured: microstrip turns negative
-        # around w/h 7.4, and stripline reads 0.4 ohms at w/h 2.0 and
-        # negative at 4.0.
-        #
-        # The small positive value is the more dangerous of the two,
-        # because a negative impedance is visibly wrong and 0.4 ohms
-        # merely looks like a badly matched trace. Both are the formula
-        # being used outside its range, so both are refused rather than
-        # returned with a caveat nobody reads.
-        from ..design.impedance_sizing import impedance_validity
-        checked = impedance_validity(z0, w, h, er)
-        if not checked["usable"]:
-            return {
-                "ok": False,
-                "reason": checked["reason"],
-                "geometry": geometry,
-                "width_mils": w,
-                "dielectric_height_mils": h,
-                "width_to_height_ratio": checked["width_to_height_ratio"],
-            }
-
-        # c0 = 11.8 in/ns in vacuum, so tpd = sqrt(er_eff)*1000/11.8 ps/in
-        out: dict[str, Any] = {
-            "ok": True,
-            "geometry": geometry,
-            "width_mils": w,
-            "dielectric_height_mils": h,
-            "dielectric_constant": er,
-            "thickness_mils": round(t, 3),
-            "z0_ohms": round(z0, 1),
-            "propagation_delay_ps_per_inch": round(
-                math.sqrt(er_eff) * 1000.0 / 11.8, 2),
-        }
-        # IPC-2141 states these expressions over roughly 0.1 <= w/h <= 2
-        # and 1 <= er <= 15. Inside that band the usual +/-10 percent
-        # applies; outside it the error grows without warning, and the
-        # answer still arrives as a tidy number. Saying which side of the
-        # band a result came from is the difference between a figure to
-        # design against and one to check with a field solver.
-        out["width_to_height_ratio"] = checked["width_to_height_ratio"]
-        if checked["outside_validity_range"]:
-            out["outside_validity_range"] = True
-            out["accuracy_warning"] = checked["warning"]
-
-        if is_diff:
-            out["spacing_mils"] = float(spacing_mils)
-            out["zdiff_ohms"] = round(
-                2.0 * z0 * diff_coupling_factor(
-                    geometry, float(spacing_mils), h), 1)
-        return out
+        from ..design.impedance_sizing import impedance_reply
+        return await asyncio.to_thread(
+            impedance_reply, geometry, width_mils, dielectric_height_mils, dielectric_constant,
+            copper_oz, spacing_mils, solder_mask_mils)
 
     @mcp.tool()
     async def pcb_calc_trace_width_for_impedance(
             target_ohms: float, geometry: str, dielectric_height_mils: float,
             dielectric_constant: float = 4.2, copper_oz: float = 1.0,
-            spacing_mils: float = 0.0) -> dict[str, Any]:
+            spacing_mils: float = 0.0, solder_mask_mils: float = 0.6) -> dict[str, Any]:
         """Trace width (mils) to hit a target impedance for a geometry
-        (microstrip / stripline / their *_diff variants). Differential targets
-        need spacing_mils. Inverse of the IPC-2141 impedance formula."""
+        (microstrip / stripline / their *_diff variants), by field solver.
+        Differential targets need spacing_mils. solder_mask_mils is the mask
+        over a microstrip, 0 for bare copper. feasible is false when no
+        width reaches the target."""
         from ..design.impedance_sizing import trace_width_for_impedance
         try:
-            out = _ok(trace_width_for_impedance(
-                target_ohms, geometry, dielectric_height_mils,
+            return _ok(await asyncio.to_thread(
+                trace_width_for_impedance, target_ohms, geometry, dielectric_height_mils,
                 dielectric_constant=dielectric_constant, copper_oz=copper_oz,
-                spacing_mils=spacing_mils))
+                spacing_mils=spacing_mils, solder_mask_mils=solder_mask_mils))
         except Exception as e:
             return _fail(e)
-
-        # The SAME validity band the forward direction reports.
-        #
-        # Solving for width cannot produce a negative number, so this
-        # direction never looks wrong: asking for 1 ohm on a
-        # 5 mil dielectric answers 34.6 mils and calls it feasible. That
-        # is w/h near 7, far outside the range the closed form is stated
-        # over, and the forward tool flags exactly that geometry. Two
-        # halves of one formula must not disagree about whether an
-        # answer can be trusted.
-        width = out.get("width_mils")
-        height = float(dielectric_height_mils or 0)
-        if isinstance(width, (int, float)) and height > 0:
-            ratio = width / height
-            out["width_to_height_ratio"] = round(ratio, 3)
-            er = float(dielectric_constant)
-            if ratio > 2.0 or ratio < 0.1 or er < 1.0 or er > 15.0:
-                out["outside_validity_range"] = True
-                out["accuracy_warning"] = (
-                    f"the width solves to w/h {ratio:.2f} with er {er}. The "
-                    f"IPC-2141 closed form is stated for 0.1 to 2.0 and er "
-                    f"1 to 15, so this is an extrapolation rather than the "
-                    f"usual +/-10 percent. A target this far outside the "
-                    f"band usually means the stackup needs changing rather "
-                    f"than the trace.")
-        return out
 
     @mcp.tool()
     async def pcb_calc_termination(

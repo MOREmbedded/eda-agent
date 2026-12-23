@@ -6,6 +6,7 @@ Pure arithmetic over design/*: nothing here reaches the bridge. Registered
 from register_pcb_tools at the point they always held in its listing.
 """
 
+import asyncio
 import math
 from typing import Any, Optional
 
@@ -21,120 +22,36 @@ def _register_calculators(mcp):
         dielectric_constant: float = 4.2,
         copper_oz: float = 1.0,
         spacing_mils: float = 0.0,
+        solder_mask_mils: float = 0.6,
     ) -> dict[str, Any]:
-        """Characteristic impedance of a PCB trace (IPC-2141 microstrip and
-        stripline, Wadell coupling for pairs). Pure math, about +/-10%:
-        fine for choosing widths; the fab's field solver has the final
-        word. Read real heights and Er with pcb_get_layer_stackup first
-        rather than assuming FR-4.
+        """Impedance of a PCB trace, by field solver.
+
+        The 2D solver of the impedance calculators, with solder mask over
+        outer layers. Read real heights and Er with pcb_get_layer_stackup
+        first rather than assuming FR-4. For etch, roughness, surface
+        finish, offset stripline, coplanar or loss use pcb_calc_toolkit.
 
         Args:
             geometry: "microstrip", "microstrip_diff", "stripline" or
                 "stripline_diff".
             width_mils: Track width; for a pair, each conductor's.
             dielectric_height_mils: Microstrip: trace to plane below.
-                Stripline: total between the two planes.
+                Stripline: total between the two planes, trace centred.
             dielectric_constant: Er (default 4.2, FR-4).
             copper_oz: Copper weight; 1 oz = 1.378 mil thick (default 1).
             spacing_mils: Edge-to-edge gap of a pair.
+            solder_mask_mils: Solder mask over a microstrip (Er 3.5);
+                0 for bare copper.
 
         Returns:
-            Inputs echoed, ``thickness_mils``, ``z0_ohms``, ``zdiff_ohms``
-            (pairs) and ``propagation_delay_ps_per_inch``.
+            Inputs echoed, ``thickness_mils``, ``z0_ohms`` (one line
+            alone), ``zdiff_ohms`` (pairs), ``er_eff``,
+            ``propagation_delay_ps_per_inch`` and ``engine``.
         """
-        import math
-        geometry = geometry.strip().lower()
-        valid = ("microstrip", "microstrip_diff",
-                 "stripline", "stripline_diff")
-        if geometry not in valid:
-            return {"ok": False,
-                    "reason": "geometry must be one of " + ", ".join(valid)}
-        if width_mils <= 0 or dielectric_height_mils <= 0:
-            return {"ok": False,
-                    "reason": "width_mils and dielectric_height_mils must be > 0"}
-        if dielectric_constant <= 0:
-            return {"ok": False,
-                    "reason": "dielectric_constant must be > 0"}
-        is_diff = geometry.endswith("_diff")
-        if is_diff and spacing_mils <= 0:
-            return {"ok": False,
-                    "reason": "spacing_mils must be > 0 for differential geometries"}
-
-        # The two forward formulas live in design/impedance_sizing.py,
-        # where trace_width_for_impedance already inverts them. They
-        # were inlined here as well, character for character, so the
-        # IPC-2141 constants were stated twice with nothing enforcing
-        # agreement: the same defect as the mils-to-mm factor in task
-        # #43, and the reason calc.py can now offer this tool without
-        # becoming a third copy.
-        from ..design.impedance_sizing import z0_microstrip, z0_stripline
-        from ..units import OZ_TO_MILS
-
-        w = float(width_mils)
-        h = float(dielectric_height_mils)
-        er = float(dielectric_constant)
-        t = copper_oz * OZ_TO_MILS          # copper thickness, mils
-
-        if geometry.startswith("microstrip"):
-            z0 = z0_microstrip(w, h, er, copper_oz=copper_oz)
-            er_eff = (er + 1.0) / 2.0
-        else:
-            # Symmetric stripline (trace centered between two planes,
-            # h is the FULL dielectric thickness between planes).
-            z0 = z0_stripline(w, h, er, copper_oz=copper_oz)
-            er_eff = er
-
-        # The same validity check the other copy of this tool applies.
-        #
-        # Shared rather than restated for the reason the constants above
-        # are shared: this tool exists twice, here for Altium and in
-        # tools/calc.py for KiCad and EasyEDA. Guarding only one of them
-        # left this one still returning a NEGATIVE impedance as a
-        # success, which is precisely the drift the comment above warns
-        # about.
-        from ..design.impedance_sizing import impedance_validity
-
-        checked = impedance_validity(z0, w, h, er)
-        if not checked["usable"]:
-            return {
-                "ok": False,
-                "reason": checked["reason"],
-                "geometry": geometry,
-                "width_mils": w,
-                "dielectric_height_mils": h,
-                "width_to_height_ratio": checked["width_to_height_ratio"],
-            }
-
-        # Propagation delay: c0 = 11.8 in/ns in vacuum;
-        # tpd = sqrt(er_eff) / c0 = sqrt(er_eff) * 1000 / 11.8 ps/in
-        tpd = math.sqrt(er_eff) * 1000.0 / 11.8
-
-        out: dict[str, Any] = {
-            "ok": True,
-            "geometry": geometry,
-            "width_mils": w,
-            "dielectric_height_mils": h,
-            "dielectric_constant": er,
-            "thickness_mils": round(t, 3),
-            "z0_ohms": round(z0, 1),
-            "propagation_delay_ps_per_inch": round(tpd, 2),
-            "width_to_height_ratio": checked["width_to_height_ratio"],
-        }
-        if checked["outside_validity_range"]:
-            out["outside_validity_range"] = True
-            out["accuracy_warning"] = checked["warning"]
-        if is_diff:
-            # Same reasoning as the Z0 formulas above: the coupling
-            # factor was stated here AND in impedance_sizing, where the
-            # inverse solver uses it. Two copies of a Wadell
-            # approximation is two chances to edit one of them.
-            from ..design.impedance_sizing import diff_coupling_factor
-
-            s = float(spacing_mils)
-            out["spacing_mils"] = s
-            out["zdiff_ohms"] = round(
-                2.0 * z0 * diff_coupling_factor(geometry, s, h), 1)
-        return out
+        from ..design.impedance_sizing import impedance_reply
+        return await asyncio.to_thread(
+            impedance_reply, geometry, width_mils, dielectric_height_mils, dielectric_constant,
+            copper_oz, spacing_mils, solder_mask_mils)
 
     @mcp.tool()
     async def pcb_calc_trace_width_for_impedance(
@@ -144,12 +61,12 @@ def _register_calculators(mcp):
         dielectric_constant: float = 4.2,
         copper_oz: float = 1.0,
         spacing_mils: float = 0.0,
+        solder_mask_mils: float = 0.6,
     ) -> dict[str, Any]:
-        """Trace WIDTH to hit a target impedance (inverse of pcb_calc_impedance).
+        """Trace WIDTH for a target impedance, by field solver.
 
-        Inverts the same IPC-2141 / Wadell forms, so it round-trips with
-        the forward calculation. Offline, about +/-10 %: the fab's field
-        solver has the final word. Read real heights and Er with
+        Searches the same field solver, so it round-trips with the forward
+        calculation. Offline. Read real heights and Er with
         ``pcb_get_layer_stackup``.
 
         Args:
@@ -163,18 +80,20 @@ def _register_calculators(mcp):
             dielectric_constant: er (default 4.2 FR-4).
             copper_oz: Copper weight for trace thickness (default 1.0).
             spacing_mils: Edge-to-edge gap (required for ``*_diff``).
+            solder_mask_mils: Solder mask over a microstrip (Er 3.5);
+                0 for bare copper.
 
         Returns:
             ``{"ok": True, "width_mils", "single_ended_z0_ohms", "feasible",
-            ...}`` (feasible False when the target needs a width <= 0: raise the
+            ...}`` (feasible False when no width reaches the target: raise the
             dielectric height or lower the target), or ``{"ok": False, ...}``.
         """
         from ..design.impedance_sizing import trace_width_for_impedance
         try:
-            r = trace_width_for_impedance(
-                target_ohms, geometry, dielectric_height_mils,
+            r = await asyncio.to_thread(
+                trace_width_for_impedance, target_ohms, geometry, dielectric_height_mils,
                 dielectric_constant=dielectric_constant, copper_oz=copper_oz,
-                spacing_mils=spacing_mils)
+                spacing_mils=spacing_mils, solder_mask_mils=solder_mask_mils)
         except ValueError as exc:
             return {"ok": False, "reason": str(exc)}
         out: dict[str, Any] = {
@@ -186,7 +105,10 @@ def _register_calculators(mcp):
             "single_ended_z0_ohms": round(r.single_ended_z0_ohms, 1),
             "dielectric_height_mils": dielectric_height_mils,
             "dielectric_constant": dielectric_constant,
+            "engine": "field solver",
         }
+        if r.geometry.startswith("microstrip"):
+            out["solder_mask_mils"] = r.solder_mask_mils
         if r.geometry.endswith("_diff"):
             out["spacing_mils"] = spacing_mils
         out["summary"] = (

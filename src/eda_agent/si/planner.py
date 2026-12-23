@@ -27,6 +27,7 @@ from typing import Any, Optional, Sequence
 from scipy.optimize import brentq
 
 from ..emc.stack import Stack
+from ..engineering.toolkit import bem
 from ..engineering.toolkit import fdsolver as fd
 from . import rlgc as _rlgc
 from .materials import Copper, Laminate
@@ -133,9 +134,11 @@ def build(info: dict[str, Any], opt: Options, w: float, n: int = 1, s: float = 0
 
 def impedances(sec: Section, f: float, resolution: float = RESOLUTION) -> dict[str, float]:
     """Quasi-static impedances at ``f``: z0 for one trace; z_diff, z_odd,
-    z_even, z_common for two."""
+    z_even, z_common for two. The boundary-element solver, on one panel
+    set up to ``RESOLUTION`` and extrapolated over two above it."""
     eps = [lam.eps(f).real for lam in sec.laminates()]
-    sol = fd.solve(sec.to_fd(eps=eps, tand=[0.0] * len(eps)), resolution)
+    sol = bem.solve(sec.to_fd(eps=eps, tand=[0.0] * len(eps)), refine=resolution > RESOLUTION,
+                    loss=False)
     C, C0 = sol.C, sol.C0
     c = fd.C0
     if sec.n == 1:
