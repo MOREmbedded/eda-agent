@@ -75,4 +75,5 @@ def test_reanalysis_walks_the_nets_not_the_lines(funcs):
     body = funcs["ReanalyzeConnectedNets"]
     assert re.search(r"MkSet\(\s*eNetObject\s*\)", body)
     assert "eConnectionObject" not in body
-    assert "AnalyzeNet" in body
+    # Net.Rebuild, not Board.AnalyzeNet: see tests/test_reanalyze_nets.py.
+    assert "Net.Rebuild" in body
