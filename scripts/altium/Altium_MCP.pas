@@ -66311,13 +66311,6 @@ Begin
         Finally
             PcbEndEdit(0);
         End;
-        { Then have Altium re-derive each net's ratsnest, as it does after an }
-        { edit. A build without AnalyzeNet keeps the rebuild above.           }
-        For I := 0 To Names.Count - 1 Do
-        Begin
-            Net := FindNetByName(Board, Names[I]);
-            If Net <> Nil Then Try Board.AnalyzeNet(Net); Except End;
-        End;
         Result := True;
     Finally
         Names.Free;
