@@ -14,9 +14,7 @@ from pathlib import PureWindowsPath
 from typing import Any, Optional
 
 from ..bridge import get_bridge
-from ..units import format_length
-
-MM_PER_MIL = 0.0254
+from ..units import MM_PER_MIL, format_length
 
 #: Settings no script can reach (AD 26.12: Altium's scripting engine has no
 #: name for them), with where the user finds them.

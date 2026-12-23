@@ -134,7 +134,7 @@ _SIMULATOR_TOOLS = frozenset({
     "lib_export_kicad_symbol", "lib_get_component_details",
     "lib_get_components", "lib_get_pad_geometry",
     "lib_get_pin_list", "lib_link_3d_model", "lib_link_footprint",
-    "lib_set_current_component", "obj_batch_delete",
+    "lib_open_library", "lib_set_current_component", "obj_batch_delete",
     "obj_batch_modify", "obj_create", "obj_delete",
     "obj_deselect_all", "obj_get_font_id", "obj_get_font_spec",
     "obj_modify", "obj_query", "obj_run_process", "obj_select",
@@ -248,9 +248,9 @@ _DESIGN_BRIDGE = frozenset(
 # --- explicit interaction overrides (from the DelphiScript bridge audit) ----
 # Only tools that are NOT plain readonly/silent under the default rules.
 INTERACTION_OVERRIDES = {
-    # Offline, but it writes the export into the folder it was given.
+    # Offline, but the first writes an export and the second tidies its folder.
     "proj_export_offline": SILENT,
-    "proj_export_offline_status": READONLY,
+    "proj_export_offline_status": SILENT,
     # Pure geometry computed in DelphiScript; no document state is read or
     # changed. Its verb does not match the generic readonly name rules.
     "obj_measure_distance": READONLY,

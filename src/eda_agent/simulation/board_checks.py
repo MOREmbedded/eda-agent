@@ -14,10 +14,10 @@ import math
 from pathlib import Path
 from typing import Any, Optional
 
+from ..units import MILS_PER_MM
 from .engine import EngineError, Progress, metric
 
 QUALITIES = ("draft", "standard", "fine")
-MIL_PER_UM = 1 / 25.4
 #: What FYPA's command line solves with and has no option for. A pdn-dc job
 #: takes the same values, so that a difference is one of method.
 PDN_TEMP_C = 20.0
@@ -154,7 +154,7 @@ def run_pdn(job, folder: Path, progress: Progress) -> dict[str, Any]:
     try:
         res = ir.analyse(board, net, stack, list(sp["sources"]), sinks, return_net=ret,
                          cell_mils=float(sp.get("cell_mils") or 0.0), temp_c=PDN_TEMP_C,
-                         plating_mils=PDN_PLATING_UM * MIL_PER_UM)
+                         plating_mils=PDN_PLATING_UM / 1000 * MILS_PER_MM)
     except (ir.IRDropError, ValueError) as exc:
         raise EngineError(str(exc)) from exc
     rows = [{"part": up["sink"], "supply_mv": up["drop_mv"], "return_mv": back["drop_mv"]}
