@@ -70,7 +70,8 @@ def _gate(kind: str, name: str, report: dict) -> Optional[dict]:
     except ImportError:
         return None
     from .library_verify import gate_verdicts
-    return rules_gate.check_results(kind, name, gate_verdicts(report))
+    machine = gate_verdicts(report)
+    return rules_gate.check_results(kind, name, machine, machine=machine)
 
 
 def register_library_finish_tools(mcp) -> None:

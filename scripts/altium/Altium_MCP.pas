@@ -22,7 +22,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.23.2';
+    SCRIPT_VERSION = '2026.12.23.3';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -26913,7 +26913,7 @@ Var
     AnchorX, AnchorY, FrameW, FrameH, FX, FY : Integer;
     Ang : Double;
     SingleLine, MultiRead : Boolean;
-    ReadX, ReadY : Integer;
+    ReadX, ReadY, JustRead : Integer;
 Begin
     UnitsStr := ExtractJsonValue(Params, 'units');
     If UnitsProblem(UnitsStr) <> '' Then
@@ -27125,6 +27125,8 @@ Begin
         End;
         MultiRead := False;
         Try MultiRead := Text.Multiline; Except End;
+        JustRead := -1;
+        Try JustRead := Text.MultilineTextAutoPosition; Except End;
         ReadX := Text.XLocation - Footprint.X;
         ReadY := Text.YLocation - Footprint.Y;
     Finally
@@ -27141,6 +27143,7 @@ Begin
         ',"text":"' + EscapeJsonString(TextStr) + '"' +
         ',"font_name":"' + EscapeJsonString(FontNameStr) + '"' +
         ',"justification":' + IntToStr(Just) +
+        ',"justification_read":' + IntToStr(JustRead) +
         ',"layer":"' + EscapeJsonString(LayerStr) + '"' +
         ',"x":' + FloatToJsonStr(X) +
         ',"y":' + FloatToJsonStr(Y) + '}';
@@ -116332,13 +116335,15 @@ End;
 
 { The text table. height = Altiums Size, stroke_width = its Width (stroke }
 { texts); text_kind 0 stroke / 1 TrueType / 2 barcode; font_id 1 Default /  }
-{ 2 Sans Serif / 3 Serif (stroke fonts).                                    }
+{ 2 Sans Serif / 3 Serif (stroke fonts). justification = Altium's          }
+{ MultilineTextAutoPosition: 1 top left .. 5 centre .. 9 bottom right, 0    }
+{ none (the anchor is the lower-left corner of the baseline).              }
 Function RowsPcbLibTextSpec(Dummy : Integer) : String;
 Begin
     Result := 'id:s:r|footprint:s:r|description:s:r|layer:s:w|layer_name:s:r'
         + '|text:s:w|shown:s:r|special:b:r|x:l:w|y:l:w|height:l:w'
         + '|stroke_width:l:w|rotation:a:w|mirrored:b:w|text_kind:i:r'
-        + '|font_id:i:r|font_name:s:r|bold:b:r|italic:b:r|multiline:b:r'
+        + '|font_id:i:r|font_name:s:r|bold:b:r|italic:b:r|multiline:b:r|justification:i:r'
         + '|inverted:b:r|is_designator:b:r|is_comment:b:r'
         + '|keepout:b:r|selected:b:r';
 End;
@@ -116471,6 +116476,7 @@ Begin
             'bold':          V := BoolToJsonStr(Txt.Bold);
             'italic':        V := BoolToJsonStr(Txt.Italic);
             'multiline':     V := BoolToJsonStr(Txt.Multiline);
+            'justification': V := IntToStr(Txt.MultilineTextAutoPosition);
             'inverted':      V := BoolToJsonStr(Txt.Inverted);
             'is_designator': V := BoolToJsonStr(Txt.IsDesignator);
             'is_comment':    V := BoolToJsonStr(Txt.IsComment);

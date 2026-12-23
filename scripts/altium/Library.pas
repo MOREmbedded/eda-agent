@@ -5264,7 +5264,7 @@ Var
     AnchorX, AnchorY, FrameW, FrameH, FX, FY : Integer;
     Ang : Double;
     SingleLine, MultiRead : Boolean;
-    ReadX, ReadY : Integer;
+    ReadX, ReadY, JustRead : Integer;
 Begin
     UnitsStr := ExtractJsonValue(Params, 'units');
     If UnitsProblem(UnitsStr) <> '' Then
@@ -5476,6 +5476,8 @@ Begin
         End;
         MultiRead := False;
         Try MultiRead := Text.Multiline; Except End;
+        JustRead := -1;
+        Try JustRead := Text.MultilineTextAutoPosition; Except End;
         ReadX := Text.XLocation - Footprint.X;
         ReadY := Text.YLocation - Footprint.Y;
     Finally
@@ -5492,6 +5494,7 @@ Begin
         ',"text":"' + EscapeJsonString(TextStr) + '"' +
         ',"font_name":"' + EscapeJsonString(FontNameStr) + '"' +
         ',"justification":' + IntToStr(Just) +
+        ',"justification_read":' + IntToStr(JustRead) +
         ',"layer":"' + EscapeJsonString(LayerStr) + '"' +
         ',"x":' + FloatToJsonStr(X) +
         ',"y":' + FloatToJsonStr(Y) + '}';

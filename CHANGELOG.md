@@ -20,6 +20,24 @@ maturity classification for every tool.
   failed in every logged use (47 of 47). `altium365_create_draft_from_file`
   makes the item through the API; a call to the old name says so.
 
+### Fixed
+
+- **The footprint `.Designator` is always a centred String.**
+  `lib_add_footprint_text` makes a `.Designator` one way only: a String
+  (never a Frame), Justification center/center, at the Location and on
+  the layer of the workspace's `footprint.designator-string` rule. Any
+  other `.Designator` is refused before Altium is touched, and what
+  Altium kept (`multiline`, the new `justification_read`, `x_read_mm`,
+  `y_read_mm`) is read back: a wrong one comes back `ok: False` with
+  `designator_problems`. The pcblib text rows gain a read-only
+  `justification` field, and `lib_verify_item` now fails a `.Designator`
+  that is not centre justified (it checked type and Location only, and a
+  left-bottom String at 0, 0 passed). The rules gate takes
+  `footprint.designator-string` only from that automatic check: a typed
+  "pass" is ignored, and an automatic fail can no longer be overridden
+  by an answer. Script 2026.12.23.3. UNVERIFIED live: that Altium
+  reports a String's justification through `MultilineTextAutoPosition`.
+
 ### Added
 
 - **Skills with structured rules and an enforced rule gate.** Skills carry

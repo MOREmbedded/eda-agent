@@ -25,9 +25,9 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 
 ## library
 
-- **MUST** `footprint.designator-string` (footprint; backend: Altium): The .Designator text is of type String, never Frame, centred on the footprint origin, and its Location reads exactly 0,0. Read it back after creating it.
-  Why: A Frame's Location is its lower-left corner, so it never reads 0,0; the footprint text tool has created Frames before.
-  Check: how: read back Text type and Location, automated: no
+- **MUST** `footprint.designator-string` (footprint; backend: Altium): The .Designator text is of type String, never Frame, with Justification center/center (both buttons in Properties), centred on the footprint origin, its Location reading exactly 0,0, and there is exactly one. Only lib_verify_item can pass this rule: a typed "pass" does not count, and lib_add_footprint_text refuses any other .Designator and reads it back.
+  Why: A Frame's Location is its lower-left corner, so it never reads 0,0; the footprint text tool has created Frames before. A String at 0,0 that is left-bottom justified still reads 0,0 and was handed over that way three times with the rule self-certified as passed.
+  Check: how: lib_verify_item reads text type, justification and Location back: None, automated: yes
   Values: text_kind=string, x_mm=0, y_mm=0, justification=center
 
 - **MUST** `footprint.layer-set-first` (footprint, a365-item; backend: Altium): A new Altium 365 footprint item has only Mechanical 1; define the layer set before drawing.

@@ -1,4 +1,4 @@
-# Release verification: 2026.12.23.2
+# Release verification: 2026.12.23.3
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -12,6 +12,17 @@ polling loop.
 the symbol library in front, asks for a redraw and reads it back. The open
 question is whether the sheet shows the pins at once. "Show
 Comment/Designator" has no scripting name in AD 26.12 and is left to the user.
+
+## 2026.12.21.1 - the centred .Designator
+
+**NOT VERIFIED LIVE.** `Lib_AddFootprintText` reads back
+`Text.MultilineTextAutoPosition` as `justification_read`, and the pcblib
+text rows gain a read-only `justification` field from the same property.
+Both only read a property `PCBGeneric.pas` already reads and writes for
+texts. The open question: whether Altium reports a String's (not a
+Frame's) Properties-panel justification through that property. If it
+does not, a correct `.Designator` reads as not centred and the gate
+refuses it: a false refusal, never a false pass.
 
 ## 2026.12.14.1 - library finishing recipes
 
@@ -680,7 +691,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.23.2`, `version_match` =
+Expect `altium_script_version` = `2026.12.23.3`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.7.dev0`.
 
 Those are two different versions and they fail differently.

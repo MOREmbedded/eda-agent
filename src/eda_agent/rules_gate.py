@@ -281,31 +281,58 @@ def after_call(kind: Optional[str], tool: str) -> None:
 
 
 def check_results(kind: str, item: str, results: dict[str, str],
-                  ws: Optional[Path] = None) -> dict:
+                  ws: Optional[Path] = None,
+                  machine: Optional[dict[str, str]] = None) -> dict:
     """Record a rule-by-rule check of one item.
 
     ``results`` maps rule id -> "pass", "fail: why" or "n/a: why". Every
     MUST rule for ``kind`` has to be answered, so no rule is skipped by
     silence; the item counts as verified only when none failed.
+
+    ``machine`` holds the verdicts of the automatic checks
+    (``lib_verify_item``). An automatic verdict always wins over a typed
+    one, so a typed "pass" never hides a failed check, and a rule in
+    ``library_verify.AUTOMATIC_ONLY`` counts only with an automatic
+    "pass": typed answers for it are ignored.
     """
+    try:
+        from .library_verify import AUTOMATIC_ONLY
+    except ImportError:  # pragma: no cover  the module ships with the gate
+        AUTOMATIC_ONLY = frozenset()
     rules = rules_for(kind, ws)
+    machine = {k: str(v).strip() for k, v in (machine or {}).items()}
+    typed = {k: v for k, v in (results or {}).items()
+             if k not in machine and k not in AUTOMATIC_ONLY}
+    ignored = sorted(k for k in (results or {})
+                     if k in AUTOMATIC_ONLY and k not in machine)
+    results = {**typed, **machine}
     must = [r["id"] for r in rules if r.get("severity") == "must"]
-    missing = [rid for rid in must if rid not in results]
+    needs_check = [rid for rid in must if rid in AUTOMATIC_ONLY and rid not in machine]
+    missing = [rid for rid in must if rid not in results and rid not in needs_check]
     norm = {k: str(v).strip() for k, v in (results or {}).items()}
     bad = [k for k, v in norm.items()
            if not re.match(r"^(pass|fail|n/a)\b", v, re.IGNORECASE)]
     failed = {k: v for k, v in norm.items() if v.lower().startswith("fail")}
     na_without_reason = [k for k, v in norm.items()
                          if v.lower().startswith("n/a") and len(v) < 6]
-    ok = not missing and not bad and not failed and not na_without_reason
+    ok = (not missing and not bad and not failed and not na_without_reason
+          and not needs_check)
     if ok:
         mark_verified(kind, item, ws)
-    return {"ok": ok, "kind": kind, "item": item, "must_rules": len(must),
-            "missing": missing, "malformed": bad, "failed": failed,
-            "na_without_reason": na_without_reason,
-            "next": ("verified; the hand-over gate is clear for " + kind) if ok else
-                    "fix the failures and answer every MUST rule (pass, fail: why, "
-                    "n/a: why), then call again"}
+    out = {"ok": ok, "kind": kind, "item": item, "must_rules": len(must),
+           "missing": missing, "malformed": bad, "failed": failed,
+           "na_without_reason": na_without_reason,
+           "next": ("verified; the hand-over gate is clear for " + kind) if ok else
+                   "fix the failures and answer every MUST rule (pass, fail: why, "
+                   "n/a: why), then call again"}
+    if needs_check or ignored:
+        out["needs_automatic_check"] = needs_check
+        out["typed_answers_ignored"] = ignored
+        if needs_check:
+            out["next"] = ("run lib_verify_item on the item: "
+                           + ", ".join(needs_check) + " count only from its automatic "
+                           "check, never from a typed answer. " + out["next"])
+    return out
 
 
 # --------------------------------------------------------------------------
