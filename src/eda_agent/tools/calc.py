@@ -83,7 +83,7 @@ def register_calc_tools(mcp) -> None:
         spacing_mils: float = 0.0,
         solder_mask_mils: float = 0.6,
     ) -> dict[str, Any]:
-        """Impedance of a PCB trace, by field solver.
+        """Impedance of a trace, by field solver.
 
         The forward direction of ``pcb_calc_trace_width_for_impedance``:
         instead of "how wide for 50 ohms?", it answers "what impedance

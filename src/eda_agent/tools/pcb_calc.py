@@ -24,7 +24,7 @@ def _register_calculators(mcp):
         spacing_mils: float = 0.0,
         solder_mask_mils: float = 0.6,
     ) -> dict[str, Any]:
-        """Impedance of a PCB trace, by field solver.
+        """Impedance of a trace, by field solver.
 
         The 2D solver of the impedance calculators, with solder mask over
         outer layers. Read real heights and Er with pcb_get_layer_stackup
