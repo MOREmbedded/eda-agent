@@ -122,8 +122,9 @@ def register_calc_tools(mcp) -> None:
             target_ohms: float, geometry: str, dielectric_height_mils: float,
             dielectric_constant: float = 4.2, copper_oz: float = 1.0,
             spacing_mils: float = 0.0, solder_mask_mils: float = 0.6) -> dict[str, Any]:
-        """Trace width (mils) to hit a target impedance for a geometry
-        (microstrip / stripline / their *_diff variants), by field solver.
+        """Trace width (mils) for a target impedance, by field solver.
+
+        geometry is microstrip, stripline or their _diff variants.
         Differential targets need spacing_mils. solder_mask_mils is the mask
         over a microstrip, 0 for bare copper. feasible is false when no
         width reaches the target."""
