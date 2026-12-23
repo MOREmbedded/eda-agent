@@ -39,8 +39,8 @@ zero-thickness stripline (Cohn) and against Hammerstad-Jensen microstrip,
 which its authors give as within 0.2 % for Er_eff and 0.03 % for the
 vacuum impedance. Converged grids agree with both to better than 0.5 %.
 The quasi-static assumption holds while the cross-section is small next
-to a wavelength. Microstrip dispersion is added separately with the
-Kirschning-Jansen model.
+to a wavelength. Microstrip dispersion is added separately
+(:mod:`.fullwave`).
 
 numpy and scipy only. Both are already core dependencies.
 """

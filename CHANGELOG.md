@@ -27,7 +27,9 @@ maturity classification for every tool.
   with magnetic nickel), foil roughness by Rz and the resin beside an
   inner trace are inputs. Widths from these tools change: an outer
   layer now counts 0.6 mil of solder mask unless told otherwise. A
-  second solver can check any result (*Engine*). See
+  second solver can check any result (*Engine*). Dispersion comes from
+  a full-wave solve, now for pairs too, and the signal-integrity channel
+  model takes its capacitance from the same solver. See
   `docs/PCB_TOOLKIT.md`.
 
 ### Removed

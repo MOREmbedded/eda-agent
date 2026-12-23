@@ -20,7 +20,7 @@ from typing import Any, Callable
 import numpy as np
 from scipy.linalg import sqrtm
 
-from . import bem, surface
+from . import bem, fullwave, surface
 from . import fdsolver as fd
 from . import tline
 from .core import INCH, MIL, OZ_M, Input, Result, calculator, need
@@ -276,6 +276,45 @@ def _mode_figures(sol, v, a):
     return out
 
 
+def _outer_layers(a: dict[str, Any]) -> tuple[list, list]:
+    """The dielectrics under and over a trace on an outer surface."""
+    over = [(a[k + "_t"], a[k + "_er"]) for k in ("mask", "silk") if a.get(k + "_t", 0.0) > 0]
+    return [(a["h"], a["er"])], over
+
+
+def _disperse(m: dict[str, Any], a: dict[str, Any], layers: tuple[list, list],
+              s: float = 0.0, odd: bool = False) -> None:
+    """Carry a quasi-static mode to the analysis frequency, in place. The
+    full-wave solve gives how much Er_eff and Z0 move from DC."""
+    f = a["frequency"]
+    if f <= 0:
+        return
+    below, above = layers
+    ke, kz = fullwave.dispersion(a["w"], f, below, above, s=s, odd=odd)
+    m["z_static"] = m["z"]
+    m["z"] *= kz
+    m["z_ac"] *= kz
+    m["ee"] *= ke
+    m["delay"] *= math.sqrt(ke)
+    # The wave holds more of its field in the dielectric, and its copper
+    # loss is R / 2Z with the Z of that frequency.
+    m["ad"] *= math.sqrt(ke)
+    m["ac"] /= kz
+
+
+def _dispersion_notes(r: Result, a: dict[str, Any], layers: tuple[list, list]) -> None:
+    f = a["frequency"]
+    r.model += " + full-wave dispersion"
+    r.references.append("Dispersion: spectral-domain full-wave solve (this project); Itoh, IEEE "
+                        "Trans. MTT-28 (1980) 733")
+    depth = sum(d for d, _ in layers[0] + layers[1])
+    er = max(e for _, e in layers[0] + layers[1])
+    if f > 0 and er > 1 and f > fd.C0 / (4.0 * depth * math.sqrt(er - 1.0)):
+        r.warnings.append("At this frequency the dielectric is thick enough to guide a surface "
+                          "wave of its own; the line radiates and its impedance is no longer "
+                          "well defined.")
+
+
 def _report_line(r: Result, m: dict, prefix: str = "", label: str = "",
                  primary_z: bool = True) -> None:
     r.add(prefix + "z0", label or "Characteristic impedance Z0", m["z"], "resistance",
@@ -351,7 +390,8 @@ def _section(xs: fd.CrossSection) -> dict[str, Any]:
 
 
 def _single(a: dict[str, Any], build, closed: Callable[[], tuple[float, float]] | None,
-            closed_name: str, ms_dispersion: tuple | None = None) -> Result:
+            closed_name: str, ms_dispersion: tuple | None = None,
+            layers: tuple[list, list] | None = None) -> Result:
     r = Result()
     if a["method"] == "closed":
         need(closed is not None, "no closed form for this structure; use the field solver")
@@ -374,25 +414,19 @@ def _single(a: dict[str, Any], build, closed: Callable[[], tuple[float, float]] 
     sol = _solve(build, a["frequency"], None)
     m = _mode_figures(sol, [1.0], a)
     f = a["frequency"]
-    if ms_dispersion and f > 0:
-        w, h, er_ = ms_dispersion
-        eef = tline.microstrip_dispersion(m["ee"], er_, w, h, f)
-        m["z_static"] = m["z"]
-        m["z"] = tline.dispersive_z(m["z"], m["ee"], eef)
-        m["z_ac"] *= m["z"] / m["z_static"]
-        m["ee"] = eef
-        m["delay"] = math.sqrt(eef) / fd.C0
+    if layers:
+        _disperse(m, a, layers)
     _report_line(r, m)
     if "z_static" in m:
         r.add("z0_static", "Z0 at DC (quasi-static)", m["z_static"], "resistance")
-    r.model = "Field solver" + (" + Kirschning-Jansen dispersion" if ms_dispersion else "")
+    r.model = "Field solver"
     _solver_note(r, sol)
+    if layers:
+        _dispersion_notes(r, a, layers)
     _surface_notes(r, a)
     if a["method"] == "verify":
         m2 = _mode_figures(_solve(build, f, None, engine="fd"), [1.0], a)
         r.check("Z0", m.get("z_static", m["z"]), m2["z"], "Finite-difference solver (independent)")
-    if ms_dispersion:
-        r.references.append("Kirschning, Jansen, Electronics Letters 18(6), 1982")
     if closed is not None:
         try:
             zc, eec = closed()
@@ -427,7 +461,7 @@ def microstrip(a):
                                      ground_bottom=0.0), a, h)
     r = _single(a, build, lambda: tline.microstrip_hj(w, h, t, er),
                 "Hammerstad-Jensen 1980" + (" (no solder mask)" if a["mask_t"] > 0 else ""),
-                ms_dispersion=(w, h, er))
+                ms_dispersion=(w, h, er), layers=_outer_layers(a))
     if a["mask_t"] > 0 and r.checks:
         r.checks[-1]["note"] = "the closed form ignores solder mask"
     return r
@@ -458,7 +492,8 @@ def embedded_microstrip(a):
         k = 1.0 - math.exp(-1.55 * (h + a["cover"]) / h)
         ee2 = ee * (1.0 - k) + er * k if a["cover"] > 0 else ee
         return z * math.sqrt(ee / ee2), ee2
-    return _single(a, build, closed, "Hammerstad-Jensen with buried-Er correction (estimate)")
+    return _single(a, build, closed, "Hammerstad-Jensen with buried-Er correction (estimate)",
+                   layers=([(h, er)], [(a["cover"], er)] if a["cover"] > 0 else []))
 
 
 # ------------------------------------------------------------ stripline
@@ -562,11 +597,14 @@ def coplanar(a):
 # ------------------------------------------------------------ pairs
 
 
-def _pair_report(a, sol, r: Result, build=None) -> None:
+def _pair_report(a, sol, r: Result, build=None, layers=None) -> None:
     sym = abs(sol.C[0, 0] - sol.C[1, 1]) / sol.C[0, 0] < 1e-3
     odd = _mode_figures(sol, [1.0, -1.0], a)
     even = _mode_figures(sol, [1.0, 1.0], a)
     single = _mode_figures(sol, [1.0, 0.0], a)
+    if layers:
+        _disperse(odd, a, layers, a["s"], odd=True)
+        _disperse(even, a, layers, a["s"])
     if sym:
         zdiff, zcomm = 2.0 * odd["z"], even["z"] / 2.0
     else:
@@ -583,6 +621,8 @@ def _pair_report(a, sol, r: Result, build=None) -> None:
     r.add("zodd", "Odd-mode impedance", odd["z"], "resistance")
     r.add("zeven", "Even-mode impedance", even["z"], "resistance")
     r.add("zcomm", "Common-mode impedance", zcomm, "resistance")
+    if "z_static" in odd:
+        r.add("zdiff_static", "Zdiff at DC (quasi-static)", 2.0 * odd["z_static"], "resistance")
     r.add("z0_single", "Single-ended Z0 (other line at 0 V)", single["z"], "resistance")
     r.add("er_eff_odd", "Effective Er, odd mode", odd["ee"], "ratio")
     r.add("er_eff_even", "Effective Er, even mode", even["ee"], "ratio")
@@ -606,10 +646,12 @@ def _pair_report(a, sol, r: Result, build=None) -> None:
         "L_nH_per_in": (sol.L * INCH * 1e9).round(5).tolist(),
     }
     _solver_note(r, sol)
+    if layers:
+        _dispersion_notes(r, a, layers)
     _surface_notes(r, a)
     if a.get("method") == "verify" and build is not None and isinstance(sol, bem.BemSolution):
         s2 = _solve(build, f, None, engine="fd")
-        r.check("Zdiff", 2.0 * odd["z"], 2.0 * _mode_figures(s2, [1.0, -1.0], a)["z"],
+        r.check("Zdiff", 2.0 * odd.get("z_static", odd["z"]), 2.0 * _mode_figures(s2, [1.0, -1.0], a)["z"],
                 "Finite-difference solver (independent)")
 
 
@@ -637,8 +679,8 @@ def edge_coupled_microstrip(a):
                              dielectrics=[fd.Dielectric(0.0, h, er, tand)],
                              ground_bottom=0.0, feature=min(w, s, h))
         return _coat(xs, a, h)
-    r = Result(model="Field solver, edge-coupled microstrip (quasi-static)")
-    _pair_report(a, _solve(build, a["frequency"], None), r, build)
+    r = Result(model="Field solver, edge-coupled microstrip")
+    _pair_report(a, _solve(build, a["frequency"], None), r, build, _outer_layers(a))
     return r
 
 
@@ -658,7 +700,8 @@ def edge_coupled_embedded(a):
                                dielectrics=[fd.Dielectric(0.0, h + a["cover"], er, tand)],
                                ground_bottom=0.0, feature=min(w, s, h))
     r = Result(model="Field solver, embedded edge-coupled microstrip")
-    _pair_report(a, _solve(build, a["frequency"], None), r, build)
+    _pair_report(a, _solve(build, a["frequency"], None), r, build,
+                 ([(h, er)], [(a["cover"], er)] if a["cover"] > 0 else []))
     return r
 
 

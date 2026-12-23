@@ -103,7 +103,7 @@ pair 0.3 s, a coplanar pair up to 2 s.
 | Resin beside the trace | Its own Er in a stripline (the prepreg that fills between the traces) |
 | Copper roughness | Huray, cannonball-Huray (from the foil's Rz), Hammerstad, Groisse, or a plain factor; on all faces or only the laminate side. It raises inductance as well as loss |
 | Er(f) and tan d(f) | Djordjevic-Sarkar wideband Debye, causal, for the laminate, mask and ink |
-| Dispersion | Kirschning-Jansen, single microstrip |
+| Dispersion | Full-wave (spectral-domain) solve of the layers, mask and silkscreen included, for single and paired traces on an outer or covered layer. Coplanar lines have none |
 
 Two impedances are reported. **Z0 / Zdiff** is the lossless figure that
 fabs quote and other field solvers print. **Z0 with skin effect and
@@ -137,6 +137,7 @@ depend on the solver.
 | Microstrip under mask, mask and silkscreen, masked pair, stripline with different core and prepreg | spectral-domain solve | within 0.015 % |
 | Masked pair, rectangular copper | finite differences | within 0.05 % |
 | Masked pair, trapezoidal copper | finite differences (which turn the slope into a staircase) | within 0.3 % |
+| Dispersion of a single microstrip, to 60 GHz | Kirschning-Jansen 1982 (its authors: 0.6 %) | within 0.4 % |
 | Dielectric loss, homogeneous line | pi f sqrt(Er) tan d / c, exact | within 0.2 % |
 | Conductor loss, stripline, smooth copper | eddy-current solve of the copper's interior | within 4 % |
 
@@ -157,9 +158,9 @@ the others were run for this comparison.
 
 What the solver does not do:
 
-- It is quasi-static, which holds for PCB traces to tens of GHz.
-  Dispersion is added for a single microstrip only, not for a
-  microstrip pair.
+- The copper's shape is solved quasi-statically and dispersion is put on
+  top of it, computed for flat strips. A coplanar line gets no
+  dispersion at all.
 - Copper loss is a surface effect. Below about 10 MHz on 1 oz copper
   the current fills the trace and the DC resistance applies instead.
 - It knows nothing about glass weave, or how a fab's resin flows and
@@ -167,8 +168,8 @@ What the solver does not do:
   value, not a measured one.
 - Two broadside lines with no plane at all are solved by finite
   differences alone.
-- The signal-integrity channel model (`si/rlgc.py`) keeps its own
-  finite-difference capacitance solve.
+- The signal-integrity channel model takes its capacitance from this
+  solver, but adds no dispersion.
 
 Real boards also carry a +/-10 % impedance tolerance from etching and
 pressing, which no calculation removes: for a controlled-impedance
@@ -241,8 +242,8 @@ a board-level thermal analysis.
 
 | Calculator | Name | What it gives | Model | Status |
 |---|---|---|---|---|
-| Microstrip | `microstrip` | Trace on an outer layer over one reference plane, with optional solder mask. | Field solver + Kirschning-Jansen dispersion | solver |
-| Embedded microstrip | `embedded_microstrip` | Outer-layer style trace buried under more dielectric (coated, or under a prepreg with no plane above). | Field solver | solver |
+| Microstrip | `microstrip` | Trace on an outer layer over one reference plane, with optional solder mask. | Field solver + full-wave dispersion | solver |
+| Embedded microstrip | `embedded_microstrip` | Outer-layer style trace buried under more dielectric (coated, or under a prepreg with no plane above). | Field solver + full-wave dispersion | solver |
 | Stripline (symmetric or offset) | `stripline` | Inner-layer trace between two planes. Unequal heights give the offset (asymmetric) case. | Field solver | solver |
 | Dual stripline | `dual_stripline` | Two signal layers between two planes; the trace is on one of them. | Dual stripline as offset stripline: Field solver | solver |
 | Coplanar waveguide | `coplanar` | Trace with ground copper either side on the same layer, with or without a plane below. | Field solver | solver |
@@ -254,8 +255,8 @@ a board-level thermal analysis.
 
 | Calculator | Name | What it gives | Model | Status |
 |---|---|---|---|---|
-| Edge-coupled microstrip | `edge_coupled_microstrip` | Differential pair on an outer layer over a plane, with optional solder mask. | Field solver, edge-coupled microstrip (quasi-static) | solver |
-| Edge-coupled embedded microstrip | `edge_coupled_embedded` | Differential pair buried under a dielectric with no plane above. | Field solver, embedded edge-coupled microstrip | solver |
+| Edge-coupled microstrip | `edge_coupled_microstrip` | Differential pair on an outer layer over a plane, with optional solder mask. | Field solver, edge-coupled microstrip + full-wave dispersion | solver |
+| Edge-coupled embedded microstrip | `edge_coupled_embedded` | Differential pair buried under a dielectric with no plane above. | Field solver, embedded edge-coupled microstrip + full-wave dispersion | solver |
 | Edge-coupled stripline | `edge_coupled_stripline` | Differential pair on an inner layer between two planes, centred or offset. | Field solver, edge-coupled stripline | solver |
 | Broadside-coupled stripline | `broadside_coupled_stripline` | Pair stacked on two adjacent layers, with planes above and below (shielded) or without. | Field solver, broadside-coupled shielded stripline | solver |
 | Coplanar differential pair | `coplanar_diff` | Differential pair with ground copper either side, with or without a plane below. | Field solver, coplanar differential pair | solver |

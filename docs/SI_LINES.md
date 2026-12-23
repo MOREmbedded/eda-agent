@@ -30,7 +30,7 @@ frequency), `section.json` (the cross-section as solved) and a plot.
 | Part | Model |
 |---|---|
 | R(f), L(f) | A 2D eddy-current (magneto-quasistatic) solve over every conductor, the reference planes included as copper slabs of their real thickness. Skin effect, proximity effect between traces and the crowding of the return current under the trace come out of the field equation, from DC through the skin-effect transition. Above the frequency where the grid resolves the skin depth, the exact form of a good conductor's surface impedance (R = a sqrt f + b, internal reactance a sqrt f) is fitted to the last solved points. |
-| C(f), G(f) | The 2D field solver of the [PCB toolkit](PCB_TOOLKIT.md) with complex permittivity: each dielectric (core, prepreg, solder mask) follows the causal Djordjevic-Sarkar model through its data-sheet Er and tan d, and the loss is weighted by the field that is really in each material. Solved on two grids and extrapolated to zero cell size. |
+| C(f), G(f) | The 2D field solver of the [PCB toolkit](PCB_TOOLKIT.md) with complex permittivity: each dielectric (core, prepreg, solder mask) follows the causal Djordjevic-Sarkar model through its data-sheet Er and tan d, and the loss is weighted by the field that is really in each material. Solved with boundary elements, as every impedance calculator is. |
 | Roughness | Huray snowball model, or Hammerstad-Bekkadal and Groisse from the RMS roughness, applied to the frequency-dependent part of the copper impedance. Foil presets `std`, `rtf`, `vlp`, `hvlp` carry typical published Huray fits; a fab's measured values are better. |
 | Coupled lines | The exact modal solution of the telegrapher's equations (ZY = T g^2 T^-1), giving the 2n-port admittance and S-parameters of a uniform length at every frequency. Mixed-mode parameters for a pair. |
 
@@ -113,5 +113,6 @@ links to the Touchstone, RLGC and section files.
   plane gaps: see [Routed nets and pairs](SI_NETS.md) for nets as routed; plane gaps are checked in a later phase.
 - The reference planes are solid and wide (25 dielectric heights each
   side). A plane split or a slot under the trace is not modelled here.
-- Microstrip dispersion beyond the quasi-TEM model is not added; it
-  matters above roughly 20 GHz for thick outer dielectrics.
+- Microstrip dispersion beyond the quasi-TEM model is not added here; it
+  matters above roughly 20 GHz for thick outer dielectrics. The microstrip
+  calculators of the [PCB toolkit](PCB_TOOLKIT.md) do include it.
