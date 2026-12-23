@@ -116,7 +116,8 @@ def _mask(pair: bool = False):
               choices=[("none", "Bare copper or OSP"), ("enig", "ENIG"), ("enepig", "ENEPIG"),
                        ("hard_gold", "Hard gold"), ("silver", "Immersion silver"),
                        ("tin", "Immersion tin"), ("hasl", "HASL")],
-              help="Plated only where the trace has no solder mask over it."),
+              help="Plated only where the trace has no solder mask over it. Its "
+                   "thickness is added to the top and both sides of the copper."),
         Input("nickel_t", "Nickel thickness", "length", 5.0, "um", min=0.0, max=50.0,
               show_if={"finish": ["enig", "enepig", "hard_gold"]}),
         Input("nickel_rho", "Nickel resistivity", "resistivity", 10.0, "uohm.cm", min=5.0,
