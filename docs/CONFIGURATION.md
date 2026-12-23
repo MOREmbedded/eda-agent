@@ -29,6 +29,19 @@ server's existing stderr logging):
 - Bearer tokens, OAuth tokens and distributor/Nexar API keys are redacted
   before a line is written, regardless of which code logged it
 
+Tool replies, for debugging (off by default):
+
+- `activity.log` in the workspace keeps the first 200 characters of each
+  reply
+- Set `EDA_AGENT_REPLY_DIR` to a folder to also write every reply there
+  whole, one JSON file per call with its command and parameters. The files
+  hold design data and nothing removes them, so clear the folder yourself
+
+Starting the bridge on demand (off by default): set
+`EDA_AGENT_ALTIUM_SCRIPT_PROJECT` to the full path of the installed
+`Altium_API.PrjScr`. See
+[Getting started](GETTING_STARTED.md#start-the-bridge-on-demand).
+
 Altium 365 takes one of two routes, and sets no default between them:
 
 | Route | Set | Token from |

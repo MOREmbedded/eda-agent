@@ -13,7 +13,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.23.1';
+    SCRIPT_VERSION = '2026.12.23.2';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -160,6 +160,10 @@ Var
     { Full paths of the OutJobs proj_run_outjob opened, each
       wrapped in '|'. The next run closes them. See CloseRunOutJobs. }
     RunOutJobsOpened : String;
+    { Documents project.remove_document took out since the loop started, as     }
+    { project folder, '*', full path, tab: a saved project file can still      }
+    { name them.                                                               }
+    RemovedProjectDocs : String;
     { What each open project's file names, as far as the bridge knows. One
       record per project: Chr(1) PATH Chr(2) file age Chr(2) member file
       names Chr(3), the path upper case, each name upper case and wrapped
@@ -182,6 +186,11 @@ Var
     SavingOff : Boolean;
     SavesHeld : Integer;
     HeldFiles : String;
+    { Full paths of the files this command did not write because they are  }
+    { marked read-only on disk, joined with '|', and how many of them hold }
+    { unsaved edits. See ReadOnlyHeld.                                     }
+    ReadOnlyFiles : String;
+    ReadOnlyUnsaved : Integer;
     { The Config tab's choices, kept in PREFS_FILE. ValueFormat is how a  }
     { component value is written back: 'none' (left as it is), 'rkm'    }
     { (4K7, 2u2) or 'si' (4.7k, 2.2u). ValueUnit is 'with' to add the     }
@@ -672,6 +681,36 @@ Begin
     Addr := LibDocAddress(Doc);
     If (Addr = 0) Or (Addr <> LastCreatedLibDocAddr) Then Exit;
     Result := LastCreatedLibComponent;
+End;
+
+{ FORGET A SYMBOL THAT IS ABOUT TO LEAVE ITS LIBRARY. Call it BEFORE the     }
+{ RemoveSchComponent, while Comp is still a component of Doc. The symbol    }
+{ made last is found by name through the remembered reference, which the   }
+{ library's own index and walk do not need, so it outlived a delete.       }
+{ MEASURED on AD 23.3.1, script 2026.12.09.2: lib_create_symbol GONE_B,    }
+{ lib_delete_component GONE_B, then lib_get_component_details GONE_B        }
+{ answered the whole symbol while lib_get_components no longer listed it;  }
+{ a symbol deleted that was NOT the last one made answered                  }
+{ COMPONENT_NOT_FOUND. GetTargetLibComponent hands the same reference to   }
+{ the drawing commands, so they drew into the removed symbol too.          }
+{ The addresses are compared only when Doc is the library the remembered   }
+{ symbol came from, so a reference into a closed library is never read.    }
+Procedure ForgetLibComponent(Doc : ISch_Document; Comp : ISch_Component);
+Var
+    Same : Boolean;
+Begin
+    If Comp = Nil Then Exit;
+    If RememberedLibComponent(Doc) = Nil Then Exit;
+    Same := False;
+    Try
+        Same := Comp.I_ObjectAddress = LastCreatedLibComponent.I_ObjectAddress;
+    Except
+        Same := False;
+    End;
+    If Not Same Then Exit;
+    LastCreatedLibComponent := Nil;
+    LastCreatedLibComponentName := '';
+    LastCreatedLibDocAddr := 0;
 End;
 
 Procedure SchRegisterObject(Container, Obj : ISch_BasicContainer);
@@ -1967,6 +2006,33 @@ Begin
     End;
 End;
 
+{ ReadOnlyHeld - True when the file at Path is marked read-only on disk, in }
+{ which case the caller must not save it: DoFileSave raises Altium's        }
+{ "Access to the path ... is denied" box, which stops the loop until it is  }
+{ answered, and clears Modified, so the edit then looks saved. Each file is }
+{ named once in the reply. Unsaved says the document holds edits. A folder  }
+{ that refuses the write is not seen here; that save still raises the box.  }
+Function ReadOnlyHeld(Path : String; Unsaved : Boolean) : Boolean;
+Var
+    Attr : Integer;
+Begin
+    Result := False;
+    Attr := -1;
+    Try If FileExists(Path) Then Attr := FileGetAttr(Path); Except Attr := -1; End;
+    If Attr < 0 Then Exit;
+    { Read-only is the lowest attribute bit. }
+    If (Attr Mod 2) = 0 Then Exit;
+    Result := True;
+    If Pos('|' + UpperCase(Path) + '|', '|' + UpperCase(ReadOnlyFiles) + '|') > 0 Then Exit;
+    If ReadOnlyFiles <> '' Then ReadOnlyFiles := ReadOnlyFiles + '|';
+    ReadOnlyFiles := ReadOnlyFiles + Path;
+    If Unsaved Then
+    Begin
+        ReadOnlyUnsaved := ReadOnlyUnsaved + 1;
+        NoteWriteFailed('save:' + ExtractFileName(Path));
+    End;
+End;
+
 { Save every modified IServerDocument the workspace knows about, both     }
 { project-attached docs and free-floating docs (libraries opened           }
 { standalone, scratch docs). Free docs live inside the synthetic           }
@@ -2025,6 +2091,9 @@ Begin
                 If SaveHeldBack(Path) Then Exit;
             Exit;
         End;
+
+        { Asked before SetModified, so an edited sheet keeps its flag. }
+        If ReadOnlyHeld(Path, ServerDoc.Modified Or DocWasEdited(Path)) Then Exit;
 
         { Unconditional flush, Modified flag does not always propagate from   }
         { ProcessControl.PostProcess to the IServerDocument layer in newer    }
@@ -2093,6 +2162,7 @@ Begin
     Try Path := Project.DM_ProjectFullPath; Except End;
     If (Path = '') Or (Not FileExists(Path)) Then Exit;
     If SaveHeldBack(Path) Then Exit;
+    If ReadOnlyHeld(Path, False) Then Exit;
     ProjDoc := Nil;
     Try ProjDoc := Client.GetDocumentByPath(Path); Except End;
     If ProjDoc = Nil Then Exit;
@@ -2324,6 +2394,7 @@ Begin
         ProjectServerDoc := Client.GetDocumentByPath(Project.DM_ProjectFullPath);
         If (ProjectServerDoc <> Nil) And ProjectFileNeedsSave(Project) Then
             If Not SaveHeldBack(Project.DM_ProjectFullPath) Then
+            If Not ReadOnlyHeld(Project.DM_ProjectFullPath, True) Then
             Begin
                 SaveAttempts := SaveAttempts + 1;
                 Try ProjectServerDoc.SetModified(True); Except { CountDirtyInProject reports what stayed unsaved } End;

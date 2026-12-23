@@ -271,6 +271,27 @@ def _trace_log(workspace_dir: Path, msg: str) -> None:
         pass
 
 
+REPLY_DIR_ENV = "EDA_AGENT_REPLY_DIR"
+
+
+def _capture_reply(command: str, params: dict, reply: Any) -> None:
+    """With EDA_AGENT_REPLY_DIR naming a folder, write each bridge reply there
+    whole, with its command and parameters, one JSON file per call.
+    activity.log keeps only the first 200 characters of a reply. Off by
+    default; never raises."""
+    folder = os.environ.get(REPLY_DIR_ENV, "").strip()
+    if not folder:
+        return
+    try:
+        path = Path(folder)
+        path.mkdir(parents=True, exist_ok=True)
+        name = f"{time.time():.3f}_{re.sub(r'[^A-Za-z0-9_.-]', '_', command)}.json"
+        body = {"command": command, "params": params, "reply": reply}
+        (path / name).write_text(json.dumps(body, default=str), encoding="utf-8")
+    except (OSError, TypeError, ValueError):  # a debug copy never fails the call
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Event-driven response pickup (Windows).
 #
@@ -569,7 +590,7 @@ os.environ[SESSION_ENV] = _SESSION_TAG
 _SEQUENCE = itertools.count(1)
 
 
-def dialog_owner(workspace_dir: Path) -> Optional[dict[str, Any]]:
+def dialog_owner(workspace_dir: Path, *, include_request_id: bool = False) -> Optional[dict[str, Any]]:
     """Whose call raised the dialog Altium is showing, from what is on disk.
 
     The handler that raised a modal is still running, so its progress
@@ -599,7 +620,10 @@ def dialog_owner(workspace_dir: Path) -> Optional[dict[str, Any]]:
                 break
     except OSError:
         pass
-    return {"session": tag, "yours": tag == _SESSION_TAG.lower(), "command": command}
+    owner = {"session": tag, "yours": tag == _SESSION_TAG.lower(), "command": command}
+    if include_request_id:
+        owner["request_id"] = request_id
+    return owner
 
 
 def _queue_is_alive(workspace_dir: Path) -> bool:
@@ -1287,11 +1311,26 @@ class AltiumBridge:
         if not self.is_altium_running():
             raise AltiumNotRunningError()
         self.ensure_workspace()
+        self._start_configured_bridge()
         self._attached = True
         self._attach_time = time.monotonic()
         self._start_keepalive()
         logger.info("Attached to Altium Designer (file-based IPC, protocol v%d)", PROTOCOL_VERSION)
         return True
+
+    def _start_configured_bridge(self) -> None:
+        """Start a configured polling loop before publishing a design command."""
+        project_file = os.environ.get("EDA_AGENT_ALTIUM_SCRIPT_PROJECT")
+        if not project_file or sys.platform != "win32":
+            return
+        target = self._wake_target
+        title = self.process_manager.STATUS_FORM_TITLE
+        if target and _is_valid_wake_target(target[0], target[1], title):
+            return
+        if maintenance_in_progress(self.config.workspace_dir):
+            return
+        from .altium_startup import ensure_started
+        ensure_started(self, Path(project_file).expanduser())
 
     def detach(self) -> None:
         self._stop_keepalive()
@@ -1666,13 +1705,14 @@ class AltiumBridge:
             if first_appearance is None and now >= next_dialog_probe:
                 next_dialog_probe = now + _DIALOG_PROBE_EVERY
                 early = self._dialog_probe()
-                if early and early.get("blocked") and self._recover_script_crash(
+                startup_probe = getattr(_CALL, "startup_probe", False)
+                if not startup_probe and early and early.get("blocked") and self._recover_script_crash(
                         request_id, response_path, early) == "continue":
                     continue
                 # A box the crashed call is no longer there to answer: this
                 # call answers it rather than failing on it (see
                 # _clear_orphan_crash).
-                if early and early.get("blocked") and self._clear_orphan_crash(
+                if not startup_probe and early and early.get("blocked") and self._clear_orphan_crash(
                         request_id, early) == "continue":
                     continue
                 # Another session is clearing a crash or restarting the
@@ -1692,13 +1732,16 @@ class AltiumBridge:
                         f"after={waited:.1f}s "
                         f"summary={early.get('summary', '')[:120]}",
                     )
-                    owner = dialog_owner(workspace_dir)
+                    owner = dialog_owner(workspace_dir, include_request_id=True)
+                    owner_id = owner.pop("request_id", None) if owner else None
                     raise AltiumTimeoutError(
                         f"Altium is showing a modal dialog {waited:.0f}s into "
                         f"this call, so the handler cannot run and waiting for "
                         f"the timeout would tell you nothing more."
                         + self._dialog_suffix(early, owner),
                         details={"dialogs": early, "raised_by": owner,
+                                 "dialog_for_request": (
+                                     owner_id == request_id and progress_path.exists()),
                                  "blocked_after_seconds": round(waited, 1)},
                     )
             # DO NOT OPEN AN EMPTY RESPONSE. SaveToFile creates the file
@@ -1784,6 +1827,10 @@ class AltiumBridge:
                     return CommandResponse.from_dict(data)
 
             if time.monotonic() >= deadline:
+                # A failed cold launch may have opened the script compiler.
+                # Return its state without triggering the ordinary restart.
+                if getattr(_CALL, "startup_probe", False):
+                    break
                 # A handler can halt with no box on screen, the box answered
                 # already: its progress file stays, so without this the
                 # wait below ran out every extension first.
@@ -2247,6 +2294,8 @@ class AltiumBridge:
                          timeout: float,
                          max_extensions: Optional[int] = None) -> Any:
         """Execute a command synchronously (blocking)."""
+        if command not in ("application.ping", "application.stop_server"):
+            self._start_configured_bridge()
         if not _unpinned(command, params):
             self._load_session_doc()
         request = CommandRequest(
@@ -2476,7 +2525,10 @@ class AltiumBridge:
         if timeout is None:
             timeout = self.config.poll_timeout
         self._ensure_keepalive()
-        return self._execute_command(command, one_spelling(params or {}), timeout)
+        params = one_spelling(params or {})
+        result = self._execute_command(command, params, timeout)
+        _capture_reply(command, params, result)
+        return result
 
     @contextlib.contextmanager
     def expecting(self, title: str):
@@ -2649,15 +2701,17 @@ class AltiumBridge:
                    f"CALL cmd={command} tag={_SESSION_TAG}")
         loop = asyncio.get_running_loop()
         # The caller's context, so the request carries its turn mark.
+        sent = one_spelling(params or {})
         result = await loop.run_in_executor(
             _executor,
             contextvars.copy_context().run,
             self._execute_command,
             command,
-            one_spelling(params or {}),
+            sent,
             timeout,
             max_extensions,
         )
+        _capture_reply(command, sent, result)
         if _wants_board_in_view(command):
             try:
                 await loop.run_in_executor(

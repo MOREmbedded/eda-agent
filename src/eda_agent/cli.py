@@ -1074,6 +1074,9 @@ def _install_scripts_into(dst: Path, force: bool) -> int:
             return 1
 
     dst.mkdir(parents=True, exist_ok=True)
+    from .config import get_config, write_workspace_pointer, workspace_pointer_file
+    from .config import WORKSPACE_POINTER_FILE
+    pointer = workspace_pointer_file().resolve()
 
     # Only ship the files Altium needs: .pas sources, DFM form files, and
     # the project file. Without .dfm the DFM-backed StatusForm dashboard
@@ -1089,9 +1092,21 @@ def _install_scripts_into(dst: Path, force: bool) -> int:
             continue
         if child.suffix not in allowed_suffixes:
             continue
-        shutil.copy2(child, dst / child.name)
+        deployed = dst / child.name
+        shutil.copy2(child, deployed)
+        if child.name == "Main.pas" and pointer != WORKSPACE_POINTER_FILE:
+            default = str(WORKSPACE_POINTER_FILE).replace("'", "''")
+            chosen = str(pointer).replace("'", "''")
+            source = deployed.read_bytes()
+            old = f"PointerFile := '{default}';".encode()
+            if source.count(old) != 1:
+                print("ERROR: cannot set the workspace pointer in Main.pas.",
+                      file=sys.stderr)
+                return 1
+            deployed.write_bytes(source.replace(
+                old, f"PointerFile := '{chosen}';".encode()))
         if child.suffix == ".pas":
-            _stamp_deployed_unit(dst / child.name)
+            _stamp_deployed_unit(deployed)
         copied += 1
 
     # Publish the workspace path for DelphiScript to pick up, even before
@@ -1100,7 +1115,6 @@ def _install_scripts_into(dst: Path, force: bool) -> int:
     # deriving it from the destination (<dest>\..\workspace) pointed
     # Altium at a folder no request is written to whenever --dest or a
     # registered folder was not the default.
-    from .config import get_config, write_workspace_pointer
     workspace_dir = Path(get_config().workspace_dir)
     workspace_dir.mkdir(parents=True, exist_ok=True)
     write_workspace_pointer(workspace_dir)
@@ -1115,15 +1129,17 @@ def _install_scripts_into(dst: Path, force: bool) -> int:
     if os.path.normcase(str(dst)) in registered:
         print("Altium already loads the script project from this folder.")
     else:
-        print("One-time setup in Altium Designer:")
-        print("  DXP -> Preferences -> Scripting System -> Global Projects")
-        print(f"  Install from file -> select:")
-        print(f"  {prjscr}")
+        print("With Altium running, start the bridge from a terminal:")
+        print(f'  eda-agent relaunch --prjscr "{prjscr}"')
+        print("Or open the project above in Altium and use Run Script.")
+        print("Global Projects registration is optional and can slow down "
+              "other command-line scripts.")
         if registered:
             print("  (Altium currently loads it from elsewhere: "
                   f"{', '.join(map(str, get_registered_scripts_dirs()))})")
     print()
-    print("Each Altium session, start the polling loop via:")
+    print(f"For on-demand startup, set EDA_AGENT_ALTIUM_SCRIPT_PROJECT={prjscr.resolve()}")
+    print("To start the polling loop from the open project:")
     print("  File -> Run Script... -> Altium_API -> Dispatcher.pas -> StartMCPServer -> Run")
     return 0
 

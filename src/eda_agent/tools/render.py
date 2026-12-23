@@ -46,6 +46,8 @@ def _absolute_step_positions(positions, info):
     """
     import math
 
+    from ..units import MM_PER_MIL
+
     x = float(info.get("origin_x") or 0)
     y = float(info.get("origin_y") or 0)
     if not (math.isfinite(x) and math.isfinite(y)):
@@ -53,7 +55,6 @@ def _absolute_step_positions(positions, info):
     if not (x or y):
         return positions
     translated = positions.copy()
-    from ..units import MM_PER_MIL
     translated[:, 0] += x * MM_PER_MIL
     translated[:, 1] += y * MM_PER_MIL
     return translated

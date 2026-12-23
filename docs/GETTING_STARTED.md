@@ -95,6 +95,20 @@ From then on, every Altium startup compiles the script project and the polling l
 
 The polling loop starts and your MCP client can drive Altium.
 
+#### Start the bridge without the menu
+
+With Altium running, `eda-agent relaunch` passes the script project straight to Altium and starts the loop. It needs no Global Projects entry. For scripts in a folder of your own, use the command the installer prints, for example `eda-agent relaunch --prjscr "D:\Board Scripts\Altium_API.PrjScr"`.
+
+The Global Projects entry only adds the script to the Run Script menu. Altium compiles every registered script project before it starts any script from the command line, which can add around 11 seconds to each start. To undo the registration, remove the `Altium_API.PrjScr` entry there and keep the files. Later installs then go to `%USERPROFILE%\EDA Agent\scripts\` unless you pass `--dest`.
+
+#### Start the bridge on demand
+
+Off unless you set it. Put the full path of the installed `Altium_API.PrjScr` in `EDA_AGENT_ALTIUM_SCRIPT_PROJECT`, in the MCP client's settings for this server. Open Altium as usual: the first tool that sends a design command, or `app_attach`, starts the loop if it is not running and waits for its answer before it sends anything. `app_get_report` checks an existing link without starting one.
+
+If Altium already has another copy of the script project registered, install the scripts over that copy or remove its entry first. Altium can otherwise load the registered copy when asked for the other one.
+
+For a workspace of its own, set `EDA_AGENT_POINTER_FILE` and `EDA_AGENT_WORKSPACE` both when you install the scripts and when you start the server, and give that workspace its own script folder.
+
 ### Keeping it up to date
 
 For as long as it runs, the server looks once an hour, in the background, whether this repository has new commits; the look is a cheap check that the branch has moved, and a full check follows only when it has. When there are new commits, the next tool reply says so and lists them, `app_ping` and `app_context` repeat it, and the assistant asks you before installing anything. A check that fails is reported once too. A copy installed with pip from this repository compares the commit it was installed from with the latest one; any other pip install compares its version with the one here. Either says how to upgrade. If you agree, `server_update(apply=True)` fast-forwards your clone, reinstalls when the dependencies changed, copies the Altium scripts again when they changed and restarts the polling loop. Then reconnect the server (`/mcp` in Claude Code) to run the new Python. From a terminal, the same thing is:

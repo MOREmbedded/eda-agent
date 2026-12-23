@@ -51,7 +51,6 @@ maturity classification for every tool.
 - **Hertzon planar designs.** Results of Hertzon's planar method of moments
   (0.4.22 and later) are reported with their unknowns and mesh instead of
   tetrahedra and adaptive passes.
-
 - **Name and Description for API-made library items.** `desCreateSymbol` /
   `desCreateFootprint` cannot carry an item's Comment (Explorer's Name) or
   Description, so `altium365_create_draft_from_file` now sends them right
@@ -115,6 +114,33 @@ maturity classification for every tool.
   folder. See [Hertzon](docs/HERTZON.md). UNVERIFIED against a real
   Hertzon install: tested against a stand-in that follows Hertzon's
   documented `cli_schema` 1 contract.
+
+### Merged from upstream (2026-12-23, script 2026.12.23.2)
+
+- **Upstream salitronic/eda-agent merged up to 3a606c6f** (44 commits,
+  0.8.7.dev0). Its live checks were made by its author; nothing in it has
+  run on this fork's own Altium yet.
+- **New tools:** `pcb_compare_boards`, `sch_compare_sheets`,
+  `pcb_import_dxf`, `lib_render_symbol`, `lib_bodies_to_generic` (extruded
+  bodies become STEP models), `proj_outjob_outputs`,
+  `proj_device_sheet_folders`, `sch_place_device_sheet`,
+  `proj_vcs_status`, `proj_update_drawing` (Draftsman).
+- **Libraries:** a pad's own mask or paste shape is read and can be reset; a
+  command given `library_path` refuses a library that is not there or does
+  not come forward; `lib_add_pins` refuses a key it does not read, such as
+  `orientation`; a part placed on a board takes its footprint from the library
+  it names.
+- **Saving:** a file marked read-only is not saved and is named in the
+  reply, so Altium shows no "access denied" box.
+- **Starting the bridge:** `EDA_AGENT_ALTIUM_SCRIPT_PROJECT` starts it on
+  the first design command (off by default), and `eda-agent relaunch` needs
+  no Global Projects entry. `EDA_AGENT_REPLY_DIR` keeps every reply whole
+  for debugging.
+- **Kept from this fork:** the connectivity rebuild before nets are analysed
+  (every net is then analysed too, as upstream does), top-side placement
+  followed by the flip, and this fork's own symbol preview.
+- **Left out:** the status window's new layout, language switch and icons,
+  and its sponsor button.
 
 ### Merged from upstream (2026-11-22, script 2026.11.22.1)
 

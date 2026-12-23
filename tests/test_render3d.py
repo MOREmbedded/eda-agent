@@ -528,6 +528,41 @@ def test_mask_over_a_track_rises_in_a_soft_shoulder_not_a_cliff(px_per_mm):
     assert math.degrees(math.atan(slope)) < 15
 
 
+@pytest.mark.parametrize("role, rgb, finish", [
+    ("Body", (0.0, 0.2, 1.0), "body"),
+    ("white", (0.9, 0.9, 0.7), "white"),
+    ("", (0.04, 0.03, 0.02), "body"),
+])
+def test_step_colour_and_finish_are_independent(role, rgb, finish):
+    from eda_agent.render3d.parts import MATERIALS, material_for, _srgb_to_linear
+
+    original = MATERIALS[finish].copy()
+    actual = material_for(role, rgb)
+    assert actual == {**original, "base": tuple(map(_srgb_to_linear, rgb))}
+    assert MATERIALS[finish] == original
+
+
+@pytest.mark.parametrize("role, rgb, finish", [
+    ("metal", (0.8, 0.4, 0.2), "metal"),
+    ("gold", (0.5, 0.5, 0.5), "gold"),
+    ("", (0.6, 0.6, 0.6), "metal"),
+    ("", (0.8, 0.6, 0.1), "gold"),
+])
+def test_plating_keeps_the_colour_of_its_metal(role, rgb, finish):
+    from eda_agent.render3d.parts import MATERIALS, material_for
+
+    assert material_for(role, rgb) == MATERIALS[finish]
+
+
+def test_step_optical_materials_and_missing_colours_keep_defaults():
+    from eda_agent.render3d.parts import MATERIALS, material_for
+
+    assert material_for("lens", (1, 0, 0)) == MATERIALS["lens"]
+    assert material_for("body", None) == MATERIALS["body"]
+    assert material_for("body", (1, 0, 0, 0.5)) == MATERIALS["body"]
+    assert material_for("", (1, 0, 0, 0.5))["transmission"] == 0.5
+
+
 def test_step_origin_translates_xy_once_without_changing_z_or_source():
     from eda_agent.tools.render import _absolute_step_positions
 
@@ -552,28 +587,3 @@ def test_step_origin_defaults_and_invalid_coordinates():
         _absolute_step_positions(vertices, {"origin_y": 100}), [[0, 2.54, 0]])
     with pytest.raises(ValueError):
         _absolute_step_positions(vertices, {"origin_x": "nan"})
-
-
-@pytest.mark.parametrize("role, rgb, finish", [
-    ("Body", (0.0, 0.2, 1.0), "body"),
-    ("metal", (0.8, 0.4, 0.2), "metal"),
-    ("", (0.6, 0.6, 0.6), "metal"),
-    ("", (0.8, 0.6, 0.1), "gold"),
-    ("", (0.04, 0.03, 0.02), "body"),
-])
-def test_step_colour_and_finish_are_independent(role, rgb, finish):
-    from eda_agent.render3d.parts import MATERIALS, material_for, _srgb_to_linear
-
-    original = MATERIALS[finish].copy()
-    actual = material_for(role, rgb)
-    assert actual == {**original, "base": tuple(map(_srgb_to_linear, rgb))}
-    assert MATERIALS[finish] == original
-
-
-def test_step_optical_materials_and_missing_colours_keep_defaults():
-    from eda_agent.render3d.parts import MATERIALS, material_for
-
-    assert material_for("lens", (1, 0, 0)) == MATERIALS["lens"]
-    assert material_for("body", None) == MATERIALS["body"]
-    assert material_for("body", (1, 0, 0, 0.5)) == MATERIALS["body"]
-    assert material_for("", (1, 0, 0, 0.5))["transmission"] == 0.5

@@ -6392,6 +6392,14 @@ Begin
                 Continue;
             End;
 
+            { Routed copper only: a line on a mechanical, keep-out or overlay }
+            { layer is not a trace, nor is the hatching of a pour.            }
+            If (Not ILayer.IsSignalLayer(Obj.Layer)) Or PourOwnsPrim(Obj) Then
+            Begin
+                Obj := Iterator.NextPCBObject;
+                Continue;
+            End;
+
             SegLen := 0;
             If Obj.ObjectId = eTrackObject Then
             Begin
@@ -15100,6 +15108,13 @@ Begin
         Finally
             PcbEndEdit(0);
         End;
+        { Then have Altium re-derive each net's ratsnest, as it does after an }
+        { edit. A build without AnalyzeNet keeps the rebuild above.           }
+        For I := 0 To Names.Count - 1 Do
+        Begin
+            Net := FindNetByName(Board, Names[I]);
+            If Net <> Nil Then Try Board.AnalyzeNet(Net); Except End;
+        End;
         Result := True;
     Finally
         Names.Free;
@@ -15207,43 +15222,72 @@ Begin
 End;
 
 {..............................................................................}
-{ PolygonAreaSqMils - Compute a polygon's outline area in SQUARE MILS via the  }
-{ shoelace formula over its line vertices. Altium's IPCB_Polygon.AreaSize is   }
-{ unreliable (it can exceed the bounding box) and IPCB_Polygon.GeometricPolygon }
-{ is undeclared in this script binding, so this vertex sum is the trustworthy   }
-{ area. CRITICAL: convert each coord to mils (/ 10000.0, a REAL division)       }
-{ BEFORE multiplying -- raw internal coords (~2e7) overflow 32-bit integer      }
+{ PolygonAreaSqMils - Compute a polygon's outline area in SQUARE MILS by the   }
+{ shoelace formula. An arc edge is walked in steps of at most 2 degrees from    }
+{ its start vertex to the next one, so a rounded or arc-sided pour counts its   }
+{ bulge. IPCB_Polygon.GeometricPolygon is undeclared in this script binding.    }
+{ CRITICAL: convert each coord to mils (/ 10000.0, a REAL division) BEFORE      }
+{ multiplying -- raw internal coords (~2e7) overflow 32-bit integer             }
 { multiplication and yield garbage.                                            }
 {..............................................................................}
 
 Function PolygonAreaSqMils(Poly : IPCB_Polygon) : Double;
 Var
-    I, N : Integer;
-    Ax, Ay, Bx, By, Sum : Double;
+    I, K, N, Steps : Integer;
+    Vx, Vy, Cx, Cy, Rr, A1, A2, Sweep, Ang, Sx, Sy, ToRad : Double;
+    PrevX, PrevY, FirstX, FirstY, Qx, Qy, Sum : Double;
+    IsFwd : Boolean;
 Begin
     Result := 0;
     N := 0;
     Try N := Poly.PointCount; Except End;
     If N < 3 Then Exit;
+    ToRad := 3.14159265358979 / 180.0;
     Sum := 0;
+    PrevX := 0; PrevY := 0; FirstX := 0; FirstY := 0;
     For I := 0 To N - 1 Do
     Begin
         Try
-            Ax := Poly.Segments[I].vx / 10000.0;
-            Ay := Poly.Segments[I].vy / 10000.0;
-            If I < N - 1 Then
+            Vx := Poly.Segments[I].vx / 10000.0;
+            Vy := Poly.Segments[I].vy / 10000.0;
+            If I = 0 Then
             Begin
-                Bx := Poly.Segments[I + 1].vx / 10000.0;
-                By := Poly.Segments[I + 1].vy / 10000.0;
+                FirstX := Vx; FirstY := Vy;
             End
             Else
+                Sum := Sum + (PrevX * Vy - Vx * PrevY);
+            PrevX := Vx; PrevY := Vy;
+            If Poly.Segments[I].Kind <> ePolySegmentLine Then
             Begin
-                Bx := Poly.Segments[0].vx / 10000.0;
-                By := Poly.Segments[0].vy / 10000.0;
+                Cx := Poly.Segments[I].cx / 10000.0;
+                Cy := Poly.Segments[I].cy / 10000.0;
+                A1 := Poly.Segments[I].Angle1;
+                A2 := Poly.Segments[I].Angle2;
+                Rr := Sqrt((Vx - Cx) * (Vx - Cx) + (Vy - Cy) * (Vy - Cy));
+                Sweep := A2 - A1;
+                While Sweep < 0 Do Sweep := Sweep + 360.0;
+                While Sweep >= 360.0 Do Sweep := Sweep - 360.0;
+                If Sweep = 0 Then Sweep := 360.0;
+                { The arc runs from this vertex to the next: from Angle1 when  }
+                { its Angle1 end sits on this vertex, else from Angle2 back.   }
+                Sx := Cx + Rr * Cos(A1 * ToRad);
+                Sy := Cy + Rr * Sin(A1 * ToRad);
+                IsFwd := (Sx - Vx) * (Sx - Vx) + (Sy - Vy) * (Sy - Vy) < Rr * Rr * 0.0001 + 1e-12;
+                Steps := Trunc(Sweep / 2.0);
+                If Steps < 2 Then Steps := 2;
+                For K := 1 To Steps - 1 Do
+                Begin
+                    If IsFwd Then Ang := A1 + Sweep * K / Steps
+                    Else Ang := A2 - Sweep * K / Steps;
+                    Qx := Cx + Rr * Cos(Ang * ToRad);
+                    Qy := Cy + Rr * Sin(Ang * ToRad);
+                    Sum := Sum + (PrevX * Qy - Qx * PrevY);
+                    PrevX := Qx; PrevY := Qy;
+                End;
             End;
-            Sum := Sum + (Ax * By - Bx * Ay);
         Except End;
     End;
+    Sum := Sum + (PrevX * FirstY - FirstX * PrevY);
     Result := Abs(Sum) / 2.0;
 End;
 
@@ -16759,6 +16803,7 @@ Var
     Iterator : IPCB_BoardIterator;
     Obj : IPCB_Primitive;
     TrkObj : IPCB_Track;
+    ArcObj : IPCB_Arc;
     Outline : IPCB_BoardOutline;
     LayerStack : IPCB_LayerStack_V7;
     LayerObj : IPCB_LayerObject_V7;
@@ -16767,7 +16812,7 @@ Var
     TrackCount, ViaCount, PadCount, CompCount : Integer;
     FillCount, TextCount, PolyCount, ConnCount : Integer;
     LayerCount : Integer;
-    TotalTraceLen, DX, DY : Double;
+    TotalTraceLen, DX, DY, Sweep : Double;
     BoardWidth, BoardHeight, BoardArea : Double;
 Begin
     Board := GetPCBBoardAnywhere(0);
@@ -16787,9 +16832,11 @@ Begin
     ConnCount := 0;
     TotalTraceLen := 0;
 
-    // Count all object types in a single pass
+    { Count all object types in a single pass. The trace length is routed  }
+    { copper only, tracks and arcs on signal layers: a line on a mechanical, }
+    { keep-out or overlay layer is not a trace, nor is a pour's hatching.   }
     Iterator := Board.BoardIterator_Create;
-    Iterator.AddFilter_ObjectSet(MkSet(eTrackObject, eViaObject, ePadObject,
+    Iterator.AddFilter_ObjectSet(MkSet(eTrackObject, eArcObject, eViaObject, ePadObject,
         eComponentObject, eFillObject, eTextObject, ePolyObject, eConnectionObject));
     Iterator.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
     Iterator.AddFilter_Method(eProcessAll);
@@ -16801,9 +16848,25 @@ Begin
         Begin
             Inc(TrackCount);
             TrkObj := Obj;
-            DX := CoordToMilsF(TrkObj.X2) - CoordToMilsF(TrkObj.X1);
-            DY := CoordToMilsF(TrkObj.Y2) - CoordToMilsF(TrkObj.Y1);
-            TotalTraceLen := TotalTraceLen + Sqrt(DX * DX + DY * DY);
+            If ILayer.IsSignalLayer(TrkObj.Layer) And (Not PourOwnsPrim(Obj)) Then
+            Begin
+                DX := CoordToMilsF(TrkObj.X2) - CoordToMilsF(TrkObj.X1);
+                DY := CoordToMilsF(TrkObj.Y2) - CoordToMilsF(TrkObj.Y1);
+                TotalTraceLen := TotalTraceLen + Sqrt(DX * DX + DY * DY);
+            End;
+        End
+        Else If Obj.ObjectId = eArcObject Then
+        Begin
+            ArcObj := Obj;
+            Try
+                If ILayer.IsSignalLayer(ArcObj.Layer) And (Not PourOwnsPrim(Obj)) Then
+                Begin
+                    Sweep := ArcObj.EndAngle - ArcObj.StartAngle;
+                    If Sweep <= 0 Then Sweep := Sweep + 360;
+                    TotalTraceLen := TotalTraceLen
+                        + CoordToMilsF(ArcObj.Radius) * Sweep * 3.14159265358979 / 180.0;
+                End;
+            Except End;
         End
         Else If Obj.ObjectId = eViaObject Then Inc(ViaCount)
         Else If Obj.ObjectId = ePadObject Then Inc(PadCount)
@@ -19329,6 +19392,51 @@ Begin
         + '"net":"' + EscapeJsonString(NetStr) + '"}');
 End;
 
+{ Primitives a component holds besides its designator and comment texts:     }
+{ none means no footprint came with it.                                       }
+Function ComponentPrimitiveCount(Comp : IPCB_Component) : Integer;
+Var
+    It : IPCB_GroupIterator;
+    P : IPCB_Primitive;
+    N : Integer;
+Begin
+    N := 0;
+    It := Comp.GroupIterator_Create;
+    Try
+        It.AddFilter_ObjectSet(MkSet(ePadObject, eTrackObject, eArcObject, eFillObject,
+            eRegionObject, eComponentBodyObject, eViaObject));
+        P := It.FirstPCBObject;
+        While P <> Nil Do
+        Begin
+            N := N + 1;
+            P := It.NextPCBObject;
+        End;
+    Finally
+        Comp.GroupIterator_Destroy(It);
+    End;
+    Result := N;
+End;
+
+{ Load a footprint into a new component. FileName names the PcbLib itself;  }
+{ SourceComponentLibrary names a component library (IntLib, DbLib) and      }
+{ finds the footprint by name among the installed libraries, so it is the  }
+{ second try. False when neither brought any primitive.                     }
+Function LoadFootprintInto(Comp : IPCB_Component; Footprint, LibRef, LibPath : String) : Boolean;
+Var
+    Loaded : Boolean;
+Begin
+    Try Comp.LoadFromLibrary('FootPrint=' + Footprint + '|FileName=' + LibPath); Except End;
+    If ComponentPrimitiveCount(Comp) = 0 Then
+    Begin
+        Try
+            Comp.LoadFromLibrary('SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
+                + '|SourceComponentLibrary=' + LibPath);
+        Except End;
+    End;
+    Loaded := ComponentPrimitiveCount(Comp) > 0;
+    Result := Loaded;
+End;
+
 {..............................................................................}
 { PCB_PlaceComponent - Place a footprint from a PcbLib directly onto the      }
 { board, WITHOUT an ECO. This is the scriptable substitute for Design >       }
@@ -19418,9 +19526,13 @@ Begin
         End;
 
         Comp.Board := Board;
-        LoadStr := 'SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
-                 + '|SourceComponentLibrary=' + LibPath;
-        Comp.LoadFromLibrary(LoadStr);
+        If Not LoadFootprintInto(Comp, Footprint, LibRef, LibPath) Then
+        Begin
+            PCBServer.DestroyPCBObject(Comp);
+            Result := BuildErrorResponse(RequestId, 'FOOTPRINT_NOT_FOUND',
+                'No footprint ' + Footprint + ' was loaded from ' + LibPath + '; nothing was placed');
+            Exit;
+        End;
         { Side, then turn, then origin: the origin is assigned last so it }
         { lands exactly, whatever the side and the turn did to it.      }
         Comp.Layer := CompLayer;
@@ -19591,7 +19703,7 @@ Var
     Net : IPCB_Net;
     PlacementsStr, BoardPathStr, OnePlace, Remaining, LoadStr : String;
     Footprint, LibPath, LibRef, Designator, Comment, LayerStr : String;
-    UniqueIdStr, PadNetsStr, PadName, NetName, BadLayers : String;
+    UniqueIdStr, PadNetsStr, PadName, NetName, BadLayers, MissingFp : String;
     PlacedCount, FailedCount, SepPos, LabelsOff : Integer;
     X, Y : Double;
     OldX, OldY, DX, DY, CenterX, CenterY : TCoord;
@@ -19601,6 +19713,7 @@ Var
 Begin
     BoardPathStr  := ExtractJsonValue(Params, 'board_path');
     PlacementsStr := ExtractJsonValue(Params, 'placements');
+    MissingFp := '';
     LabelsOff := 0;
     Board := ResolvePCBBoard(BoardPathStr);
     If Board = Nil Then
@@ -19672,9 +19785,15 @@ Begin
             End;
 
             Comp.Board := Board;
-            LoadStr := 'SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
-                     + '|SourceComponentLibrary=' + LibPath;
-            Comp.LoadFromLibrary(LoadStr);
+            If Not LoadFootprintInto(Comp, Footprint, LibRef, LibPath) Then
+            Begin
+                PCBServer.DestroyPCBObject(Comp);
+                FailedCount := FailedCount + 1;
+                If MissingFp = '' Then MissingFp := Footprint
+                Else If Pos(Footprint, MissingFp) = 0 Then
+                    MissingFp := MissingFp + ', ' + Footprint;
+                Continue;
+            End;
             { Load on the TOP layer whatever the caller asked for. The side
               change happens once, after registration, because that is what
               makes Altium MIRROR the primitives: assigning Comp.Layer here
@@ -19789,6 +19908,7 @@ Begin
         '{"placed":' + IntToStr(PlacedCount)
         + ',"failed":' + IntToStr(FailedCount)
         + ',"unknown_layers":"' + EscapeJsonString(BadLayers) + '"'
+        + ',"missing_footprints":"' + EscapeJsonString(MissingFp) + '"'
         + ',"label_layers_unknown":' + IntToStr(LabelsOff)
         + ',"total":' + IntToStr(PlacedCount + FailedCount) + '}');
 End;
@@ -23302,6 +23422,119 @@ Begin
         '{"launched":true,"modal":true,'
         + '"note":"The Teardrop dialog is modal and cannot be suppressed from '
         + 'script; choose Add or Remove and confirm it in Altium."}');
+End;
+
+{..............................................................................}
+{ BoardObjectTallyJson - how many objects of each kind lie on each layer of   }
+{ the board, as a JSON object of "kind@layer": count, for before / after.    }
+{..............................................................................}
+Function BoardObjectTallyJson(Board : IPCB_Board) : String;
+Var
+    Iter : IPCB_BoardIterator;
+    Obj : IPCB_Primitive;
+    Key, Kind : String;
+    Idx, I, Id : Integer;
+    T : TStringList;
+Begin
+    T := TStringList.Create;
+    Try
+        Iter := Board.BoardIterator_Create;
+        Try
+            Iter.AddFilter_ObjectSet(MkSet(eTrackObject, eArcObject, eTextObject, eFillObject,
+                eRegionObject, ePolyObject, ePadObject, eViaObject, eComponentBodyObject,
+                eDimensionObject));
+            Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+            Iter.AddFilter_Method(eProcessAll);
+            Obj := Iter.FirstPCBObject;
+            While Obj <> Nil Do
+            Begin
+                Id := Obj.ObjectId;
+                If Id = eTrackObject Then Kind := 'track'
+                Else If Id = eArcObject Then Kind := 'arc'
+                Else If Id = eTextObject Then Kind := 'text'
+                Else If Id = eFillObject Then Kind := 'fill'
+                Else If Id = eRegionObject Then Kind := 'region'
+                Else If Id = ePolyObject Then Kind := 'polygon'
+                Else If Id = ePadObject Then Kind := 'pad'
+                Else If Id = eViaObject Then Kind := 'via'
+                Else If Id = eComponentBodyObject Then Kind := 'body'
+                Else If Id = eDimensionObject Then Kind := 'dimension'
+                Else Kind := 'other';
+                Key := Kind + '@';
+                Try Key := Key + LayerDisplayName(Obj.Layer); Except End;
+                Idx := T.IndexOfName(Key);
+                If Idx < 0 Then T.Add(Key + '=1')
+                Else T.Values[Key] := IntToStr(StrToIntDef(T.Values[Key], 0) + 1);
+                Obj := Iter.NextPCBObject;
+            End;
+        Finally
+            Board.BoardIterator_Destroy(Iter);
+        End;
+        Result := '{';
+        For I := 0 To T.Count - 1 Do
+        Begin
+            If I > 0 Then Result := Result + ',';
+            Key := T.Names[I];
+            Result := Result + '"' + EscapeJsonString(Key) + '":'
+                + IntToStr(StrToIntDef(T.Values[Key], 0));
+        End;
+        Result := Result + '}';
+    Finally
+        T.Free;
+    End;
+End;
+
+{..............................................................................}
+{ PCB_ImportDxf - import an AutoCAD .dxf or .dwg into the focused board with  }
+{ Altium's own importer (File > Import, PCB:Import). The importer always     }
+{ shows its "Import from AutoCAD" dialog, which the caller answers. The      }
+{ board's objects are counted per kind and layer before and after.           }
+{ Params: file_path (required).                                              }
+{..............................................................................}
+Function PCB_ImportDxf(Params : String; RequestId : String) : String;
+Var
+    Board : IPCB_Board;
+    FilePath, Ext, BeforeJson, AfterJson, BoardName : String;
+Begin
+    FilePath := ExtractJsonValue(Params, 'file_path');
+    Ext := LowerCase(ExtractFileExt(FilePath));
+    If (FilePath = '') Or Not FileExists(FilePath) Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'FILE_NOT_FOUND', 'Drawing not found: ' + FilePath);
+        Exit;
+    End;
+    If (Ext <> '.dxf') And (Ext <> '.dwg') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'BAD_FILE', 'The importer reads .dxf and .dwg files');
+        Exit;
+    End;
+    Board := GetPCBBoardAnywhere(0);
+    If Board = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+        Exit;
+    End;
+    BoardName := '';
+    Try BoardName := Board.FileName; Except End;
+    BeforeJson := BoardObjectTallyJson(Board);
+
+    ResetParameters;
+    AddStringParameter('Format', 'AutoCAD Files (*.DXF; *.DWG)');
+    AddStringParameter('Filename', FilePath);
+    RunProcess('PCB:Import');
+
+    Board := GetPCBBoardAnywhere(0);
+    AfterJson := '{}';
+    If Board <> Nil Then
+    Begin
+        Try Board.ViewManager_FullUpdate; Except End;
+        AfterJson := BoardObjectTallyJson(Board);
+    End;
+    Result := BuildSuccessResponse(RequestId,
+        '{"file_path":"' + EscapeJsonString(FilePath) + '"'
+        + ',"board":"' + EscapeJsonString(BoardName) + '"'
+        + ',"before":' + BeforeJson
+        + ',"after":' + AfterJson + '}');
 End;
 
 { True when Angle reads the same as one of the angles in Rots (degrees, any  }
@@ -37449,6 +37682,7 @@ Begin
         'apply_silk_clip_plan': Result := PCB_ApplySilkClipPlan(Params, RequestId);
         'clone_silk_track_fragment': Result := PCB_CloneSilkTrackFragment(Params, RequestId);
         'get_overlay_tracks':  Result := PCB_GetOverlayTracks(Params, RequestId);
+        'import_dxf':              Result := PCB_ImportDxf(Params, RequestId);
         'autoplace_silkscreen':    Result := PCB_AutoplaceSilkscreen(Params, RequestId);
         'tune_length':             Result := PCB_TuneLength(Params, RequestId);
         'panelize':                Result := PCB_Panelize(Params, RequestId);
