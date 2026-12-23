@@ -118,7 +118,7 @@ A new part takes a few large steps instead of hundreds of clicks:
 | Upload | `altium365_create_draft_from_file` | Puts it in an Altium 365 `__Draft` folder with its name and description. It never releases anything |
 | Reuse | `altium365_where_used` | Names every project and release that uses an item, before you change it |
 
-See [Using the tools](docs/USING_THE_TOOLS.md), [Skills and rules](skills/README.md) and [Part sourcing](docs/PART_SOURCING.md).
+See [Using the tools](docs/USING_THE_TOOLS.md), [Skills and the rule gate](docs/SKILLS.md) and [Part sourcing](docs/PART_SOURCING.md).
 
 ### Simulate the real board
 
@@ -181,7 +181,7 @@ The same pages, with search, are on the [website](https://morembedded.github.io/
 
 | Design and libraries | What it covers |
 |---|---|
-| [Skills and rules](skills/README.md) | House rules as `rules.yaml`, workspace overrides, the rule gate |
+| [Skills and rules](skills/README.md) · [Rule gate](docs/SKILLS.md) | House rules as `rules.yaml`, workspace overrides, what the gate refuses and when |
 | [Profiles](docs/PROFILES.md) | House style per company or project: naming, rules, fab data, templates |
 | [Design modes](docs/DESIGN_MODES.md) | Reference redraw, dev-kit derivative, schematic only, layout only |
 | [Autonomous design](docs/AUTONOMOUS_DESIGN.md) | A full spec-to-board run from any MCP client |
