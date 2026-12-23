@@ -63,7 +63,7 @@ def _register_calculators(mcp):
         spacing_mils: float = 0.0,
         solder_mask_mils: float = 0.6,
     ) -> dict[str, Any]:
-        """Trace WIDTH for a target impedance, by field solver.
+        """Trace WIDTH for an impedance, by field solver.
 
         Searches the same field solver, so it round-trips with the forward
         calculation. Offline. Read real heights and Er with
