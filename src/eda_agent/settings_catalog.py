@@ -83,6 +83,11 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "Where Python writes the resolved workspace path for the Altium "
            "script to read (DelphiScript cannot read environment variables). "
            "Mainly for tests."),
+    EnvVar("EDA_AGENT_ALTIUM_SCRIPT_PROJECT", "Workspace and Altium bridge",
+           "off",
+           "Full path of the installed `Altium_API.PrjScr`. When set, the "
+           "first design command starts the polling loop in the open Altium "
+           "if it is not running."),
     EnvVar("EDA_AGENT_ALTIUM_PROCESS", "Workspace and Altium bridge",
            "`X2.exe`, then `DXP.exe`",
            "The Altium process name `doctor` and the bridge look for, if "
@@ -115,6 +120,10 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar("EDA_AGENT_LOG_DIR", "Logs and token usage",
            r"`%USERPROFILE%\EDA Agent\logs`",
            "Folder of the rotating, secret-redacting server log."),
+    EnvVar("EDA_AGENT_REPLY_DIR", "Logs and token usage", "off",
+           "A folder that keeps every bridge reply whole, one JSON file per "
+           "call with its command and parameters, for debugging. The files "
+           "hold design data and are never cleared."),
     EnvVar("EDA_AGENT_LOG_MAX_MB", "Logs and token usage", "10",
            "Rotate a log file at this size."),
     EnvVar("EDA_AGENT_LOG_BACKUPS", "Logs and token usage", "5",

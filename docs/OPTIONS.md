@@ -29,6 +29,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 |---|---|---|
 | `EDA_AGENT_WORKSPACE` | `%USERPROFILE%\EDA Agent\workspace` | The folder Python and the Altium script exchange request and response files through. Must agree on both sides; `eda-agent health` checks it. |
 | `EDA_AGENT_POINTER_FILE` | `C:\ProgramData\eda-agent\workspace-path.txt` | Where Python writes the resolved workspace path for the Altium script to read (DelphiScript cannot read environment variables). Mainly for tests. |
+| `EDA_AGENT_ALTIUM_SCRIPT_PROJECT` | off | Full path of the installed `Altium_API.PrjScr`. When set, the first design command starts the polling loop in the open Altium if it is not running. |
 | `EDA_AGENT_ALTIUM_PROCESS` | `X2.exe`, then `DXP.exe` | The Altium process name `doctor` and the bridge look for, if yours differs. |
 | `EDA_AGENT_ALTIUM_DIR` | found from the registry | Altium's install folder, used to read its translated menu and dialog captions. Set it to aim at a second Altium version. |
 | `EDA_AGENT_KEEP_BOARD_IN_VIEW` | off | `1` fits the board or sheet in view after each edit, at most every two seconds. Same as Keep board in view on the Config tab; either one turns it on. |
@@ -58,6 +59,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 | Variable | Default | What it does |
 |---|---|---|
 | `EDA_AGENT_LOG_DIR` | `%USERPROFILE%\EDA Agent\logs` | Folder of the rotating, secret-redacting server log. |
+| `EDA_AGENT_REPLY_DIR` | off | A folder that keeps every bridge reply whole, one JSON file per call with its command and parameters, for debugging. The files hold design data and are never cleared. |
 | `EDA_AGENT_LOG_MAX_MB` | 10 | Rotate a log file at this size. |
 | `EDA_AGENT_LOG_BACKUPS` | 5 | Rotated log files kept. |
 | `EDA_AGENT_LOG_TOTAL_MAX_MB` | 200 | Hard cap for the whole log folder. The oldest rotated files go first. |
