@@ -285,6 +285,24 @@ with `mpn`, `manufacturer`, `description`, `package`, `component_type`,
 folded (`STM32F103C8Tx` is a family), and only chip R and C get a
 parametric match. `report_csv` writes one row per line for Excel.
 
+`altium365_where_used` answers which projects and releases use a symbol,
+footprint or component, over every project of the workspace. It reads an
+index that `altium365_scan_where_used` keeps in `where_used/` next to the
+library database: each project's managed parts in the current design (all
+variants) and in every release. The first scan reads every project and
+takes minutes; later ones read only projects that changed, failed or were
+read more than a day ago, and a scan that stops goes on where it stopped
+(`eda-agent altium365-scan-where-used` runs one to the end). "Not used" is
+said only when every project was read. Otherwise the answer names the
+projects that were not. UNVERIFIED live: tested against recorded replies,
+not yet run on a workspace.
+
+New items are made through the API: `altium365_create_draft_from_file`
+puts a finished symbol or footprint into a `__Draft` folder in seconds. The
+earlier route through Altium's Explorer panel
+(`altium365_create_draft_item`) failed in every logged use and is gone; a
+call to it answers with the tool to use.
+
 3D models: the GraphQL schema has no list of 3D model items. A
 component's `model3D` link is all it gives, and a footprint's revision
 only counts its child items without naming them. `altium365_scan_3d_models`

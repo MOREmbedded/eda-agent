@@ -426,8 +426,9 @@ PROFILE_KEYS: dict[str, dict[str, str]] = {
     },
     "document_settings.json": {
         "schematic_units": "Units for new schematic documents.",
-        "pcb_units": "Units for new boards (documentation only: no bridge "
-                     "command sets them on a live board).",
+        "pcb_units": "Units for new boards (documentation only for a board; "
+                     "a footprint library follows them when it has none of "
+                     "its own).",
         "schematic_snap_grid_mil": "Schematic snap grid, in mils.",
         "schematic_visible_grid_mil": "Schematic visible grid, in mils.",
     },
@@ -436,3 +437,20 @@ PROFILE_KEYS: dict[str, dict[str, str]] = {
                   "\"pvt\"]`. Absent means none.",
     },
 }
+        "symbol_units": "Units `lib_open_library` sets on a symbol library "
+                        "(default: `schematic_units`).",
+        "symbol_snap_grid_mil": "Its snap grid, in mils (default: the "
+                                "schematic's).",
+        "symbol_visible_grid_mil": "Its visible grid, in mils (default: the "
+                                   "schematic's).",
+        "symbol_show_hidden_pins": "Whether it shows hidden pins.",
+        "symbol_show_comment_designator": "Whether it shows Comment and "
+                                          "Designator; no script can set it, so "
+                                          "it is listed to be ticked by hand.",
+        "footprint_units": "Units `lib_open_library` sets on a footprint "
+                           "library, `mm` or `mil` (default: `pcb_units`).",
+        "footprint_snap_grid_mm": "Its Global Board Snap Grid step, in mm.",
+        "footprint_snap_distance_mm": "Its Snap Distance, in mm; listed to be "
+                                      "set by hand.",
+        "footprint_axis_snap_range_mm": "Its Axis Snap Range, in mm; listed "
+                                        "to be set by hand.",

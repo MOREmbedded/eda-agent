@@ -205,8 +205,21 @@ reading past the 10,000-row `totalCount` cap with several readers, and
 continues an interrupted scan. `altium365_update_library` refreshes it in
 a minute or two, `altium365_search_library` and `lib_search` search it
 offline, and `altium365_library_report` reports gaps and, given your
-design folders, placements of an older revision. Apart from this copy,
-which you ask for, nothing Altium 365 returns is written to disk.
+design folders, placements of an older revision.
+
+`altium365_scan_where_used` reads which managed parts every project of the
+workspace uses, in its current design and its releases, into an index
+beside that copy; `altium365_where_used` then answers "which projects use
+this symbol?" offline for any number of items at once. Ask it before
+changing the pins of an existing symbol. Apart from these two copies, which
+you ask for, nothing Altium 365 returns is written to disk.
+
+**Open a library ready to work in.** `lib_open_library` opens one or more
+symbol or footprint libraries and sets units, grids and hidden pins from
+the active profile (`document_settings.json`) in the same call, then reads
+them back. The three options no Altium script can reach (Show
+Comment/Designator, Snap Distance, Axis Snap Range) are listed with their
+values and where to set them.
 
 **Pinouts without reading the PDF.** `part_get_pinout` returns a part's
 full pin list (number or ball, name, type, alternate functions) from a

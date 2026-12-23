@@ -22,7 +22,8 @@ Two file shapes are genuinely new here (nothing already reads them):
                                of only ever passed inline
   - document_settings.json  -- {"schematic_units", "pcb_units",
                                "schematic_snap_grid_mil",
-                               "schematic_visible_grid_mil"}
+                               "schematic_visible_grid_mil"}, and symbol_*
+                               and footprint_* for lib_open_library
   - design_rules.json       -- {"fab_profile", "class_current_a", ...}: the
                                TARGETS pcb_rules_plan synthesizes the board's
                                Altium design rules from, never the computed
@@ -397,7 +398,12 @@ def _unknown_keys(data: dict, known: frozenset[str], filename: str) -> list[str]
 _FOOTPRINT_DEFAULT_KEYS = frozenset({"pad_corner_radius_pct"})
 _DOCUMENT_SETTING_KEYS = frozenset({
     "schematic_units", "pcb_units",
-    "schematic_snap_grid_mil", "schematic_visible_grid_mil"})
+    "schematic_snap_grid_mil", "schematic_visible_grid_mil",
+    # Libraries, set by lib_open_library.
+    "symbol_units", "symbol_snap_grid_mil", "symbol_visible_grid_mil",
+    "symbol_show_hidden_pins", "symbol_show_comment_designator",
+    "footprint_units", "footprint_snap_grid_mm", "footprint_snap_distance_mm",
+    "footprint_axis_snap_range_mm"})
 
 
 def check_footprint_defaults(data: dict) -> list[str]:
@@ -412,11 +418,16 @@ def check_footprint_defaults(data: dict) -> list[str]:
 
 def check_document_settings(data: dict) -> list[str]:
     problems = _unknown_keys(data, _DOCUMENT_SETTING_KEYS, "document_settings.json")
-    unit = data.get("schematic_units")
-    if unit is not None and unit not in SCHEMATIC_UNITS:
+    for key in ("schematic_units", "symbol_units"):
+        unit = data.get(key)
+        if unit is not None and unit not in SCHEMATIC_UNITS:
+            problems.append(
+                f"document_settings.json: {key} {unit!r} is not one of "
+                f"{sorted(SCHEMATIC_UNITS)}")
+    unit = data.get("footprint_units")
+    if unit is not None and unit not in ("mm", "mil"):
         problems.append(
-            f"document_settings.json: schematic_units {unit!r} is not one of "
-            f"{sorted(SCHEMATIC_UNITS)}")
+            f"document_settings.json: footprint_units {unit!r} is not mm or mil")
     for key in ("schematic_snap_grid_mil", "schematic_visible_grid_mil"):
         value = data.get(key)
         if value is None:
@@ -425,6 +436,17 @@ def check_document_settings(data: dict) -> list[str]:
             problems.append(
                 f"document_settings.json: {key} must be a whole number of mils, "
                 f"got {value!r}")
+    for key in ("symbol_snap_grid_mil", "symbol_visible_grid_mil", "footprint_snap_grid_mm",
+                "footprint_snap_distance_mm", "footprint_axis_snap_range_mm"):
+        value = data.get(key)
+        if value is not None and (isinstance(value, bool)
+                                  or not isinstance(value, (int, float)) or value <= 0):
+            problems.append(f"document_settings.json: {key} must be a number of "
+                            f"{key.rsplit('_', 1)[1]} above 0, got {value!r}")
+    for key in ("symbol_show_hidden_pins", "symbol_show_comment_designator"):
+        value = data.get(key)
+        if value is not None and not isinstance(value, bool):
+            problems.append(f"document_settings.json: {key} is true or false, got {value!r}")
     return problems
 
 

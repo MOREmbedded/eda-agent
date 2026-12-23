@@ -142,7 +142,8 @@ def register_altium365_tools(mcp) -> None:
         """Run a reading GraphQL query against Altium 365. Queries that change
         anything (mutation, subscription) are refused; library changes are
         altium365_publish_library_file, altium365_release_component and
-        altium365_set_component_parameters."""
+        altium365_set_component_parameters. Which projects use a part is
+        altium365_where_used, not a query over every project's BOM."""
         return await _answer(lambda: {"data": _session().read(query, variables)})
 
     @mcp.tool()
@@ -268,6 +269,78 @@ def register_altium365_tools(mcp) -> None:
         return await _answer(report)
 
     @mcp.tool()
+    async def altium365_scan_where_used(workspace_url: str = "", database_dir: str = "",
+                                        workers: int = 4, max_seconds: int = 540,
+                                        max_age_hours: float = 24.0) -> dict[str, Any]:
+        """Read which managed parts every project of a workspace uses, in its
+        current design (all variants) and in each release, into an offline
+        index next to the scanned library. altium365_where_used answers
+        from it. Read-only: nothing in the workspace changes.
+
+        The first run reads every project and takes minutes; it stops after
+        ``max_seconds`` with ``complete: false`` and the next call
+        continues. Later runs read only projects that changed, failed, or
+        were read more than ``max_age_hours`` ago.
+
+        Args:
+            workspace_url: The workspace, or "" for the profile's one.
+            database_dir: The library database folder (default: the profile's).
+            workers: Projects read at once (1-8).
+            max_seconds: Time budget for this call; 0 for none.
+            max_age_hours: Read a project again when older than this; 0
+                reads every project again.
+
+        Returns:
+            ``complete``, ``projects_read_now``, ``projects_kept`` and the
+            coverage: ``projects_in_workspace``, ``projects_read``,
+            ``projects_not_read`` (with why), ``projects_without_a_bom``,
+            ``oldest_read_at``, ``unused_is_certain``.
+        """
+        from ..altium365_library import resolve_target
+        from ..altium365_where_used import scan_where_used
+
+        def scan() -> dict:
+            url, db = resolve_target(workspace_url, database_dir)
+            return scan_where_used(_session(), url, db, workers=workers,
+                                   max_seconds=max_seconds or None,
+                                   max_age_hours=max_age_hours)
+        return await _answer(scan)
+
+    @mcp.tool()
+    async def altium365_where_used(names: list[str], workspace_url: str = "",
+                                   database_dir: str = "") -> dict[str, Any]:
+        """Which projects and releases use a symbol, footprint or component,
+        over every project of the workspace. Offline, from the index
+        altium365_scan_where_used keeps. Ask before changing the pins of an
+        existing symbol, or retiring an item.
+
+        An item with no project gets a ``verdict`` saying what that is
+        worth: "not used" only when every project was read; otherwise it
+        names what was not.
+
+        Args:
+            names: Symbol, footprint or component names, with a revision
+                ("SYM-000012-3": that one only) or without (any revision),
+                component comments, or MPNs. Ask for all of them at once.
+            workspace_url: The workspace, or "" for the profile's one.
+            database_dir: The library database folder (default: the profile's).
+
+        Returns:
+            ``items``: each ``used``, ``projects`` [{project,
+            in_current_design, components [{component, comment, symbols,
+            footprints}], releases [{created, components}]}] and, when
+            none, ``verdict``; ``coverage`` as altium365_scan_where_used
+            returns it.
+        """
+        from ..altium365_library import resolve_target
+        from ..altium365_where_used import where_used
+
+        if not [i for i in names or [] if str(i).strip()]:
+            return {"ok": False, "reason": "give at least one item name"}
+        return await _answer(lambda: where_used(
+            resolve_target(workspace_url, database_dir)[1], names))
+
+    @mcp.tool()
     async def altium365_match_bom(bom_path: str,
                                   library_paths: Optional[list[str]] = None,
                                   workspace_url: str = "",
@@ -376,72 +449,6 @@ def register_altium365_tools(mcp) -> None:
         if not got.get("ok"):
             return got
         return {"ok": True, **save_models3d(db, url, got)}
-
-    @mcp.tool()
-    async def altium365_create_draft_item(folder: str, menu_entry: str = "") -> dict[str, Any]:
-        """Create a new workspace item (a symbol, footprint or component)
-        the way Explorer does: right click a __Draft folder and pick its
-        create entry. Nothing is ever saved to the server.
-
-        ONLY in a __Draft folder: a folder path with no part starting
-        "__Draft" is refused. The folder is reached by expanding only the
-        folders on its path, so it takes seconds, not a walk of the tree.
-
-        With no ``menu_entry`` this reads the folder's context menu and
-        closes it, choosing nothing: run it first to see the entry names.
-        With one, that entry is chosen ('|' for a submenu, e.g.
-        "Create Item|Symbol") and the dialog Altium raises is reported,
-        unanswered. Entries that save, release, publish or delete are
-        refused.
-
-        Args:
-            folder: The folder's path in Explorer's tree, e.g.
-                "Components/__Draft" (case ignored).
-            menu_entry: The context-menu entry to choose, or "" to list.
-
-        Returns:
-            ``{ok, folder, center, items}`` when listing;
-            ``{ok, folder, chose, dialogs}`` after choosing.
-        """
-        from ..ui import dialog_report, explorer, menu, panels
-        from .uiauto import _altium_pid
-
-        if not explorer.is_draft_path(folder):
-            return {"ok": False, "reason": (
-                f"{folder!r} is not a __Draft folder: new items are made only in "
-                "a workspace's __Draft folders")}
-        risky = ("save", "server", "release", "publish", "delete", "remove", "upload")
-        if any(word in menu_entry.lower() for word in risky):
-            return {"ok": False, "reason": (
-                f"{menu_entry!r} could save, release or delete: this tool only "
-                "creates an item and leaves it as a local edit")}
-        pid, problem = _altium_pid()
-        if problem is not None:
-            return problem
-        if not panels.available() or not menu.available():
-            return {"ok": False, "reason": "UI automation is unavailable here"}
-        import time
-        started = time.monotonic()
-        at = await asyncio.to_thread(panels.on_com_thread,
-                                     lambda: explorer.select_folder(folder))
-        found_in = round(time.monotonic() - started, 2)
-        if not at.get("ok"):
-            return {**at, "seconds": found_in}
-        x, y = at["center"]
-        if not menu_entry.strip():
-            got = await asyncio.to_thread(menu.context_menu, pid, x, y)
-            return {**got, "folder": at["path"], "center": [x, y],
-                    "folder_seconds": found_in,
-                    "seconds": round(time.monotonic() - started, 2)}
-        got = await asyncio.to_thread(menu.context_click, pid, x, y, menu_entry)
-        if not got.get("ok"):
-            return {**got, "folder": at["path"]}
-        await asyncio.sleep(1.5)
-        seen = await asyncio.to_thread(dialog_report.report, pid)
-        return {"ok": True, "folder": at["path"], "chose": menu_entry,
-                "dialogs": seen.get("dialogs") or [],
-                "next_step": ("fill the dialog with app_set_dialog_control and keep "
-                              "the item a local edit; never press Save to Server")}
 
     @mcp.tool()
     async def altium365_publish_library_file(kind: str, workspace_url: str, folder_id: str,

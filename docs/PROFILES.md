@@ -271,15 +271,37 @@ automatically unless the caller passes an explicit `policy` argument
   "schematic_units": "mil",
   "pcb_units": "mm",
   "schematic_snap_grid_mil": 100,
-  "schematic_visible_grid_mil": 100
+  "schematic_visible_grid_mil": 100,
+
+  "symbol_units": "mil",
+  "symbol_snap_grid_mil": 100,
+  "symbol_visible_grid_mil": 100,
+  "symbol_show_hidden_pins": true,
+  "symbol_show_comment_designator": true,
+
+  "footprint_units": "mm",
+  "footprint_snap_grid_mm": 0.05,
+  "footprint_snap_distance_mm": 0.2,
+  "footprint_axis_snap_range_mm": 5
 }
 ```
+
+Every key is optional, and eda-agent sets nothing the file does not name.
+
+`lib_open_library` applies the `symbol_*` keys when it opens a `.SchLib`
+and the `footprint_*` keys when it opens a `.PcbLib`. A symbol library
+without its own units or grid follows the `schematic_*` values, and a
+footprint library without its own units follows `pcb_units`. Three of them
+cannot be set by a script in Altium 26.12:
+`symbol_show_comment_designator`, `footprint_snap_distance_mm` and
+`footprint_axis_snap_range_mm`. The tool lists those with their values and
+the panel to set them in.
 
 `profile_apply_document_settings()` applies `schematic_units` (via the
 existing `sch_set_units`) and the two grid values (via the existing
 `obj_set_grid`) to the currently open schematic.
 
-**PCB-side units/grid are documentation only for now.** No bridge command
+**On a board (`.PcbDoc`), units and grid are documentation only for now.** No bridge command
 exists yet to set a board's display units or default snap grid -- there is no
 tool to set them in `scripts/altium/` today, only `pcb_snap_to_grid` (snaps
 existing objects) and `pcb_make_paste_grid` (a paste-mask pattern), which are

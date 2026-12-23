@@ -1308,6 +1308,7 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "backends": ("altium",),
         "use": ["altium365_check_setup", "altium365_list_workspaces",
                 "altium365_list_projects", "altium365_list_components",
+                "altium365_where_used", "altium365_scan_where_used",
                 "altium365_run_query", "altium365_describe_type",
                 "altium365_publish_library_file", "altium365_create_draft_from_file",
                 "altium365_release_component",

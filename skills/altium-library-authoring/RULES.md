@@ -19,6 +19,10 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 
 - **MUST** `library.no-duplicates` (symbol, footprint, model3d, component; backend: Altium): Search the library (database, A365 search or the exported item lists) for the MPN, family and package before creating any item. Reuse, never duplicate.
 
+- **MUST** `library.plan-first` (symbol, footprint, component, a365-item; backend: Altium): Before making a new item, call lib_plan_part (lib_plan_batch for a list). It finds a part that exists already, or the closest one to copy from with the folder, name and description to use. Tools that make a new item refuse until it was called.
+  Why: Most new parts have a sibling in the library; a part started from it needs a fraction of the drawing and none of the rework.
+  Check: tool: lib_plan_part, automated: yes
+
 ## library
 
 - **MUST** `footprint.designator-string` (footprint; backend: Altium): The .Designator text is of type String, never Frame, centred on the footprint origin, and its Location reads exactly 0,0. Read it back after creating it.
@@ -31,6 +35,11 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 - **MUST** `footprint.peg-variants-separate` (footprint; backend: Altium): Variants with and without mounting or locating pegs always get separate footprints; a footprint never carries holes the part does not use.
 
 - **MUST** `footprint.silk-not-on-pads` (footprint; backend: Altium): Silkscreen never overlaps pads. On BGA packages use only the pin-1 dot, no outline over the ball field.
+
+- **MUST** `library.finish-recipe` (symbol, footprint; backend: Altium): Put the house markings on with lib_finish_footprint or lib_finish_symbol, copied from a reviewed reference item (dry run first), not one text, arc and region at a time. Do by hand only the steps it reports as manual.
+  Check: tool: lib_finish_footprint, lib_finish_symbol, automated: no
+
+- **MUST** `library.open-in-one-call` (symbol, footprint, a365-item; backend: Altium): Open every library with lib_open_library (all of them in one call), a re-open and an item opened from the server included. It sets the profile's units, grids and hidden pins, reads them back, and lists the options left to tick by hand. Do not set units and grids one tool at a time.
 
 - **MUST** `model3d.bga-balls-spheres` (model3d; backend: Altium): BGA balls are real spheres; every 3D dimension is checked against the package drawing before the model is shown.
 
@@ -53,6 +62,10 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 
 - **MUST** `symbol.pin-orientation-enum` (symbol; backend: Altium): Pin Orientation is an enum 0..3 (0 right, 1 up, 2 left, 3 down), not degrees.
   Why: Writing 270 corrupts the symbol.
+
+- **MUST** `symbol.pinout-from-source` (symbol; backend: Altium): Take the pin list from part_get_pinout where the maker publishes one (STM32, an AMD/Xilinx package file, BSDL, a CSV), and give its pin_table to lib_verify_item. Read a datasheet table only for a part that has none, and answer n/a with that.
+  Why: Reading hundreds of pins out of a PDF is slow and is where wrong pins come from.
+  Check: tool: part_get_pinout, automated: no
 
 - **MUST** `symbol.pins-on-grid` (symbol; backend: Altium): Every pin's electrical end lies on the schematic snap grid.
   Why: An off-grid pin end does not connect to wires drawn on grid.
@@ -77,6 +90,10 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 - **INFO** `symbol.hidden-pin-names-visible` (symbol; backend: Altium): With Show Hidden Pins on, hidden pin names are still drawn; judge the symbol with it off.
 
 ## review
+
+- **MUST** `library.used-means-every-project` (symbol, footprint, component; backend: Altium): Before moving, renaming or removing a pin of an existing symbol, a pad of an existing footprint, or calling an item unused, ask altium365_where_used. It covers every project and release of the workspace and says what it could not read. An item in use keeps its pin and pad positions. Never conclude from the projects on this disk.
+  Why: A moved pin breaks every sheet that uses the symbol at its next update.
+  Check: tool: altium365_where_used, automated: no
 
 - **MUST** `library.verify-everything-touched` (symbol, footprint, model3d, component; backend: Altium): On any library item touched, even for a graphics-only edit, verify all pins and their definitions against the datasheet, the footprint against the drawing and the 3D model before handing it over.
 

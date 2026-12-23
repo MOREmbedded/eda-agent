@@ -821,6 +821,13 @@ class _CompactFastMCP(FastMCP):
     async def call_tool(self, name, arguments):
         await _tools_ready()
         logger.info("Tool call: %s", name)
+        # A tool that was taken out answers with what replaced it, at once:
+        # notes and skills written before then still name it.
+        from .retired_tools import instead_of
+        gone = instead_of(name)
+        if gone:
+            from mcp.server.fastmcp.exceptions import ToolError
+            raise ToolError(f"{name} was removed. {gone}")
         # Lengths are given and returned in the session's unit; the tools
         # work in their own (lengths.py). Only the outermost call converts:
         # tool_invoke and the family tools call others through here.
@@ -1567,6 +1574,7 @@ def command_groups() -> list[tuple[str, tuple[str, ...]]]:
         ("Altium 365", (
             "altium365-login", "altium365-logout",
             "altium365-scan-library", "altium365-update-library",
+            "altium365-scan-where-used",
         )),
         ("Experimental", (
             "eco-execute",
@@ -2453,7 +2461,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "profile (library/<host>/), continuing an unfinished scan."),
                        ("altium365-update-library",
                         "Refresh a scanned library: reread all but its bulk block, and "
-                        "say whether a full scan is needed.")):
+                        "say whether a full scan is needed."),
+                       ("altium365-scan-where-used",
+                        "Read which managed parts every project and release of a "
+                        "workspace uses, for altium365_where_used; continues an "
+                        "unfinished scan, then rereads only what changed.")):
         lib_p = subparsers.add_parser(verb, help=what)
         lib_p.add_argument("--workspace", default="",
                            help="Workspace URL (default: the profile's one).")
@@ -2464,6 +2476,11 @@ def build_parser() -> argparse.ArgumentParser:
                                help="Readers on different row ranges at once (1-16).")
             lib_p.add_argument("--restart", action="store_true",
                                help="Drop an unfinished scan and start over.")
+        elif verb == "altium365-scan-where-used":
+            lib_p.add_argument("--workers", type=int, default=4,
+                               help="Projects read at once (1-8).")
+            lib_p.add_argument("--max-age-hours", type=float, default=24.0,
+                               help="Read a project again when older than this.")
 
     # stop-dashboard -- terminate the dashboard process by PID file
     stop_dash_p = subparsers.add_parser(
@@ -2774,9 +2791,11 @@ def main() -> int:
             return 1
         print(f"Signed out: removed {path}." if gone else "No saved Nexar login.")
         return 0
-    if args.command in ("altium365-scan-library", "altium365-update-library"):
+    if args.command in ("altium365-scan-library", "altium365-update-library",
+                        "altium365-scan-where-used"):
         from .altium365 import Altium365Error, Altium365Session
         from .altium365_library import resolve_target, scan_library, update_library
+        from .altium365_where_used import scan_where_used
         try:
             url, db = resolve_target(args.workspace, args.database_dir)
             print(f"{url} -> {db}", flush=True)
@@ -2784,6 +2803,10 @@ def main() -> int:
             if args.command == "altium365-scan-library":
                 done = scan_library(Altium365Session(), url, db, workers=args.workers,
                                     restart=args.restart, progress=say)
+            elif args.command == "altium365-scan-where-used":
+                done = scan_where_used(Altium365Session(), url, db, workers=args.workers,
+                                       max_seconds=None, max_age_hours=args.max_age_hours,
+                                       progress=say)
             else:
                 done = update_library(Altium365Session(), url, db, progress=say)
         except Altium365Error as exc:

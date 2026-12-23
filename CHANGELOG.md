@@ -14,8 +14,28 @@ maturity classification for every tool.
 
 ## [Unreleased]
 
+### Removed
+
+- `altium365_create_draft_item`, which drove Altium's Explorer panel and
+  failed in every logged use (47 of 47). `altium365_create_draft_from_file`
+  makes the item through the API; a call to the old name says so.
+
 ### Added
 
+- **Where a library item is used, over a whole workspace.**
+  `altium365_scan_where_used` reads the managed parts of every project
+  (current design, all variants, and every release) into an offline index;
+  `altium365_where_used` answers from it for any number of items at once and
+  says "not used" only when every project was read. Command:
+  `eda-agent altium365-scan-where-used`. UNVERIFIED live.
+- **A library opened ready to work in.** `lib_open_library` opens symbol and
+  footprint libraries and sets units, grids and hidden pins from the
+  profile's `document_settings.json` in one call, reads them back, and lists
+  the options no script can set. UNVERIFIED live: the hidden-pins switch
+  (`library.show_hidden_pins`).
+- **Plan first, checked.** The rules gate asks for `lib_plan_part` before a
+  new library item is drawn and names `part_get_pinout` and the
+  `lib_finish_*` recipes for the steps they replace.
 - **Name and Description for API-made library items.** `desCreateSymbol` /
   `desCreateFootprint` cannot carry an item's Comment (Explorer's Name) or
   Description, so `altium365_create_draft_from_file` now sends them right

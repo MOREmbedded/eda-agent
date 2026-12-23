@@ -28,7 +28,10 @@ def ws(tmp_path, monkeypatch):
     ("lib_set_mech_layers", "footprint"),
     ("lib_link_3d_model", "model3d"),
     ("lib_create_3d_model", "model3d"),
-    ("altium365_create_draft_item", "a365-item"),
+    ("altium365_create_draft_from_file", "a365-item"),
+    ("lib_open_library", None),
+    ("altium365_where_used", None),
+    ("altium365_scan_where_used", None),
     ("lib_finish_footprint", "footprint"),
     ("lib_finish_symbol", "symbol"),
     ("lib_get_pin_list", None),
@@ -133,3 +136,65 @@ def test_lib_get_rules_tool_loads(ws):
 
     asyncio.run(mcp.call_tool("lib_get_rules", {"applies_to": "symbol"}))
     assert rg.is_loaded("symbol")
+
+
+def test_a_new_item_waits_until_the_library_was_asked(ws):
+    rg.load("symbol")
+    with pytest.raises(rg.PlanFirst, match="lib_plan_part"):
+        rg.before_call("lib_create_symbol", {})
+    # an edit of an existing item needs no plan
+    assert rg.before_call("lib_add_pins", {}) == "symbol"
+    assert rg.before_call("lib_plan_part", {"mpn": "X"}) is None
+    rg.after_call(None, "lib_plan_part")
+    assert rg.before_call("lib_create_symbol", {}) == "symbol"
+
+
+@pytest.mark.parametrize("planner", sorted(rg.PLANNERS))
+def test_each_planner_opens_the_gate(ws, planner):
+    rg.load("footprint")
+    rg.after_call(None, planner)
+    assert rg.before_call("lib_create_footprint", {}) == "footprint"
+
+
+def test_one_refusal_carries_the_rules_and_the_plan(ws):
+    with pytest.raises(rg.RulesNotLoaded) as exc:
+        rg.before_call("lib_create_footprint", {})
+    assert "RULES_NOT_LOADED" in str(exc.value) and "PLAN_FIRST" in str(exc.value)
+    with pytest.raises(rg.RulesNotLoaded) as exc:
+        rg.before_call("lib_add_symbol_text", {})
+    assert "PLAN_FIRST" not in str(exc.value)
+
+
+def test_a_preview_needs_no_plan_and_the_send_does(ws):
+    rg.load("a365-item")
+    assert rg.before_call("altium365_create_draft_from_file", {"name": "x"}) == "a365-item"
+    with pytest.raises(rg.PlanFirst):
+        rg.before_call("altium365_create_draft_from_file", {"name": "x", "confirm": True})
+
+
+def test_a_plan_expires_with_the_rules(ws, monkeypatch):
+    rg.after_call(None, "lib_plan_part")
+    assert not rg.needs_plan("lib_create_symbol")
+    monkeypatch.setattr(rg, "TTL_S", -1)
+    assert rg.needs_plan("lib_create_symbol")
+
+
+def test_every_gated_name_is_a_real_tool():
+    from eda_agent.server import ensure_tools, mcp
+    ensure_tools()
+    names = set(mcp._tool_manager._tools)
+    assert rg.PLANNERS <= names and rg._NEW_ITEM <= names
+
+
+def test_every_tool_a_generic_rule_names_exists():
+    import re
+    from pathlib import Path
+
+    from eda_agent.server import ensure_tools, mcp
+    ensure_tools()
+    names = set(mcp._tool_manager._tools)
+    root = Path(__file__).resolve().parents[1] / "skills"
+    for file in [*root.glob("*/rules.yaml"), *root.glob("*/SKILL.md")]:
+        told = set(re.findall(r"\b(?:altium365|lib|part|obj|sch|pcb|app)_[a-z0-9_]*[a-z0-9]\b",
+                              file.read_text("utf-8")))
+        assert told <= names | {"lib_component", "sch_to_pcb"}, (file.name, told - names)

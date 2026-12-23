@@ -20414,6 +20414,44 @@ Begin
 End;
 
 {..............................................................................}
+{ Lib_ShowHiddenPins - read, or set, whether a schematic library shows its    }
+{ hidden pins (ISch_Lib.ShowHiddenPins, the Show Hidden Pins box of Tools >  }
+{ Document Options), read back. The box beside it, Show Comment/Designator,   }
+{ has no member in Altium's scripting engine (AD 26), so it is not offered.   }
+{ Params: library_path (optional, the open SchLib otherwise), show ('true' /  }
+{ 'false'; empty = read).                                                    }
+{..............................................................................}
+Function Lib_ShowHiddenPins(Params : String; RequestId : String) : String;
+Var
+    LibPath, ShowStr : String;
+    SchLib : ISch_Lib;
+Begin
+    LibPath := ExtractJsonValue(Params, 'library_path');
+    ShowStr := LowerCase(ExtractJsonValue(Params, 'show'));
+    If (ShowStr <> '') And (ShowStr <> 'true') And (ShowStr <> 'false') Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'INVALID_PARAM', 'show is true or false');
+        Exit;
+    End;
+    SchLib := FocusSchLib(LibPath);
+    If SchLib = Nil Then
+    Begin
+        Result := BuildErrorResponse(RequestId, 'NO_SCHLIB', 'No schematic library at ' + LibPath);
+        Exit;
+    End;
+    If ShowStr <> '' Then
+    Begin
+        SchBeginEdit(SchLib, '');
+        Try SchLib.ShowHiddenPins := (ShowStr = 'true'); Except { read back below } End;
+        SchEndEdit(SchLib, 'Show hidden pins');
+        SchLib.GraphicallyInvalidate;
+    End;
+    Result := BuildSuccessResponse(RequestId, JsonObj(
+        JsonStr('library', SchLib.DocumentName) + ','
+        + JsonBool('show_hidden_pins', SchLib.ShowHiddenPins)));
+End;
+
+{..............................................................................}
 { Lib_CheckSchLib - run Altium's own component rule check on a schematic     }
 { library (ISch_Lib.Sch_LibraryRuleChecker_Create ... Run) with no report    }
 { window. Altium writes its report next to the library; the server reads it. }
@@ -25006,6 +25044,7 @@ Begin
         'set_3d_body':          Result := Lib_Set3DBody(Params, RequestId);
         'set_symbol_parts':     Result := Lib_SetSymbolParts(Params, RequestId);
         'set_symbol_aliases':   Result := Lib_SetSymbolAliases(Params, RequestId);
+        'show_hidden_pins':     Result := Lib_ShowHiddenPins(Params, RequestId);
         'check_schlib':         Result := Lib_CheckSchLib(Params, RequestId);
         'check_pcblib':         Result := Lib_CheckPcbLib(Params, RequestId);
         'set_pin_timing':       Result := Lib_SetPinTiming(Params, RequestId);

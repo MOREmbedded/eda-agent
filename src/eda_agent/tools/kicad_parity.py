@@ -332,7 +332,8 @@ NOT_APPLICABLE: dict[str, str] = {
         "app_restart_mcp_server")},
     # Altium document and library bookkeeping.
     **{name: _ALT_DOC for name in (
-        "app_open_document", "app_reload_document", "lib_set_active_part",
+        "app_open_document", "app_reload_document", "lib_open_library",
+        "lib_set_active_part",
         "sch_get_component_models")},
     **{name: _DBLIB for name in (
         "lib_backup_library", "lib_extract_step_models",
@@ -368,8 +369,8 @@ NOT_APPLICABLE: dict[str, str] = {
         "altium365_get_project", "altium365_list_components",
         "altium365_list_library_folders", "altium365_list_projects",
         "altium365_list_workspaces", "altium365_publish_library_file",
-        "altium365_create_draft_from_file", "altium365_create_draft_item",
-        "altium365_set_item_text",
+        "altium365_create_draft_from_file", "altium365_set_item_text",
+        "altium365_scan_where_used", "altium365_where_used",
         "altium365_read_object", "altium365_release_component", "altium365_run_query",
         "altium365_set_component_parameters", "altium365_scan_library",
         "altium365_update_library", "altium365_search_library",

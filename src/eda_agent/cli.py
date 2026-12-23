@@ -1139,11 +1139,14 @@ _PROFILE_EXAMPLE_FOOTPRINT_DEFAULTS = """{
 """
 
 _PROFILE_EXAMPLE_DOCUMENT_SETTINGS = """{
-  "_comment": "Applied to the current schematic by profile_apply_document_settings. PCB-side is documentation only for now -- no bridge command exists yet to set a board's units/grid.",
+  "_comment": "schematic_* is applied to the current schematic by profile_apply_document_settings; symbol_* and footprint_* to a library by lib_open_library. pcb_units is documentation only for a board.",
   "schematic_units": "mil",
   "pcb_units": "mm",
   "schematic_snap_grid_mil": 100,
-  "schematic_visible_grid_mil": 100
+  "schematic_visible_grid_mil": 100,
+  "symbol_show_hidden_pins": true,
+  "footprint_units": "mm",
+  "footprint_snap_grid_mm": 0.05
 }
 """
 

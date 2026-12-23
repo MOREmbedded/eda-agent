@@ -141,6 +141,9 @@ NO_LENGTHS = frozenset({
     "design_live_snapshot", "easyeda_render_image", "kicad_get_board_view",
     # Library planning from the offline library copy: counts, not lengths.
     "lib_learn_patterns", "lib_plan_part", "lib_plan_batch",
+    # Its options name their unit (symbol_snap_grid_mil, footprint_*_mm), as
+    # in the profile file they come from.
+    "lib_open_library",
 })
 
 #: Plain names in LENGTH_KEYS that are not lengths in one tool, with what

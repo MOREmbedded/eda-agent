@@ -203,6 +203,67 @@ rules:
     severity: must
     rule: The 3D model tool reads terminal dimensions in the session unit; set the unit to mm before creating a model.
 
+  # ---- the fast path: one call per step ----------------------------------
+  - id: library.plan-first
+    category: components-search
+    applies_to: symbol, footprint, component, a365-item
+    severity: must
+    rule: >
+      Before making a new item, call lib_plan_part (lib_plan_batch for a list). It finds
+      a part that exists already, or the closest one to copy from with the folder, name
+      and description to use. Tools that make a new item refuse until it was called.
+    why: Most new parts have a sibling in the library; a part started from it needs a
+      fraction of the drawing and none of the rework.
+    check: {tool: lib_plan_part, automated: "yes"}
+    since: 2026-12-23
+
+  - id: library.open-in-one-call
+    category: library
+    applies_to: symbol, footprint, a365-item
+    severity: must
+    rule: >
+      Open every library with lib_open_library (all of them in one call), a re-open and an
+      item opened from the server included. It sets the profile's units, grids and hidden
+      pins, reads them back, and lists the options left to tick by hand. Do not set units
+      and grids one tool at a time.
+    since: 2026-12-23
+
+  - id: symbol.pinout-from-source
+    category: library
+    applies_to: symbol
+    severity: must
+    rule: >
+      Take the pin list from part_get_pinout where the maker publishes one (STM32, an
+      AMD/Xilinx package file, BSDL, a CSV), and give its pin_table to lib_verify_item.
+      Read a datasheet table only for a part that has none, and answer n/a with that.
+    why: Reading hundreds of pins out of a PDF is slow and is where wrong pins come from.
+    check: {tool: part_get_pinout, automated: "no"}
+    since: 2026-12-23
+
+  - id: library.finish-recipe
+    category: library
+    applies_to: symbol, footprint
+    severity: must
+    rule: >
+      Put the house markings on with lib_finish_footprint or lib_finish_symbol, copied from
+      a reviewed reference item (dry run first), not one text, arc and region at a time. Do
+      by hand only the steps it reports as manual.
+    check: {tool: "lib_finish_footprint, lib_finish_symbol", automated: "no"}
+    since: 2026-12-23
+
+  - id: library.used-means-every-project
+    category: review
+    applies_to: symbol, footprint, component
+    severity: must
+    rule: >
+      Before moving, renaming or removing a pin of an existing symbol, a pad of an existing
+      footprint, or calling an item unused, ask altium365_where_used. It covers every
+      project and release of the workspace and says what it could not read. An item in use
+      keeps its pin and pad positions. Never conclude from the projects on this disk.
+    why: A moved pin breaks every sheet that uses the symbol at its next update.
+    check: {tool: altium365_where_used, automated: "no"}
+    since: 2026-12-23
+
   # ---- library hygiene / review -----------------------------------------
   - id: library.no-duplicates
     category: components-search

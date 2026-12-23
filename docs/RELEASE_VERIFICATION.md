@@ -1,10 +1,17 @@
-# Release verification: 2026.12.14.1
+# Release verification: 2026.12.23.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
 same: each accepts identifiers the other rejects, and an undeclared one
 faults at runtime where `Try/Except` cannot catch it, halting the
 polling loop.
+
+## 2026.12.23.1 - hidden pins in a symbol library
+
+**NOT VERIFIED LIVE.** `library.show_hidden_pins` sets `ShowHiddenPins` on
+the symbol library in front, asks for a redraw and reads it back. The open
+question is whether the sheet shows the pins at once. "Show
+Comment/Designator" has no scripting name in AD 26.12 and is left to the user.
 
 ## 2026.12.14.1 - library finishing recipes
 
@@ -374,7 +381,8 @@ works elsewhere cannot be an undeclared identifier:
 | 44, pin functions | `AddDefinedFunction`, `ClearDefinedFunctions` on a pin | no, nowhere | low, ran live and read back |
 | 44, pin symbols | `Symbol_InnerEdge` written on a pin | yes, `Lib_AddPins` | low, ran live and read back |
 | 44, more pin symbols | `Symbol_Inner`, `Symbol_Outer`, `Symbol_LineWidth`, `HiddenNetName` on a pin | no, nowhere | low, ran live and read back |
-| 44, part display | `ShowHiddenPins`, `PinsMoveable`, `OverideColors`, `PinColor` on a symbol | no, nowhere | low, ran live, read back and restored |
+| 44, part display | `PinsMoveable`, `OverideColors`, `PinColor` on a symbol | no, nowhere | low, ran live, read back and restored |
+| 44, part display | `ShowHiddenPins` on a symbol | yes, `Library.pas` on the symbol library itself | low, ran live, read back and restored |
 | 44, pad ids | `JumperID`, `SwapID_Pad`, `SwapID_Part` on a pad | no, nowhere | low, ran live, read back and cleared |
 | 45, board grids | `SnapGridSizeX`, `TrackGridSize`, `ViaGridSize`, `DrawDotGrid` on the board | no, nowhere | low, ran live, read back and restored |
 | 45, part STEP | `SaveModelToFileAsPart` on a placed part | no, nowhere | low, writes a file only; ran live |
@@ -668,7 +676,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.14.1`, `version_match` =
+Expect `altium_script_version` = `2026.12.23.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.6.dev0`.
 
 Those are two different versions and they fail differently.
