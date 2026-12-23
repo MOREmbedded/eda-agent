@@ -72,8 +72,8 @@ Any other MCP client: add a local **stdio** server that runs `eda-agent`. If `ed
 eda-agent install-scripts
 ```
 
-In Altium, open **Preferences → Scripting System → Global Projects → Install from file** and pick `Altium_API.PrjScr` (once).
-Start the link with **File → Run Script → Altium_API → Dispatcher.pas → StartMCPServer**, or with `eda-agent relaunch` from a terminal.
+In Altium, open **Preferences -> Scripting System -> Global Projects -> Install from file** and pick `Altium_API.PrjScr` (once).
+Start the link with **File -> Run Script -> Altium_API -> Dispatcher.pas -> StartMCPServer**, or with `eda-agent relaunch` from a terminal.
 
 **4. Check it**
 
