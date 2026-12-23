@@ -23,7 +23,7 @@ from .bulk import bulk_items_by
 from .bulk_hints import BulkHintTracker
 from .datasheet_hints import tag_response
 from ..config import get_config
-from ..units import MILS_PER_MM, format_length, length_in, normalise_units
+from ..units import MILS_PER_MM, MM_PER_MIL, format_length, length_in, normalise_units
 from ..via_structures import via_structure_number
 from ..atomicfile import replace_with_retry
 from .. import profile as _profile_module
@@ -2789,7 +2789,7 @@ def _designator_plan(layer: str, x: float, y: float, units: str, justification: 
         problems.append(f"a .Designator is justified center/center, not {justification!r}")
     if str(p.get("text_kind") or "string").lower() != "string":
         problems.append("the rule asks for a non-String .Designator; fix the rule")
-    to_mm = 0.0254 if (units or "mil").strip().lower() == "mil" else 1.0
+    to_mm = MM_PER_MIL if (units or "mil").strip().lower() == "mil" else 1.0
     if abs(float(x) * to_mm - want_x) > tol or abs(float(y) * to_mm - want_y) > tol:
         problems.append(f"a .Designator goes at ({want_x}, {want_y}) mm, not "
                         f"({x}, {y}) {units}")

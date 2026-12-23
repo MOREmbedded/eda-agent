@@ -233,6 +233,9 @@ def test_footprint_primitives_are_placed_relative_to_the_footprint():
         writes = re.findall(r"(?:Pad|Track|Arc|Text)\.\w*"
                             r"(?:X|Y|X1|Y1|X2|Y2|XCenter|YCenter|"
                             r"XLocation|YLocation)\s*:=\s*([^;]+);", body)
+        # A write from a local (AnchorX) is judged by what the local holds.
+        for name in [w.strip() for w in writes if re.fullmatch(r"\s*\w+\s*", w)]:
+            writes += re.findall(rf"\b{name}\s*:=\s*([^;]+);", body)
         # CoordFromUnits converts mils or millimetres; either way the
         # result is a length, and it still needs the footprint's origin.
         placement = [w for w in writes

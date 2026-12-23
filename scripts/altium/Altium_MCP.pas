@@ -5431,7 +5431,7 @@ Begin
     Begin
         Arc := Prim;
         Try Result := Result + '|' + IntToStr(Arc.XCenter) + ',' + IntToStr(Arc.YCenter)
-            + ',' + IntToStr(Arc.Radius) + ',' + FloatToStr(Arc.StartAngle); Except End;
+            + ',' + IntToStr(Arc.Radius) + ',' + FloatToJsonStr(Arc.StartAngle); Except End;
     End
     Else If Kind = eTextObject Then
     Begin
@@ -5447,7 +5447,7 @@ Begin
     Else If Kind = eRegionObject Then
     Begin
         Region := Prim;
-        Try Result := Result + '|' + FloatToStr(Region.Area); Except End;
+        Try Result := Result + '|' + FloatToJsonStr(Region.Area); Except End;
         Try Result := Result + '|' + IntToStr(Region.ShapeSegmentCount); Except End;
     End;
 End;
