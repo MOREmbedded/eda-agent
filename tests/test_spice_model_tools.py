@@ -265,8 +265,10 @@ def test_copy_refuses_missing_and_non_model_files(tmp_path):
 def test_netlist_from_schematic_runs_ltspice_in_a_sandbox(tmp_path):
     src = tmp_path / "design"
     src.mkdir()
-    (src / "ldo.asc").write_text("Version 4\n")
-    (src / "my.asy").write_text("Version 4\n")
+    (src / "ldo.asc").write_text("Version 4\nSYMBOL my 0 0 R0\n")
+    (src / "my.asy").write_text("Version 4\nSYMATTR ModelFile part.lib\n")
+    (src / "part.lib").write_text(".subckt part a b\n.ends\n")
+    (src / "holiday.txt").write_text("nothing to do with it\n")
     seen = {}
 
     def popen(argv, cwd, **kw):
@@ -282,6 +284,8 @@ def test_netlist_from_schematic_runs_ltspice_in_a_sandbox(tmp_path):
     assert not (src / "ldo.net").exists()           # nothing written beside the source
     run = Path(r["netlist_file"]).parent
     assert (run / "my.asy").exists()
+    assert (run / "part.lib").exists()              # named by the symbol, not the sheet
+    assert not (run / "holiday.txt").exists()       # only files the circuit uses
 
 
 def test_netlist_from_schematic_reports_a_failed_netlist(tmp_path):

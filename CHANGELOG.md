@@ -16,6 +16,13 @@ maturity classification for every tool.
 
 ### Added
 
+- **LTspice: measure, plot, sweep and run your own circuits.**
+  `eng_ltspice_run_file` runs an `.asc`, `.net` or `.cir` on a copy;
+  `changes` and `sweep` set part values and parameters;
+  `eng_ltspice_measure` gives averages, ripple, efficiency, settling,
+  bandwidth and loop margins, with the worst case of a sweep;
+  `eng_ltspice_plot` draws the waveforms. Binary `.raw` files are read, also
+  ones saved by the LTspice window. Checked against files LTspice XVII wrote.
 - **Power tree planning.** `design_calc_power_tree` solves a supply in every
   operating mode: typical and maximum current and power, minimum and maximum
   voltage of each rail, losses, average power and battery life. It checks
@@ -40,6 +47,20 @@ maturity classification for every tool.
 
 ### Changed
 
+- **Library reads and edits no longer reopen a library that is open.**
+  A command given `library_path` brought the library forward by opening
+  it again, about 2 s in Altium each time, and a read did it twice, the
+  second time to put the caller's document back: 4 s for an answer that
+  takes 0.1 s. An open library is now shown instead, checked to be the
+  current one, and only opened when that fails. Batch edits, deletes and
+  queries on a symbol library split their filter once per walk rather
+  than once per pin. `application.get_open_documents` takes `extensions`,
+  so the calls that look for open libraries skip the other documents by
+  name. Escaping a reply costs two comparisons a character, not five.
+  Script 2026.12.24.1. UNVERIFIED live.
+- `app_list_documents` without a filter answers the loaded and unsaved
+  documents of a workspace of more than 60, and counts the rest by folder
+  in a last row; it was 40,000 tokens a call on a large workspace.
 - **Impedance is solved with a boundary-element field solver**, in the
   calculators and in every layout tool that sizes a trace: the router's
   brief, the routing review, the impedance and synthesized width rules,
@@ -64,6 +85,16 @@ maturity classification for every tool.
 
 ### Fixed
 
+- **The LTspice deck built from a schematic could simulate another circuit
+  without a warning.** `1M` on a resistor became one milliohm, `1F` one
+  femtofarad; `USB_D+` and `USB_D-`, or `+5V` and `-5V`, became one node;
+  parts marked DNP were included. Values are now read as the schematic means
+  them and written unambiguously, and nets never share a node.
+- LTspice results: a swept run returned the measurement table in place of its
+  waveforms; averages were taken over samples instead of time; `.MEAS` results
+  in decibels were lost; a micro sign in an XVII netlist was corrupted; a
+  title such as "error amplifier" was reported as an error.
+- A long LTspice run no longer blocks the server.
 - **The footprint `.Designator` is always a centred String.**
   `lib_add_footprint_text` makes a `.Designator` one way only: a String
   (never a Frame), Justification center/center, at the Location and on

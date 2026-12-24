@@ -2610,7 +2610,8 @@ class AltiumBridge:
         if not ext or not command.startswith("library."):
             return ""
         try:
-            docs = await self.send_command_direct("application.get_open_documents", {})
+            docs = await self.send_command_direct(
+                "application.get_open_documents", {"extensions": f"|{ext}|"})
         except AltiumError:
             return ""
         docs = docs if isinstance(docs, list) else (docs or {}).get("documents") or []
