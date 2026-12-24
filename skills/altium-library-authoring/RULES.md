@@ -26,7 +26,7 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 ## library
 
 - **MUST** `footprint.designator-string` (footprint; backend: Altium): The .Designator text is of type String, never Frame, with Justification center/center (both buttons in Properties), centred on the footprint origin, its Location reading exactly 0,0, and there is exactly one. Only lib_verify_item can pass this rule: a typed "pass" does not count, and lib_add_footprint_text refuses any other .Designator and reads it back.
-  Why: A Frame's Location is its lower-left corner, so it never reads 0,0; the footprint text tool has created Frames before. A String at 0,0 that is left-bottom justified still reads 0,0 and was handed over that way three times with the rule self-certified as passed.
+  Why: A Frame's Location is its lower-left corner, so it never reads 0,0; the footprint text tool has created Frames before. A String at 0,0 that is left-bottom justified still reads 0,0 and was handed over that way three times with the rule self-certified as passed. Altium's API gives the text's lower-left corner as x, y (-4.998, -0.333 mm for a right one 1 mm high); lib_verify_item works the Location out from it.
   Check: how: lib_verify_item reads text type, justification and Location back: None, automated: yes
   Values: text_kind=string, x_mm=0, y_mm=0, justification=center
 
