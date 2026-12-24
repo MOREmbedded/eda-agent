@@ -832,6 +832,8 @@ def verify(kind: str, snapshot: dict, rules: Iterable[Rule]) -> dict:
         if rule.applies_to and kind not in rule.applies_to and \
                 not (kind == "footprint" and "model3d" in rule.applies_to):
             continue
+        if rule.id in PRESAVE_ONLY and "server" not in snapshot:
+            continue  # lib_presave_check's own; the rules gate asks for it
         check = CHECKS.get(rule.id)
         if check is None or CHECK_KIND.get(rule.id) != kind:
             if not rule.applies_to or kind in rule.applies_to:

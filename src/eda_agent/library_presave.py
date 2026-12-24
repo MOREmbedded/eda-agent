@@ -35,6 +35,7 @@ from typing import Any, Callable, Optional
 
 from .altium365 import Altium365Error
 from .altium365_library import base_item
+from .atomicfile import replace_with_retry
 
 #: An Altium 365 item id with an optional revision: SYM-000132, PCC-000880-2.
 ITEM_RE = re.compile(r"\b((?:SYM|PCC|CMP|A3D)-\d{4,})(?:-(\d+))?\b", re.IGNORECASE)
@@ -76,7 +77,7 @@ def save_baseline(ws: Path, kind: str, key: str, items: list[dict], *,
               ("pins" if kind == "symbol" else "pads"): items}
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(record, indent=1), "utf-8")
-    tmp.replace(path)
+    replace_with_retry(tmp, path)
     return {"saved": True, "path": str(path), "taken_at": record["taken_at"],
             "count": len(items)}
 
