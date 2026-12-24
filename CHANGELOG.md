@@ -86,6 +86,22 @@ maturity classification for every tool.
 
 ### Added
 
+- **Copies of unsaved library edits, kept outside Altium**
+  (`eda-agent edit-backup`). An item opened from the server is edited in
+  Altium's memory; its edit cache holds only the copy from the open, so a
+  crash takes every unsaved edit, and a local save is no way out (it
+  clears the modified flag and Altium then deletes the cache folder). The
+  one route to disk without a save is Altium's own Auto Save, which writes
+  a copy and leaves the document modified. A watcher, started with every
+  server when `~/.eda-agent/edit_backup.json` enables it (one per backup
+  folder however many servers run), copies Auto Save's output and the edit
+  cache into a history per file, named by item revision, deduplicated by
+  SHA-256 and pruned past 200 copies and 60 days. `list` finds them,
+  `restore` copies one out to a folder of its own to open beside the item.
+  It copies files only: no document is opened, Altium is never called and
+  nothing is written into Altium's folders. UNVERIFIED live: whether Auto
+  Save writes copies of items opened from the server has not been watched.
+
 - **A Stages tab in the dashboard.** Every tracked project on the road from
   Feasibility through EVT, DVT and PVT to Production: which stage it is in
   and what holds it, every gate check by check, and when each gate was

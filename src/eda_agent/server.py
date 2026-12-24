@@ -1236,6 +1236,15 @@ def serve_mcp(no_dashboard: bool = False) -> int:
     threading.Thread(target=housekeeping.run, args=(config.workspace_dir,),
                      name="workspace-housekeeping", daemon=True).start()
 
+    # Copies of unsaved library edits (Altium's Auto Save output and edit
+    # cache), when ~/.eda-agent/edit_backup.json enables it. One watcher per
+    # backup folder however many servers run; it never talks to Altium.
+    try:
+        from . import edit_backup
+        edit_backup.start_background(Path(config.workspace_dir))
+    except Exception:  # noqa: BLE001 - a backup problem never stops the server
+        logger.exception("edit backup watcher did not start")
+
     # Record this server and warn (stderr only) about others on the same
     # workspace. Never refuses and never stops anything: several sessions
     # at once are allowed. app_ping and app_get_status repeat the warning.
@@ -1570,6 +1579,9 @@ def command_groups() -> list[tuple[str, tuple[str, ...]]]:
         )),
         ("Skills and rules", (
             "skills",
+        )),
+        ("Backups", (
+            "edit-backup",
         )),
         ("Altium 365", (
             "altium365-login", "altium365-logout",
@@ -2289,6 +2301,45 @@ def build_parser() -> argparse.ArgumentParser:
     skills_p.add_argument("--json", dest="json_out", action="store_true",
                           help="Print as JSON.")
 
+    eb_p = subparsers.add_parser(
+        "edit-backup",
+        help="Keep copies of unsaved library edits (Altium Auto Save and "
+             "edit cache) outside Altium",
+        epilog=("Copies files only; never opens a document or talks to "
+                "Altium. Unsaved edits reach disk only through Altium's Auto "
+                "Save (Preferences > Data Management > Backup), never through "
+                "a local save of a server item. Settings: "
+                "~/.eda-agent/edit_backup.json."),
+    )
+    eb_p.add_argument("action", choices=("status", "run", "watch", "list",
+                                         "restore", "config"),
+                      help="status: settings, folders, last pass; run: one pass; "
+                           "watch: a pass every interval until stopped; list: "
+                           "the copies (MATCH filters); restore: copy BACKUP out "
+                           "to a folder of its own; config: change settings.")
+    eb_p.add_argument("target", nargs="?", default="",
+                      help="list: text to match (item, name, file); "
+                           "restore: the backup file.")
+    eb_p.add_argument("--dir", dest="eb_dir", default=None,
+                      help="config: the backup folder ('' clears it).")
+    eb_p.add_argument("--enable", dest="eb_enabled", action="store_const",
+                      const=True, default=None,
+                      help="config: start the watcher with every eda-agent server.")
+    eb_p.add_argument("--disable", dest="eb_enabled", action="store_const",
+                      const=False, help="config: do not start it.")
+    eb_p.add_argument("--interval", dest="eb_interval", type=float, default=None,
+                      help="config: minutes between passes.")
+    eb_p.add_argument("--keep", dest="eb_keep", type=int, default=None,
+                      help="config: copies kept per file (beyond --keep-days).")
+    eb_p.add_argument("--keep-days", dest="eb_keep_days", type=int, default=None,
+                      help="config: days a copy is kept at least.")
+    eb_p.add_argument("--add-autosave-dir", dest="eb_add_dirs", action="append",
+                      default=None, help="config: another Auto Save folder to watch.")
+    eb_p.add_argument("--to", dest="eb_to", default="",
+                      help="restore: destination folder.")
+    eb_p.add_argument("--json", dest="json_out", action="store_true",
+                      help="Print as JSON.")
+
     docs_p = subparsers.add_parser(
         "part-fetch-docs",
         help="Download a part's datasheet, package drawing, app notes and "
@@ -2936,6 +2987,12 @@ def main() -> int:
             args.action, workspace=args.workspace, category=args.category,
             applies_to=args.applies_to, severity=args.severity, tag=args.tag,
             backend=args.backend, text=args.text, as_json=args.json_out)
+    if args.command == "edit-backup":
+        return cli.cmd_edit_backup(
+            args.action, args.target, directory=args.eb_dir,
+            enabled=args.eb_enabled, interval=args.eb_interval,
+            keep=args.eb_keep, keep_days=args.eb_keep_days,
+            add_dirs=args.eb_add_dirs, to=args.eb_to, as_json=args.json_out)
     if args.command == "part-fetch-docs":
         return cli.cmd_part_fetch_docs(
             args.mpn, manufacturer=args.manufacturer, workspace=args.workspace,
