@@ -126,6 +126,7 @@ Every simulator runs behind one job model, so two engines can solve the same pro
 
 | Question | Built in | Other engines | Guide |
 |---|---|---|---|
+| What does each rail carry in every mode? | `design_calc_power_tree` | LTpowerPlanner files | [Power tree](docs/POWER_TREE.md) |
 | Does the supply hold at every load? | `sim_pdn_ir_drop`, `sim_pdn_impedance` | FYPA | [PDN](docs/PDN.md) |
 | How hot does the board get? | `sim_thermal_analysis` | FYTA | [Thermal](docs/THERMAL.md) |
 | Which width and gap give my impedance? | `si_line_model`, `si_stackup_plan` | scikit-rf | [Transmission lines](docs/SI_LINES.md) |
@@ -197,7 +198,7 @@ The same pages, with search, are on the [website](https://morembedded.github.io/
 | [Simulation engines](docs/SIMULATION.md) | Engines, jobs, comparing answers, writing a plugin |
 | [PCB toolkit](docs/PCB_TOOLKIT.md) | Every calculator with its model, accuracy and sources |
 | [Transmission lines](docs/SI_LINES.md) · [Routed nets](docs/SI_NETS.md) · [Eyes and SPICE](docs/SI_TIME.md) · [Board check](docs/SI_BOARD.md) | Signal integrity, from one line to the whole board |
-| [PDN](docs/PDN.md) · [Thermal](docs/THERMAL.md) | Supply drop and impedance; temperatures and hotspots |
+| [Power tree](docs/POWER_TREE.md) · [PDN](docs/PDN.md) · [Thermal](docs/THERMAL.md) | Power budget and block diagram; supply drop and impedance; temperatures and hotspots |
 | [EMI/EMC and RF](docs/EMC_RF.md) · [Hertzon](docs/HERTZON.md) | EMI pre-scan, openEMS, 3D FEM and planar solves |
 | [SPICE models](docs/SPICE_MODELS.md) | Vendor model index, pin maps, LTspice decks |
 

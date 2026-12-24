@@ -360,6 +360,13 @@ FEATURES: tuple[Feature, ...] = (
             needs=("numpy", "scipy"),
             tools=("sim_pdn_ir_drop", "sim_pdn_impedance", "pcb_calc_pdn_target"),
             related=("render",), core=True, docs="docs/PDN.md"),
+    Feature("power-tree", "Power tree planning", "Analysis",
+            "Current, power and voltage of every rail in every operating mode, "
+            "with block diagrams and LTpowerPlanner files.",
+            offers=("design_calc_power_tree: budget, limits, diagram, .ltp3 file",
+                    "design_plan_power_tree: a first tree from the schematic"),
+            tools=("design_calc_power_tree", "design_plan_power_tree"),
+            related=("power-integrity",), core=True, docs="docs/POWER_TREE.md"),
     Feature("thermal", "Thermal analysis", "Analysis",
             "Steady-state board temperatures: 3D conduction through copper and "
             "laminate, convection and radiation, junction temperatures of the "
