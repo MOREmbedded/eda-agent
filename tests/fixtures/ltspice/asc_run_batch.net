@@ -1,0 +1,9 @@
+* F:\claude-temp\ltspice-fixtures\run-20261224-015020\asc run_batch\rc filter.asc
+V1 in 0 PULSE(0 5 0 1u 1u 5m 10m)
+R1 out in {rr}
+C1 out 0 1µ
+.tran 0 5m 0 50u
+.param rr=1k
+.meas tran vmax MAX V(out)
+.backanno
+.end
