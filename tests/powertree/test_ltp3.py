@@ -119,6 +119,9 @@ def test_every_wire_ends_where_it_says(tmp_path):
     ends = 0
     for tab in raw.decode("utf-8").split("<Tabs>")[1:]:
         blocks = _blocks("<Tabs>" + tab)
+        # The load radio: nominal current in a typical tab, peak otherwise.
+        radio = {b["keys"].get("LoadType") for b in blocks if "Ipeak" in b["keys"]}
+        assert radio == {"False" if "typical" in blocks[0]["args"] else None}
         spot, ids, wires, part = {}, [], {}, None
         for b in blocks:
             args = b["args"].split(", ")
@@ -148,9 +151,7 @@ def test_every_wire_ends_where_it_says(tmp_path):
                 ends += 1
                 if pid:
                     assert spot[(pid, keys[f"{end}TermTyp"], keys[f"{end}TermNum"])] == at
-                for other in (links or "").split(", ") if links else []:
-                    o_net, o_points, o_keys = wires[other]
-                    assert o_net == net and at in (o_points[0], o_points[-1])
-                    assert wid in (o_keys.get("SWires", "") + ", "
-                                   + o_keys.get("EWires", "")).split(", ")
+                meet = {o for o, (o_net, o_points, _) in wires.items()
+                        if o != wid and o_net == net and at in (o_points[0], o_points[-1])}
+                assert set(links.split(", ") if links else []) == meet
     assert ends > 40

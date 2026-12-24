@@ -110,6 +110,14 @@ def test_a_boost_is_recognised_by_its_inductor():
     assert any("the voltage of VBAT" in f for f in got["to_fill"])
 
 
+@pytest.mark.parametrize("ohms, kind", [("0R1", "series"), ("10k", "source")])
+def test_only_a_low_resistor_carries_a_supply(ohms, kind):
+    got = draft_tree(_pins(
+        J1=[("1", "+5V"), ("2", "GND")], R1=[("1", "+5V"), ("2", "VDD_A")],
+        U1=[("VDD", "VDD_A"), ("GND", "GND")]), [{"designator": "R1", "comment": ohms}])
+    assert next(p for p in got["tree"]["parts"] if p.get("rail") == "VDD_A")["kind"] == kind
+
+
 def _call(name, **args):
     mcp = FastMCP("t")
     power_tree.register_power_tree_tools(mcp)
