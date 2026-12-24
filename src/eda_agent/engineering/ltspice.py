@@ -134,7 +134,8 @@ def check_netlist(text: str, run_dir: Path, model_roots: tuple[Path, ...]) -> li
             bare = m.group(2).split(";", 1)[0].strip()
             if " " in bare and Path(bare).is_absolute() and _inside(Path(bare), list(model_roots)):
                 target, p = bare, Path(bare)     # LTspice takes a path with spaces unquoted
-            wabs = PureWindowsPath(target).is_absolute() or bool(PureWindowsPath(target).drive)
+            # \dir\file has a root but no drive: Windows calls it relative.
+            wabs = bool(PureWindowsPath(target).root or PureWindowsPath(target).drive)
             is_abs = p.is_absolute() or wabs
             cand = p if p.is_absolute() else run_dir / p
             if is_abs or ".." in p.parts or ".." in PureWindowsPath(target).parts:
@@ -152,7 +153,7 @@ def check_netlist(text: str, run_dir: Path, model_roots: tuple[Path, ...]) -> li
             for tok in re.findall(r"\"[^\"]+\"|'[^']+'|\S+\.(?:raw|wav|bias|txt)\b", args, re.I):
                 raw_t = _strip_quotes(tok)
                 pth = Path(raw_t)
-                if pth.is_absolute() or ".." in pth.parts or PureWindowsPath(raw_t).drive or PureWindowsPath(raw_t).is_absolute():
+                if pth.is_absolute() or ".." in pth.parts or PureWindowsPath(raw_t).drive or PureWindowsPath(raw_t).root:
                     errors.append(f"line {n}: .{f.group(1)} file must be a plain name inside the run folder")
     if errors:
         raise ValidationFailed("netlist rejected by safety policy", details={"errors": errors})
