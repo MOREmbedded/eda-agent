@@ -36,8 +36,11 @@ The binding rules for this skill are in [RULES.md](RULES.md), generated from
 | 4. Open, with units, grids, hidden pins | `lib_open_library` (every library in one call) | `sch_set_units`, `obj_set_grid`, `pcb_set_grids` |
 | 5. House markings | `lib_finish_footprint`, `lib_finish_symbol` | texts, arcs and regions one at a time |
 | 6. Check | `lib_verify_item`, then `lib_check_rules` | reading objects back by hand |
+| 7. Before the user saves | `lib_presave_check`: READY or BLOCKED | "all OK" from memory |
 
-Changing an existing item: `altium365_where_used` first, for all items at once.
+Changing an existing item: `altium365_where_used` first, for all items at once, and `lib_presave_baseline`
+right after opening it from the server. Hand over for Save to Server only what `lib_presave_check` calls READY,
+and quote its verdict.
 
 ## Before creating anything in Altium
 - Load the rules first: `lib_get_rules` with the object kind (symbol, footprint, model3d, a365-item). Altium edit tools

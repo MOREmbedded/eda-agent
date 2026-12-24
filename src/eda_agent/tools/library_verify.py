@@ -66,7 +66,8 @@ async def footprint_snapshot(bridge, name: str, library_path: str) -> dict:
             "text_rows": rows_as_dicts(texts) if isinstance(texts, dict) else []}
 
 
-async def symbol_snapshot(bridge, name: str, library_path: str) -> dict:
+async def symbol_snapshot(bridge, name: str, library_path: str,
+                          graphics: bool = True) -> dict:
     from .rows import _scope_wire, decode_reply, field_types, rows_as_dicts
     types = await field_types(bridge, "schlib", "pin")
     params = {"doc": "schlib", "kind": "pin", "layer": "", "where": "",
@@ -75,7 +76,36 @@ async def symbol_snapshot(bridge, name: str, library_path: str) -> dict:
               "offset": "0", "limit": "0", "library_path": library_path,
               **_scope_wire({"symbol": name}, "mil")}
     reply = decode_reply(await bridge.send_command_async("rows.read_rows", params), types, "mil")
-    return {"pins": rows_as_dicts(reply) if isinstance(reply, dict) else []}
+    snap: dict[str, Any] = {"pins": rows_as_dicts(reply) if isinstance(reply, dict) else []}
+    if graphics:
+        snap.update(await symbol_graphics(bridge, name, library_path))
+    return snap
+
+
+#: The drawing a symbol overlap check needs, per kind.
+_GRAPHIC_FIELDS = {"rectangles": ("rectangle", "part,mode,x1,y1,x2,y2"),
+                   "texts": ("text", "part,mode,x,y,text")}
+
+
+async def symbol_graphics(bridge, name: str, library_path: str) -> dict:
+    """The rectangles and texts of a symbol (every part), for the overlap
+    check. A kind the bridge could not read is left out, and the check
+    then says it was not read."""
+    from .rows import _scope_wire, decode_reply, field_types, rows_as_dicts
+    out: dict[str, Any] = {}
+    for key, (kind, fields) in _GRAPHIC_FIELDS.items():
+        try:
+            types = await field_types(bridge, "schlib", kind)
+            params = {"doc": "schlib", "kind": kind, "layer": "", "where": "",
+                      "fields": fields, "offset": "0", "limit": "0",
+                      "library_path": library_path, **_scope_wire({"symbol": name}, "mil")}
+            reply = decode_reply(await bridge.send_command_async("rows.read_rows", params),
+                                 types, "mil")
+        except Exception:  # noqa: BLE001  an older script without the kind
+            continue
+        if isinstance(reply, dict) and not reply.get("error"):
+            out[key] = rows_as_dicts(reply)
+    return out
 
 
 def gate_verdicts(report: dict) -> dict[str, str]:
@@ -167,4 +197,4 @@ def register_library_verify_tools(mcp) -> None:
 
 
 __all__ = ["register_library_verify_tools", "load_rules", "gate_verdicts", "footprint_snapshot",
-           "symbol_snapshot"]
+           "symbol_snapshot", "symbol_graphics"]
