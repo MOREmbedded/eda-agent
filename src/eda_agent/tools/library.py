@@ -2822,7 +2822,8 @@ def _designator_readback(reply: dict, plan: dict, style: dict) -> list[str]:
         problems.append(f"justification is {justification_name(just)}, must be center")
     tol = plan["tol_mm"]
     where, why_not = designator_location({**style, "x": reply.get("x_read_mm"),
-                                          "y": reply.get("y_read_mm"), "justification": just})
+                                          "y": reply.get("y_read_mm"), "justification": just,
+                                          "multiline": reply.get("multiline")})
     if where is None:
         problems.append(f"Location not known: {why_not}; check it in Properties")
         return problems

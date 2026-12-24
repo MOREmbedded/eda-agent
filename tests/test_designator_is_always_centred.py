@@ -74,6 +74,7 @@ def test_a_centred_string_with_its_corner_on_the_origin_fails():
     ({"height": 0.5, "x": -2.4992, "y": -0.1666}, (0, 0)),
     ({"rotation": 90, "x": 0.333225, "y": -4.998387}, (0, 0)),
     ({"justification": 3, "x": 0, "y": 0}, (0, 0)),
+    ({"multiline": True, "x": -5.1284, "y": -0.7964}, (-5.1284, -0.7964)),  # a Frame
 ])
 def test_the_location_is_worked_out_from_the_corner(over, where):
     got, why = lv.designator_location(_snap(**over)["text_rows"][0])

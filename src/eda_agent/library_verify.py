@@ -105,14 +105,15 @@ _DESIGNATOR_CORNER = (4.998387, 0.333225)
 
 
 def designator_location(row: dict) -> tuple[Optional[tuple[float, float]], str]:
-    """The Location (mm) the Properties panel shows for a String
+    """The Location (mm) the Properties panel shows for a
     ``.Designator``, worked out from the corner the API gives, and "" ; or
     (None, why it cannot be worked out)."""
     x, y = _f(row.get("x")), _f(row.get("y"))
     if x is None or y is None:
         return None, "position not read"
     just = _f(row.get("justification"))
-    if just in (0, 3):  # none, bottom left: the corner is the Location
+    # A Frame's Location is its corner; a String's is with none or bottom left.
+    if _bool(row.get("multiline")) or just in (0, 3):
         return (x, y), ""
     if just != 5:
         return None, "no known corner for this justification"
