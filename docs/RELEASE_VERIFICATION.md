@@ -1,10 +1,24 @@
-# Release verification: 2026.12.24.1
+# Release verification: 2026.12.24.2
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
 same: each accepts identifiers the other rejects, and an undeclared one
 faults at runtime where `Try/Except` cannot catch it, halting the
 polling loop.
+
+## 2026.12.24.2 - server items are not saved locally
+
+**NOT VERIFIED LIVE.** An open document whose file lies under Altium's
+`VaultEditCache` is left alone by every save the bridge makes. To check, on
+a throwaway draft item only: open it for editing, change its description
+with a tool, then
+
+1. `app_save_document` with its path: `saved` false, the reason names Save
+   to Server, the tab still shows it modified and the file is unchanged.
+2. `app_save_all`: `saved` false, the item under `server_items_not_saved`.
+3. `obj_run_process` with `WorkspaceManager:SaveAll`: refused, SERVER_ITEM,
+   and no dialog.
+4. `app_detach`: the loop stops and the item is still open and modified.
 
 ## 2026.12.24.1 - open libraries shown, not opened again
 
@@ -703,7 +717,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.24.1`, `version_match` =
+Expect `altium_script_version` = `2026.12.24.2`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.7.dev0`.
 
 Those are two different versions and they fail differently.

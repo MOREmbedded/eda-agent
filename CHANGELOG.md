@@ -45,6 +45,15 @@ maturity classification for every tool.
   so the calls that look for open libraries skip the other documents by
   name. Escaping a reply costs two comparisons a character, not five.
   Script 2026.12.24.1. UNVERIFIED live.
+- **Items opened from an Altium 365 server are never saved locally.** A
+  plain save clears the modified flag of such an item, and Altium then
+  closes it without its Save to Server prompt and drops the edits.
+  `app_detach`, `app_save_all`, `app_save_document`, `app_reload_document`
+  with `save_before_close`, a saving `proj_close` and the library refresh
+  leave it open and modified, and name it in `server_items_not_saved`.
+  Altium's own Save commands are refused through the bridge while one holds
+  edits. The idle stop never saved anything. Script 2026.12.24.2.
+  UNVERIFIED live.
 - `app_list_documents` without a filter answers the loaded and unsaved
   documents of a workspace of more than 60, and counts the rest by folder
   in a last row; it was 40,000 tokens a call on a large workspace.

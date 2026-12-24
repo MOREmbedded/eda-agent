@@ -13,7 +13,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.24.1';
+    SCRIPT_VERSION = '2026.12.24.2';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -191,6 +191,10 @@ Var
     { unsaved edits. See ReadOnlyHeld.                                     }
     ReadOnlyFiles : String;
     ReadOnlyUnsaved : Integer;
+    { File names, joined with '|', of the edited items opened from an      }
+    { Altium 365 server that this command did not write. See               }
+    { ServerItemHeld.                                                      }
+    ServerItemFiles : String;
     { The Config tab's choices, kept in PREFS_FILE. ValueFormat is how a  }
     { component value is written back: 'none' (left as it is), 'rkm'    }
     { (4K7, 2u2) or 'si' (4.7k, 2.2u). ValueUnit is 'with' to add the     }
@@ -2033,6 +2037,45 @@ Begin
     End;
 End;
 
+{ Whether Path is Altium's edit copy of an item opened from the server.     }
+Function IsServerItemPath(Path : String) : Boolean;
+Var
+    Upper : String;
+Begin
+    Upper := UpperCase(Path);
+    Result := (Pos('\VAULTEDITCACHE\', Upper) > 0)
+        Or (Pos('/VAULTEDITCACHE/', Upper) > 0);
+End;
+
+{ ServerItemHeld - True when the document is an item opened from the server }
+{ for editing, in which case the caller must not save it. A plain save      }
+{ writes the edit copy and clears Modified, so Altium later closes the tab  }
+{ without its Save to Server prompt and deletes the copy: the edits are     }
+{ gone (seen 2026-12-07 on AD 26). The user saves such an item to the       }
+{ server. Unsaved says it holds edits, and the reply then names it. A free  }
+{ document can report its bare name, so the server document's own file      }
+{ name is asked as well.                                                    }
+Function ServerItemHeld(ServerDoc : IServerDocument; Path : String; Unsaved : Boolean) : Boolean;
+Var
+    Full, Name : String;
+Begin
+    Result := False;
+    Full := Path;
+    If Not IsServerItemPath(Full) Then
+    Begin
+        If ServerDoc = Nil Then Exit;
+        Full := '';
+        Try Full := ServerDoc.FileName; Except Full := ''; End;
+        If Not IsServerItemPath(Full) Then Exit;
+    End;
+    Result := True;
+    If Not Unsaved Then Exit;
+    Name := ExtractFileName(Full);
+    If Pos('|' + UpperCase(Name) + '|', '|' + UpperCase(ServerItemFiles) + '|') > 0 Then Exit;
+    If ServerItemFiles <> '' Then ServerItemFiles := ServerItemFiles + '|';
+    ServerItemFiles := ServerItemFiles + Name;
+End;
+
 { Save every modified IServerDocument the workspace knows about, both     }
 { project-attached docs and free-floating docs (libraries opened           }
 { standalone, scratch docs). Free docs live inside the synthetic           }
@@ -2082,6 +2125,9 @@ Begin
                 Exit;
             End;
         End;
+
+        { An item opened from the server is the user's to save there. }
+        If ServerItemHeld(ServerDoc, Path, ServerDoc.Modified Or DocWasEdited(Path)) Then Exit;
 
         { Saving switched off: nothing is written, and only a document with }
         { something to write is reported as held back.                      }
@@ -2623,6 +2669,52 @@ Begin
         If Resolved <> '' Then P := Resolved;
     End;
     Result := P;
+End;
+
+{ The open items of one project that came from the server and hold edits,  }
+{ added to Found as file names joined with '|'.                             }
+Function EditedServerItemsIn(Project : IProject; Found : String) : String;
+Var
+    J : Integer;
+    Doc : IDocument;
+    ServerDoc : IServerDocument;
+    Path : String;
+Begin
+    Result := Found;
+    If Project = Nil Then Exit;
+    For J := 0 To Project.DM_LogicalDocumentCount - 1 Do
+    Begin
+        Doc := Nil;
+        Try Doc := Project.DM_LogicalDocuments(J); Except Doc := Nil; End;
+        If Doc = Nil Then Continue;
+        Path := DocFullPath(Doc);
+        If Not IsServerItemPath(Path) Then Continue;
+        ServerDoc := Nil;
+        Try ServerDoc := Client.GetDocumentByPath(Path); Except ServerDoc := Nil; End;
+        If ServerDoc = Nil Then Continue;
+        If ServerDoc.Modified Or DocWasEdited(Path) Then
+        Begin
+            If Result <> '' Then Result := Result + '|';
+            Result := Result + ExtractFileName(Path);
+        End;
+    End;
+End;
+
+{ Every open server item that holds edits. Altium's own save commands act  }
+{ on all or on whatever is in front, so they are refused while there is one.}
+Function EditedServerItems(Dummy : Integer) : String;
+Var
+    Workspace : IWorkspace;
+    I : Integer;
+Begin
+    Result := '';
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Exit;
+    For I := 0 To Workspace.DM_ProjectCount - 1 Do
+        Result := EditedServerItemsIn(Workspace.DM_Projects(I), Result);
+    Try
+        Result := EditedServerItemsIn(Workspace.DM_FreeDocumentsProject, Result);
+    Except End;
 End;
 
 {..............................................................................}

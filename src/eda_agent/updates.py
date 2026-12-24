@@ -690,7 +690,7 @@ def apply(relaunch: bool = True, root: Optional[Path] = None) -> dict[str, Any]:
         "commits": info.get("new_commits", []), "steps": steps,
         "next_step": ("Reconnect this MCP server (/mcp in Claude Code, or "
                       "restart the client) to run the new Python."
-                      + ("" if not scripts_changed or failed else
+                      + ("" if not scripts_changed or failed or not relaunch else
                          " Altium already runs the new scripts.")),
     }
     if scripts_changed and not relaunch:

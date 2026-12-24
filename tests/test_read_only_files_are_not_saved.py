@@ -82,7 +82,7 @@ def pass_output(tmp_path_factory):
         path.chmod(stat.S_IREAD)
     routines = [_whole("Main.pas", n).replace("MkSet(rfReplaceAll)", "[rfReplaceAll]")
                 for n in ("NoteWriteFailed", "SaveHeldBack", "ReadOnlyHeld",
-                          "SaveOneDocByDocRef")]
+                          "IsServerItemPath", "ServerItemHeld", "SaveOneDocByDocRef")]
     src = tmp / "ro.pas"
     src.write_text("\n".join([
         "program ro;", "{$mode delphi}{$H+}", "uses SysUtils, Classes;", _STANDINS,
@@ -160,7 +160,7 @@ def test_a_saving_close_stops_before_closing_over_unsaved_edits():
 def test_save_all_is_not_saved_while_a_read_only_file_holds_edits():
     body = _code("Application.pas")["App_SaveAll"]
     assert "(SaveAttempts = 0) And (ReadOnlyUnsaved > 0)" in body
-    assert re.search(r'"saved":\' \+ BoolToJsonStr\(ReadOnlyUnsaved = 0\)', body)
+    assert re.search(r'"saved":\' \+ BoolToJsonStr\(\(ReadOnlyUnsaved = 0\)', body)
 
 
 def test_the_list_is_cleared_for_each_command_and_put_on_the_reply():
