@@ -192,7 +192,7 @@ _OFFLINE_TOOLS = frozenset({
 })
 
 _ENGINEERING_EXTERNAL = frozenset({
-    "eng_compare_live_ipc_footprint", "eng_ltspice_run", "eng_ltspice_trace",
+    "eng_compare_live_ipc_footprint", "eng_ltspice_run", "eng_ltspice_run_file",
     # Reads the live schematic (readiness + connectivity) before it can
     # emit anything, unlike the rest of the eng_ltspice_* family, which
     # parses text it was handed.

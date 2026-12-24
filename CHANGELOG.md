@@ -16,6 +16,13 @@ maturity classification for every tool.
 
 ### Added
 
+- **LTspice: measure, plot, sweep and run your own circuits.**
+  `eng_ltspice_run_file` runs an `.asc`, `.net` or `.cir` on a copy;
+  `changes` and `sweep` set part values and parameters;
+  `eng_ltspice_measure` gives averages, ripple, efficiency, settling,
+  bandwidth and loop margins, with the worst case of a sweep;
+  `eng_ltspice_plot` draws the waveforms. Binary `.raw` files are read, also
+  ones saved by the LTspice window. Checked against files LTspice XVII wrote.
 - **Power tree planning.** `design_calc_power_tree` solves a supply in every
   operating mode: typical and maximum current and power, minimum and maximum
   voltage of each rail, losses, average power and battery life. It checks
@@ -74,6 +81,16 @@ maturity classification for every tool.
 
 ### Fixed
 
+- **The LTspice deck built from a schematic could simulate another circuit
+  without a warning.** `1M` on a resistor became one milliohm, `1F` one
+  femtofarad; `USB_D+` and `USB_D-`, or `+5V` and `-5V`, became one node;
+  parts marked DNP were included. Values are now read as the schematic means
+  them and written unambiguously, and nets never share a node.
+- LTspice results: a swept run returned the measurement table in place of its
+  waveforms; averages were taken over samples instead of time; `.MEAS` results
+  in decibels were lost; a micro sign in an XVII netlist was corrupted; a
+  title such as "error amplifier" was reported as an error.
+- A long LTspice run no longer blocks the server.
 - **The footprint `.Designator` is always a centred String.**
   `lib_add_footprint_text` makes a `.Designator` one way only: a String
   (never a Frame), Justification center/center, at the Location and on
