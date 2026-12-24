@@ -303,7 +303,7 @@ def parse_log(text: str) -> dict:
     warnings: list[str] = []
     lines = [ln.strip() for ln in text.splitlines()]
     for n, line in enumerate(lines):
-        if not line:
+        if not line or line.startswith("Circuit:"):   # LTspice repeats the title there
             continue
         if line.lower().startswith("warning"):
             warnings.append(line)

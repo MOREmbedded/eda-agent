@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import os
 import re
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
-from ..engineering import design_intent, eco_preview, footprint, ipc7351, libcheck, libvalidate, ltspice, mapping, naming, pins, rules, symbol
+import anyio
+
+from ..engineering import design_intent, eco_preview, footprint, ipc7351, libcheck, libvalidate, ltspice, ltspice_measure, mapping, naming, pins, rules, symbol
 from ..engineering.config import LTspicePolicy
 from ..engineering.errors import AltiumAIError
 from ..units import MM_PER_MIL
@@ -253,16 +255,102 @@ def _ltspice_runner() -> ltspice.LTspiceRunner:
     if exe is None:
         raise FileNotFoundError("LTspice not found (LTspice 24 or XVII); set EDA_AGENT_LTSPICE_EXE")
     root = Path(os.environ.get("EDA_AGENT_LTSPICE_RUNS") or Path.home() / "EDA Agent" / "ltspice")
-    models = tuple(Path(p) for p in os.environ.get("EDA_AGENT_LTSPICE_MODEL_ROOTS", "").split(os.pathsep) if p)
-    return ltspice.LTspiceRunner(LTspicePolicy(str(exe), root, model_roots=models))
+    models = [Path(p) for p in os.environ.get("EDA_AGENT_LTSPICE_MODEL_ROOTS", "").split(os.pathsep) if p]
+    # A netlist LTspice writes names its own library by full path.
+    from ..sim.model_library import ltspice_library_dirs
+    models += sorted({p.parent for p in ltspice_library_dirs()})
+    return _runner_for(LTspicePolicy(str(exe), root, model_roots=tuple(models)))
 
 
-def _run_ltspice(project: str, netlist: str, timeout_s: float,
-                 model_files: list[dict] | None = None) -> dict:
+@cache
+def _runner_for(policy: LTspicePolicy) -> ltspice.LTspiceRunner:
+    """One runner per setup, so its limit on parallel runs holds across calls."""
+    return ltspice.LTspiceRunner(policy)
+
+
+def _project_name(project: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", project):
         raise ValueError("project must be a short name without path separators")
-    return _ltspice_runner().run(project, netlist_text=netlist, timeout_s=timeout_s,
-                                 model_files=model_files)
+    return project
+
+
+def _run_ltspice(project: str, timeout_s: float, **what) -> dict:
+    return _ltspice_runner().run(_project_name(project), timeout_s=timeout_s, **what)
+
+
+def _run_ltspice_file(project: str, file: str, timeout_s: float, **what) -> dict:
+    source = Path(file)
+    if not source.is_absolute():
+        raise ValueError("file must be a full path")
+    return {"source": str(source),
+            **_run_ltspice(project, timeout_s, source_file=source, **what)}
+
+
+def _ltspice_runs(project: str, run_id: str, limit: int) -> dict:
+    if run_id:
+        return _ltspice_runner().collect(_project_name(project), run_id)
+    return {"runs": _ltspice_runner().list_runs(_project_name(project), max(1, min(limit, 200)))}
+
+
+def _ltspice_raw(project: str, run_id: str, file: str) -> tuple[Path, Any, list[dict]]:
+    """(raw file, its data, the parameters of each step) of a run or a file."""
+    if file:
+        path = Path(file)
+        if not path.is_absolute() or path.suffix.lower() != ".raw":
+            raise ValueError("file must be the full path of a .raw file")
+        if not path.is_file():
+            raise FileNotFoundError(f"no such file: {path}")
+        log = path.with_suffix(".log")
+        steps = ltspice.parse_log(ltspice.read_text_auto(log))["steps"] if log.is_file() else []
+        return path, ltspice.read_raw(path), steps
+    if not run_id:
+        raise ValueError("give project and run_id, or file")
+    runner = _ltspice_runner()
+    path, raw = runner.open_raw(_project_name(project), run_id)
+    return path, raw, runner.step_values(project, run_id)
+
+
+def _measure_ltspice(project: str, run_id: str, file: str, traces: list[str],
+                     start: float | None, stop: float | None, step: int | None,
+                     response: bool, settle_band: float, loop_gain: bool) -> dict:
+    if not traces or len(traces) > 40:
+        raise ValueError("name 1 to 40 traces or expressions")
+    if not 0 < settle_band < 1:
+        raise ValueError("settle_band is a fraction, such as 0.02 for 2 %")
+    path, raw, params = _ltspice_raw(project, run_id, file)
+    out: dict[str, Any] = {"raw_file": str(path), "plot": raw.plotname, "steps": raw.steps}
+    if raw.truncated:
+        out["truncated"] = "the run stopped early; these numbers cover what was written"
+    results = {}
+    for name in traces:
+        rows = ltspice_measure.measure(raw, name, start, stop, step, settle_band, response,
+                                       loop_gain)
+        for row in rows:
+            if row["step"] <= len(params):
+                row["parameters"] = params[row["step"] - 1]
+        entry: dict[str, Any] = {"by_step": rows} if raw.steps > 1 else dict(rows[0])
+        if len(rows) > 1:
+            entry["worst_case"] = ltspice_measure.worst_case(rows)
+        entry.pop("step", None)
+        results[name] = entry
+    return {**out, "results": results}
+
+
+def _plot_ltspice(project: str, run_id: str, file: str, traces: list[str],
+                  start: float | None, stop: float | None, title: str) -> dict:
+    from ..engineering import ltspice_plot
+    path, raw, params = _ltspice_raw(project, run_id, file)
+    if file:
+        folder = Path(os.environ.get("EDA_AGENT_LTSPICE_RUNS")
+                      or Path.home() / "EDA Agent" / "ltspice") / "plots"
+        folder.mkdir(parents=True, exist_ok=True)
+    else:
+        folder = path.parent
+    number = 1
+    while (target := folder / f"{path.stem}_plot{number}.png").exists():
+        number += 1
+    labels = [" ".join(f"{k}={v}" for k, v in p.items()) for p in params]
+    return ltspice_plot.draw(raw, traces, target, start, stop, labels, title)
 
 
 def _export_ltspice(folder: str, deck: str, model_files: list[dict] | None,
@@ -287,10 +375,20 @@ def _export_ltspice(folder: str, deck: str, model_files: list[dict] | None,
             "open_with": "LTspice: File > Open, choose the .cir, then Run"}
 
 
-def _trace_ltspice(project: str, run_id: str, trace_name: str) -> dict:
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", project):
-        raise ValueError("project must be a short name without path separators")
-    return _ltspice_runner().get_trace(project, run_id, trace_name)
+def _trace_ltspice(project: str, run_id: str, file: str, trace_name: str, step: int,
+                   start: float | None, stop: float | None, max_points: int) -> dict:
+    if not 2 <= max_points <= 100_000:
+        raise ValueError("max_points must be between 2 and 100000")
+    path, raw, params = _ltspice_raw(project, run_id, file)
+    out = ltspice.trace(raw, trace_name, max_points, step, start, stop)
+    if step <= len(params):
+        out["parameters"] = params[step - 1]
+    return {**out, "plotname": raw.plotname, "steps": raw.steps, "raw_file": str(path)}
+
+
+async def _off_loop(fn, *args, **kwargs) -> dict[str, Any]:
+    """A simulation can take minutes; the server keeps answering meanwhile."""
+    return await anyio.to_thread.run_sync(partial(_result, fn, *args, **kwargs))
 
 
 def register_engineering_tools(mcp, *, altium: bool = False) -> None:
@@ -469,16 +567,80 @@ def register_engineering_tools(mcp, *, altium: bool = False) -> None:
         return _result(parse)
 
     @mcp.tool()
-    def eng_ltspice_run(project: str, netlist: str, timeout_s: float = 300.0,
-                        model_files: list[dict] | None = None) -> dict:
+    async def eng_ltspice_run(project: str, netlist: str, timeout_s: float = 300.0,
+                              model_files: list[dict] | None = None,
+                              changes: dict | None = None, sweep: dict | None = None,
+                              directives: list[str] | None = None) -> dict:
         """Run a netlist in a sandboxed folder using an installed LTspice.
 
+        Returns the .meas results, errors, the traces recorded and, for .op,
+        the values. Then use eng_ltspice_measure, eng_ltspice_trace or
+        eng_ltspice_plot with the run_id.
+
+        ``changes`` sets a .param or a part's value: {"vin": "24", "R1": "4.7k"}.
+        ``sweep`` runs every combination of up to three: {"Rload": [1, 10, 100]}.
+        ``directives`` adds lines, such as ".meas tran ipk MAX I(L1)".
         ``model_files`` is the list eng_ltspice_deck_from_schematic returns
-        ([{path, include_as}]): each file is copied into the run folder
-        under the name the deck includes. Set EDA_AGENT_LTSPICE_EXE if
-        LTspice is outside standard locations.
+        ([{path, include_as}]). Set EDA_AGENT_LTSPICE_EXE if LTspice is
+        outside standard locations.
         """
-        return _result(_run_ltspice, project, netlist, timeout_s, model_files)
+        return await _off_loop(_run_ltspice, project, timeout_s, netlist_text=netlist,
+                               model_files=model_files, changes=changes, sweep=sweep,
+                               directives=directives)
+
+    @mcp.tool()
+    async def eng_ltspice_run_file(project: str, file: str, timeout_s: float = 300.0,
+                                   changes: dict | None = None, sweep: dict | None = None,
+                                   directives: list[str] | None = None) -> dict:
+        """Run an existing LTspice .asc schematic, .net or .cir file.
+
+        Works on a copy with the symbols and models it uses, so the file is
+        never changed. ``changes``, ``sweep``, ``directives`` and the result
+        are as in eng_ltspice_run: the way to try corners, loads and part
+        values on a circuit drawn in LTspice.
+        """
+        return await _off_loop(_run_ltspice_file, project, file, timeout_s, changes=changes,
+                               sweep=sweep, directives=directives)
+
+    @mcp.tool()
+    def eng_ltspice_runs(project: str, run_id: str = "", limit: int = 20) -> dict:
+        """List a project's LTspice runs, or read one again by its run_id."""
+        return _result(_ltspice_runs, project, run_id, limit)
+
+    @mcp.tool()
+    async def eng_ltspice_measure(traces: list[str], project: str = "", run_id: str = "",
+                                  file: str = "", start: float | None = None,
+                                  stop: float | None = None, step: int | None = None,
+                                  response: bool = False, settle_band: float = 0.02,
+                                  loop_gain: bool = False) -> dict:
+        """Measure waveforms of a finished run, without simulating again.
+
+        ``traces`` are names or arithmetic: "V(out)", "V(a,b)",
+        "-V(in)*I(Vin)", "V(out)/V(in)". Time: average, rms, ripple
+        (peak_to_peak, ac_rms), min and max with their times, frequency and
+        duty. AC: gain, -3 dB points. ``start``/``stop`` (seconds or hertz)
+        limit the window: use the settled part for ripple and efficiency.
+        A .STEP run gives every step with its parameters and the worst case.
+
+        ``response`` adds rise time, overshoot and settling to
+        ``settle_band``; ``loop_gain`` adds crossover, phase and gain margin
+        (the trace must be positive at low frequency). ``file`` reads any
+        .raw, such as one saved by the LTspice window.
+        """
+        return await _off_loop(_measure_ltspice, project, run_id, file, traces, start, stop,
+                               step, response, settle_band, loop_gain)
+
+    @mcp.tool()
+    async def eng_ltspice_plot(traces: list[str], project: str = "", run_id: str = "",
+                               file: str = "", start: float | None = None,
+                               stop: float | None = None, title: str = "") -> dict:
+        """Draw waveforms to a PNG and return its path.
+
+        ``traces``, ``file`` and the window are as in eng_ltspice_measure.
+        Volts, amperes and each expression get their own panel; AC gives
+        gain and phase. Up to 8 lines, a .STEP run counting each step.
+        """
+        return await _off_loop(_plot_ltspice, project, run_id, file, traces, start, stop, title)
 
     @mcp.tool()
     def eng_ltspice_export(folder: str, deck: str, model_files: list[dict] | None = None,
@@ -493,9 +655,17 @@ def register_engineering_tools(mcp, *, altium: bool = False) -> None:
         return _result(_export_ltspice, folder, deck, model_files, name, overwrite)
 
     @mcp.tool()
-    def eng_ltspice_trace(project: str, run_id: str, trace_name: str) -> dict:
-        """Read a waveform from a previous LTspice batch run."""
-        return _result(_trace_ltspice, project, run_id, trace_name)
+    async def eng_ltspice_trace(project: str = "", run_id: str = "", trace_name: str = "",
+                                step: int = 1, start: float | None = None,
+                                stop: float | None = None, max_points: int = 2000,
+                                file: str = "") -> dict:
+        """Read the points of one waveform, or of arithmetic on several.
+
+        Thinning keeps the peaks. For numbers use eng_ltspice_measure, which
+        is far shorter. ``file`` reads any .raw file instead of a run.
+        """
+        return await _off_loop(_trace_ltspice, project, run_id, file, trace_name, step, start,
+                               stop, max_points)
 
     if altium:
         @mcp.tool()

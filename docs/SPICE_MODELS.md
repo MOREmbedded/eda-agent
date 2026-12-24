@@ -28,7 +28,9 @@ order or says plainly that it could not.
 | 4. Link the model to the part | `sim_attach_library_model` | yes |
 | 5. Build the deck from the sheet | `eng_ltspice_deck_from_schematic` | yes |
 | 6a. Run it in LTspice (batch) | `eng_ltspice_run` | no |
-| 6b. Open it in the LTspice GUI | `eng_ltspice_export` | no |
+| 6b. Run a circuit drawn in LTspice, with other values or a sweep | `eng_ltspice_run_file` | no |
+| 6c. Measure or plot the result | `eng_ltspice_measure`, `eng_ltspice_plot` | no |
+| 6d. Open it in the LTspice GUI | `eng_ltspice_export` | no |
 | 7. Compare an LTspice circuit with the sheet | `eng_ltspice_compare_schematic` | yes |
 
 ### 1. The model index

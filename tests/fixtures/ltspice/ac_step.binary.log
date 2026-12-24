@@ -1,0 +1,27 @@
+Circuit: * rc ac stepped
+
+.step rr=1000
+.step rr=2000
+
+
+Measurement: g1k
+  step	v(out)	at
+     1	(-16.0722dB,-80.9569°)	1000
+     2	(-22.0116dB,-85.4501°)	1000
+
+
+Date: Thu Dec 24 01:50:34 2026
+Total elapsed time: 0.027 seconds.
+
+tnom = 27
+temp = 27
+method = trap
+totiter = 0
+traniter = 0
+tranpoints = 0
+accept = 0
+rejected = 0
+matrix size = 3
+fillins = 0
+solver = Normal
+

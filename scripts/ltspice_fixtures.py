@@ -6,6 +6,7 @@
 Runs a set of small hand-written circuits, each once with binary and once
 with ASCII waveform files, and keeps what LTspice wrote. The tests read
 both, so the binary reader is checked against LTspice's own ASCII numbers.
+The transient ASCII files hold more points: LTspice compresses a binary one.
 No vendor models are used. LTspice writes the work folder's path into its
 files, so choose one that names nobody.
 """
@@ -74,6 +75,11 @@ DECKS = {
     "bad_loop": "* voltage loop\nV1 in 0 5\nV2 in 0 3\n.op\n",
     "warn_float": "* floating node\nV1 in 0 5\nR1 in 0 1k\nC1 in nc 1n\n.tran 1m\n",
 }
+
+#: Bias points, .MEAS tables and the larger ASCII files add nothing to a test.
+NOT_KEPT = re.compile(r"\.op\.|\.log\.ascii|^(buck|four|warn_float)\.ascii\.raw$|"
+                      r"^(four|warn_float|bad_\w+)\.binary\.raw$|"
+                      r"^(?!tran\.)\w+\.ascii\.log$")
 
 ASC = """Version 4
 SHEET 1 880 680
@@ -158,10 +164,11 @@ def main() -> int:
         shutil.copy2(work / name / "binary" / f"{name}.raw", fast)
         report["runs"][f"fastaccess/{name}"] = call(exe, ["-FastAccess", str(fast)], folder, 20)
         shutil.copy2(fast, options.out / f"{name}.fast.raw")
-    (options.out / "report.json").write_text(json.dumps(report, indent=1) + "\n",
-                                             encoding="utf-8")
     people = re.compile(rb"U\0?s\0?e\0?r\0?s\0?\\", re.I)
     named = [p.name for p in options.out.iterdir() if people.search(p.read_bytes())]
+    for made in options.out.iterdir():
+        if NOT_KEPT.search(made.name):
+            made.unlink()
     print(json.dumps(report, indent=1))
     print("files naming a user folder (must be none):", named)
     return 0
