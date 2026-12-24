@@ -636,7 +636,7 @@ async def _open_pcblibs(bridge) -> list[str]:
     from ..bridge.exceptions import AltiumError
 
     try:
-        docs = await bridge.send_command_async("application.get_open_documents", {})
+        docs = await bridge.send_command_async("application.get_open_documents", {"extensions": "|.pcblib|"})
     except AltiumError:
         return []
     docs = docs if isinstance(docs, list) else (docs or {}).get("documents") or []
@@ -1898,7 +1898,7 @@ async def _search_coverage(bridge, library_path) -> dict[str, Any]:
     out: dict[str, Any] = {}
     searched: list[str] = []
     try:
-        docs = await bridge.send_command_async("application.get_open_documents")
+        docs = await bridge.send_command_async("application.get_open_documents", {"extensions": "|.schlib|"})
         rows = docs if isinstance(docs, list) else (
             (docs or {}).get("result") or (docs or {}).get("documents") or [])
         seen: set[str] = set()
@@ -2430,7 +2430,7 @@ async def _only_open_pcblib(bridge: Any) -> str:
         focused = str(active.get("file_path") or "") if isinstance(active, dict) else ""
         if focused.lower().endswith(".pcblib"):
             return ""
-        docs = await bridge.send_command_async("application.get_open_documents", {})
+        docs = await bridge.send_command_async("application.get_open_documents", {"extensions": "|.pcblib|"})
         docs = docs if isinstance(docs, list) else (docs or {}).get("documents") or []
         libs = sorted({str(d.get("file_path") or "") for d in docs
                        if str(d.get("file_path") or "").lower().endswith(".pcblib")})
@@ -2467,7 +2467,7 @@ async def _unfocused_schlib(bridge: Any) -> str:
         focused = str(active.get("file_path") or "") if isinstance(active, dict) else ""
         if focused.lower().endswith(".schlib"):
             return ""
-        docs = await bridge.send_command_async("application.get_open_documents", {})
+        docs = await bridge.send_command_async("application.get_open_documents", {"extensions": "|.schlib|"})
         docs = docs if isinstance(docs, list) else (docs or {}).get("documents") or []
         libs = sorted({str(d.get("file_path") or "") for d in docs
                        if str(d.get("file_path") or "").lower().endswith(".schlib")})

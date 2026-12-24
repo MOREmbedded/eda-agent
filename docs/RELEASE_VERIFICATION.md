@@ -17,6 +17,18 @@ Altium keeps Location 0, 0 in Properties for a text placed so. The check on
 the Python side works the Location out from the corner Altium answers with,
 so a text that ends up elsewhere is reported.
 
+## 2026.12.24.1 - open libraries shown, not opened again
+
+**NOT VERIFIED LIVE.** A `library_path` that is open already is brought
+forward with `Client.ShowDocument` (`ShowOpenLibrary`), and a read puts the
+caller's document back the same way (`ShowOpenDocument`). Both check what
+is in front afterwards and fall back to `WorkspaceManager:OpenObject`, the
+only route before. `app_set_active_document` has used the same call live
+for months at 0.3 s, against about 2 s per `OpenObject`; whether the
+library reads really drop from 4 s to under 1 s is to be timed with
+`eda-agent perf`. A symbol library's batch edits, deletes and queries now
+split the filter once per walk with the code the sheet walk already used.
+
 ## 2026.12.23.1 - hidden pins in a symbol library
 
 **VERIFIED LIVE on 2026-12-24**, AD 26.12.2, script `2026.12.23.3`, on

@@ -264,7 +264,9 @@ async def _known_libraries(bridge) -> list[str]:
                     paths.append(path)
 
     try:
-        docs = await bridge.send_command_async("application.get_open_documents", {})
+        docs = await bridge.send_command_async(
+            "application.get_open_documents",
+            {"extensions": "|" + "|".join(_LIBRARY_EXTS) + "|"})
         add(docs if isinstance(docs, list) else _rows(docs, "documents"))
     except Exception:                           # noqa: BLE001 - fewer paths, no failure
         pass
@@ -2533,7 +2535,7 @@ def register_project_tools(mcp):
             source_outjob = shipped[-1]
         if not source_outjob:
             open_docs = await bridge.send_command_async(
-                "application.get_open_documents")
+                "application.get_open_documents", {"extensions": "|.outjob|"})
             docs = open_docs.get("result", open_docs) \
                 if isinstance(open_docs, dict) else open_docs
             found = sorted({d.get("file_path", "") for d in docs or []
@@ -3090,7 +3092,8 @@ def register_project_tools(mcp):
 
         if not board_path:
             try:
-                docs = await bridge.send_command_async("application.get_open_documents", {})
+                docs = await bridge.send_command_async(
+                    "application.get_open_documents", {"extensions": "|.pcbdoc|"})
             except AltiumError as e:
                 return "", f"the open documents could not be listed: {e}"
             docs = docs if isinstance(docs, list) else (docs or {}).get("documents") or []
