@@ -16,6 +16,20 @@ maturity classification for every tool.
 
 ### Changed
 
+- **Library reads and edits no longer reopen a library that is open.**
+  A command given `library_path` brought the library forward by opening
+  it again, about 2 s in Altium each time, and a read did it twice, the
+  second time to put the caller's document back: 4 s for an answer that
+  takes 0.1 s. An open library is now shown instead, checked to be the
+  current one, and only opened when that fails. Batch edits, deletes and
+  queries on a symbol library split their filter once per walk rather
+  than once per pin. `application.get_open_documents` takes `extensions`,
+  so the calls that look for open libraries skip the other documents by
+  name. Escaping a reply costs two comparisons a character, not five.
+  Script 2026.12.24.1. UNVERIFIED live.
+- `app_list_documents` without a filter answers the loaded and unsaved
+  documents of a workspace of more than 60, and counts the rest by folder
+  in a last row; it was 40,000 tokens a call on a large workspace.
 - **Impedance is solved with a boundary-element field solver**, in the
   calculators and in every layout tool that sizes a trace: the router's
   brief, the routing review, the impedance and synthesized width rules,

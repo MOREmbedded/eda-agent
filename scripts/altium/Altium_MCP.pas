@@ -22,7 +22,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.23.3';
+    SCRIPT_VERSION = '2026.12.24.1';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -4926,11 +4926,15 @@ Begin
     For I := 1 To Length(Tmp) Do
     Begin
         O := Ord(Tmp[I]);
-        If (O >= 128) Or ((O < 32) And (O <> 9) And (O <> 10) And (O <> 13)) Then
-        Begin
-            NeedsCharLoop := True;
-            Break;
-        End;
+        { Two comparisons for an ordinary character. This line runs once   }
+        { per character of every reply, and the script engine evaluates    }
+        { the whole condition each time.                                   }
+        If (O < 32) Or (O >= 128) Then
+            If (O <> 9) And (O <> 10) And (O <> 13) Then
+            Begin
+                NeedsCharLoop := True;
+                Break;
+            End;
     End;
 
     If Not NeedsCharLoop Then
@@ -5126,13 +5130,45 @@ Begin
     Except Result := ''; End;
 End;
 
+{ Put an OPEN document in front by its full path. True only when it is the }
+{ one in front afterwards; a closed one is never opened here. The front is }
+{ read from the editor's view, which gives a full path where DM_FullPath    }
+{ gives a bare name (a document outside every project).                    }
+Function ShowOpenDocument(Path : String) : Boolean;
+Var
+    ServerDoc : IServerDocument;
+    View : IServerDocumentView;
+    Front : String;
+Begin
+    Result := False;
+    If Path = '' Then Exit;
+    ServerDoc := Nil;
+    Try ServerDoc := Client.GetDocumentByPath(Path); Except ServerDoc := Nil; End;
+    If ServerDoc = Nil Then Exit;
+    Try Client.ShowDocument(ServerDoc); Except End;
+    Front := '';
+    Try
+        View := Client.CurrentView;
+        If View <> Nil Then Front := View.OwnerDocument.FileName;
+    Except Front := ''; End;
+    Result := (Front <> '') And (UpperCase(CanonicalPathValue('path', Front))
+        = UpperCase(CanonicalPathValue('path', Path)));
+End;
+
 Procedure RestoreFocusedDoc(SavedPath : String);
+Var
+    Full : String;
 Begin
     { Nothing to go back to, or never left. Both are the common case, and }
     { re-opening the document that is already focused would cost a        }
     { process call on every read for no reason.                            }
     If SavedPath = '' Then Exit;
     If UpperCase(CurrentFocusedDocPath(0)) = UpperCase(SavedPath) Then Exit;
+    { The document was in front a moment ago, so it is open: shown, not }
+    { opened again, which took as long as the read it follows.          }
+    Full := SavedPath;
+    If Not LooksAbsolutePath(Full) Then Full := ResolveLoadedDocPath(Full);
+    If ShowOpenDocument(Full) Then Exit;
 
     Try
         ResetParameters;
@@ -8653,7 +8689,11 @@ Begin
             + ',' + JsonStr('last_command', EdPart(Body, Chr(2), 4));
 End;
 
-Function App_GetOpenDocuments(RequestId : String) : String;
+{ Params: extensions (optional) - only documents with one of these file     }
+{ extensions, as '|.pcblib|.schlib|'. The rest are passed over by name,      }
+{ before the path, lookup and escaping each listed document costs; a caller }
+{ that wants the open libraries of an 800-document workspace asks this way. }
+Function App_GetOpenDocuments(Params : String; RequestId : String) : String;
 Var
     Workspace : IWorkspace;
     Project : IProject;
@@ -8661,10 +8701,11 @@ Var
     ServerDoc : IServerDocument;
     Parts : TStringList;
     I, J : Integer;
-    FileName, FullPath, Kind, LoadedStr, Sep : String;
+    FileName, FullPath, Kind, LoadedStr, Sep, Wanted : String;
     DocModified : Boolean;
 Begin
     EdRefresh(0);
+    Wanted := LowerCase(ExtractJsonValue(Params, 'extensions'));
     Workspace := GetWorkspace;
     // Entries are joined once at the end. Appended one by one to a single
     // string, each entry copied every entry before it, so the cost grew
@@ -8684,6 +8725,8 @@ Begin
                     If Doc <> Nil Then
                     Begin
                         FileName := Doc.DM_FileName;
+                        If Wanted <> '' Then
+                            If Pos('|' + LowerCase(ExtractFileExt(FileName)) + '|', Wanted) = 0 Then Continue;
                         Kind := Doc.DM_DocumentKind;
 
                         // "loaded" means the document is actually resident in
@@ -10891,7 +10934,7 @@ Begin
         'ping':                Result := App_Ping(RequestId);
         'exit_active_command': Result := App_ExitActiveCommand(RequestId);
         'get_version':         Result := App_GetVersion(RequestId);
-        'get_open_documents':  Result := App_GetOpenDocuments(RequestId);
+        'get_open_documents':  Result := App_GetOpenDocuments(Params, RequestId);
         'get_active_document': Result := App_GetActiveDocument(RequestId);
         'set_active_document': Result := App_SetActiveDocument(Params, RequestId);
         'close_document':      Result := App_CloseDocument(Params, RequestId);
@@ -22098,6 +22141,57 @@ Begin
     Result := (AtWant = SchLib);
 End;
 
+{ Why the focused PCB library is not the one the caller named, or '' when it }
+{ is (or when no path was given). PCBServer only hands out the focused       }
+{ library, so a tool that takes a path must refuse rather than read or write }
+{ some other open library.                                                  }
+Function PcbLibPathProblem(PcbLib : IPCB_Library; LibPath : String) : String;
+Var
+    Focused : String;
+Begin
+    Result := '';
+    If LibPath = '' Then Exit;
+    Focused := '';
+    Try Focused := PcbLib.Board.FileName; Except End;
+    If UpperCase(StringReplace(Focused, '/', '\', -1))
+        <> UpperCase(StringReplace(LibPath, '/', '\', -1)) Then
+        Result := 'The focused PCB library is ' + Focused + ', not ' + LibPath
+            + '. Focus the library you named and retry; nothing was changed.';
+End;
+
+{ True when the current PCB or schematic library is the one at LibPath.      }
+Function LibraryIsCurrent(LibPath : String) : Boolean;
+Var
+    PcbLib : IPCB_Library;
+    SchLib : ISch_Lib;
+Begin
+    Result := False;
+    If LowerCase(ExtractFileExt(LibPath)) = '.pcblib' Then
+    Begin
+        PcbLib := Nil;
+        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
+        If PcbLib <> Nil Then Result := (PcbLibPathProblem(PcbLib, LibPath) = '');
+    End
+    Else
+    Begin
+        SchLib := Nil;
+        Try SchLib := SchServer.GetCurrentSchDocument; Except SchLib := Nil; End;
+        If SchLib <> Nil Then Result := SchLibIsAtPath(SchLib, LibPath);
+    End;
+End;
+
+{ An open library shown by its own document, and checked to be the one      }
+{ Altium now has current. False leaves the caller to open it by process:     }
+{ WorkspaceManager:OpenObject takes about 2 s even for a library that is      }
+{ open already, Client.ShowDocument about 0.3 s (measured from the activity  }
+{ log of a month's work, 2026-12-24).                                        }
+Function ShowOpenLibrary(LibPath : String) : Boolean;
+Begin
+    Result := False;
+    If Not ShowOpenDocument(LibPath) Then Exit;
+    Result := LibraryIsCurrent(LibPath);
+End;
+
 { Focus a SchLib by path (empty = the focused document) and return it, or Nil  }
 { when no schematic library resolves. Rewrites LibPath in place to the path     }
 { actually used, so callers can report it. Mirrors the inline open used by      }
@@ -22118,6 +22212,7 @@ Begin
     If LibPath = '' Then LibPath := FocusedPath;
     If LibPath = '' Then Exit;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -23623,24 +23718,6 @@ Begin
     MarkDocDirtyByPath(PcbLib.Board.FileName);
 End;
 
-{ Why the focused PCB library is not the one the caller named, or '' when it }
-{ is (or when no path was given). PCBServer only hands out the focused       }
-{ library, so a tool that takes a path must refuse rather than read or write }
-{ some other open library.                                                  }
-Function PcbLibPathProblem(PcbLib : IPCB_Library; LibPath : String) : String;
-Var
-    Focused : String;
-Begin
-    Result := '';
-    If LibPath = '' Then Exit;
-    Focused := '';
-    Try Focused := PcbLib.Board.FileName; Except End;
-    If UpperCase(StringReplace(Focused, '/', '\', -1))
-        <> UpperCase(StringReplace(LibPath, '/', '\', -1)) Then
-        Result := 'The focused PCB library is ' + Focused + ', not ' + LibPath
-            + '. Focus the library you named and retry; nothing was changed.';
-End;
-
 { Why LibPath names no library, or '': neither open in Altium nor on disk.   }
 Function MissingLibraryProblem(LibPath : String) : String;
 Var
@@ -23655,27 +23732,6 @@ Begin
         + 'Give library_path in full, folder included.';
 End;
 
-{ True when the current PCB or schematic library is the one at LibPath.      }
-Function LibraryIsCurrent(LibPath : String) : Boolean;
-Var
-    PcbLib : IPCB_Library;
-    SchLib : ISch_Lib;
-Begin
-    Result := False;
-    If LowerCase(ExtractFileExt(LibPath)) = '.pcblib' Then
-    Begin
-        PcbLib := Nil;
-        Try PcbLib := PCBServer.GetCurrentPCBLibrary; Except PcbLib := Nil; End;
-        If PcbLib <> Nil Then Result := (PcbLibPathProblem(PcbLib, LibPath) = '');
-    End
-    Else
-    Begin
-        SchLib := Nil;
-        Try SchLib := SchServer.GetCurrentSchDocument; Except SchLib := Nil; End;
-        If SchLib <> Nil Then Result := SchLibIsAtPath(SchLib, LibPath);
-    End;
-End;
-
 { Open LibPath, and show its own document when that left another in front.    }
 { False when it is still not the current library.                            }
 Function BringLibraryForward(LibPath : String) : Boolean;
@@ -23683,6 +23739,8 @@ Var
     ServerDoc : IServerDocument;
 Begin
     Result := LibraryIsCurrent(LibPath);
+    If Result Then Exit;
+    Result := ShowOpenLibrary(LibPath);
     If Result Then Exit;
     ResetParameters;
     AddStringParameter('ObjectKind', 'Document');
@@ -26693,6 +26751,7 @@ Begin
             End;
         End;
         If UpperCase(FocusedPath) <> UpperCase(LibPath) Then
+        If Not ShowOpenLibrary(LibPath) Then
         Begin
             ResetParameters;
             AddStringParameter('ObjectKind', 'Document');
@@ -26974,6 +27033,7 @@ Begin
         Doc := Workspace.DM_FocusedDocument;
         If Doc <> Nil Then Try FocusedPath := CanonicalPathValue('path', Doc.DM_FullPath); Except End;
         If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+        If Not ShowOpenLibrary(LibPath) Then
         Begin
             ResetParameters;
             AddStringParameter('ObjectKind', 'Document');
@@ -27192,6 +27252,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -27289,6 +27350,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -27472,6 +27534,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -27770,6 +27833,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -28125,6 +28189,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -28393,6 +28458,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -28594,6 +28660,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -29052,6 +29119,7 @@ Begin
     If Doc <> Nil Then Try FocusedPath := CanonicalPathValue('path', Doc.DM_FullPath); Except End;
     If LibPath = '' Then LibPath := FocusedPath;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -30344,6 +30412,7 @@ Begin
 
     { Bring the requested library into focus when it isn't already. }
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -30582,6 +30651,7 @@ Begin
 
     // Open the library to make it the current SchServer document
     If LibPath <> '' Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -31648,6 +31718,7 @@ Begin
 
     { Focus the source library so Replicate sees it in the right context. }
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(SourceLibPath)) Then
+    If Not ShowOpenLibrary(SourceLibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -31737,10 +31808,13 @@ Begin
         DestLib := SourceLib
     Else
     Begin
-        ResetParameters;
-        AddStringParameter('ObjectKind', 'Document');
-        AddStringParameter('FileName', DestLibPath);
-        RunProcess('WorkspaceManager:OpenObject');
+        If Not ShowOpenLibrary(DestLibPath) Then
+        Begin
+            ResetParameters;
+            AddStringParameter('ObjectKind', 'Document');
+            AddStringParameter('FileName', DestLibPath);
+            RunProcess('WorkspaceManager:OpenObject');
+        End;
         DestLib := SchServer.GetCurrentSchDocument;
         If (DestLib = Nil) Or (DestLib.ObjectId <> eSchLib) Then
         Begin
@@ -32369,6 +32443,7 @@ Begin
     End;
 
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -32776,6 +32851,7 @@ Begin
     End;
 
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -33059,6 +33135,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -35035,6 +35112,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -35119,6 +35197,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -35241,6 +35320,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -35423,6 +35503,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -35513,6 +35594,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -36261,6 +36343,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -36405,15 +36488,21 @@ Begin
     End;
 
     { Open dest (load it), then focus source so Replicate has its context. }
-    ResetParameters;
-    AddStringParameter('ObjectKind', 'Document');
-    AddStringParameter('FileName', DestPath);
-    RunProcess('WorkspaceManager:OpenObject');
+    If Not ShowOpenLibrary(DestPath) Then
+    Begin
+        ResetParameters;
+        AddStringParameter('ObjectKind', 'Document');
+        AddStringParameter('FileName', DestPath);
+        RunProcess('WorkspaceManager:OpenObject');
+    End;
 
-    ResetParameters;
-    AddStringParameter('ObjectKind', 'Document');
-    AddStringParameter('FileName', SourcePath);
-    RunProcess('WorkspaceManager:OpenObject');
+    If Not ShowOpenLibrary(SourcePath) Then
+    Begin
+        ResetParameters;
+        AddStringParameter('ObjectKind', 'Document');
+        AddStringParameter('FileName', SourcePath);
+        RunProcess('WorkspaceManager:OpenObject');
+    End;
 
     SourceLib := SchServer.GetCurrentSchDocument;
     If (SourceLib = Nil) Or (SourceLib.ObjectId <> eSchLib) Then
@@ -36946,6 +37035,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -37761,6 +37851,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -37994,6 +38085,7 @@ Begin
             Exit;
         End;
         If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+        If Not ShowOpenLibrary(LibPath) Then
         Begin
             ResetParameters;
             AddStringParameter('ObjectKind', 'Document');
@@ -38815,6 +38907,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -40505,6 +40598,7 @@ Begin
     End;
 
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -41700,6 +41794,7 @@ Begin
         Exit;
     End;
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -42482,6 +42577,7 @@ Begin
     If LibPath = '' Then LibPath := FocusedPath;
     If LibPath = '' Then Exit;
     If UpperCase(FocusedPath) <> UpperCase(LibPath) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -43412,6 +43508,7 @@ Begin
     If Doc <> Nil Then Try FocusedPath := CanonicalPathValue('path', Doc.DM_FullPath); Except End;
     If LibPath = '' Then LibPath := FocusedPath;
     If (LibPath <> '') And (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -43525,6 +43622,7 @@ Begin
     Doc := Workspace.DM_FocusedDocument;
     If Doc <> Nil Then Try FocusedPath := CanonicalPathValue('path', Doc.DM_FullPath); Except End;
     If UpperCase(FocusedPath) <> UpperCase(LibPath) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -44132,6 +44230,7 @@ Begin
     End;
 
     If (FocusedPath = '') Or (UpperCase(FocusedPath) <> UpperCase(LibPath)) Then
+    If Not ShowOpenLibrary(LibPath) Then
     Begin
         ResetParameters;
         AddStringParameter('ObjectKind', 'Document');
@@ -94414,7 +94513,7 @@ Var
     LibComp : ISch_Component;
     Removed, ParamsOfSymbol, IsLibDoc, LibPending : Boolean;
     SchLibDoc : ISch_Lib;
-    ObjJson, SymbolRef : String;
+    SymbolRef : String;
     First : Boolean;
     MaxIter, LastAddr, ThisAddr, SameTries : Integer;
     UnshownPins : TStringList;
@@ -94442,6 +94541,33 @@ Begin
         LibComp := GetTargetLibComponent(SchLib);
         If LibComp = Nil Then Exit;
 
+        { The filter and the property names are split once for the whole    }
+        { walk, as for a sheet below, not once for every pin. A batch edit  }
+        { walks the symbol once per change: 44 changes on a large symbol    }
+        { took 14 s (activity log, 2026-12-07).                             }
+        NoFilter := (FilterStr = '');
+        FltNames := TStringList.Create;
+        FltOps := TStringList.Create;
+        FltWanted := TStringList.Create;
+        FltUnsup := TStringList.Create;
+        FltGates := TStringList.Create;
+        FltExtras := TStringList.Create;
+        PropNames := TStringList.Create;
+        PropKeys := TStringList.Create;
+        PropGates := TStringList.Create;
+        PropExtras := TStringList.Create;
+        Pieces := TStringList.Create;
+        FilterId := -1;
+        GateId := -1;
+        SplitFilter := False;
+        If Not NoFilter Then
+            SplitFilter := SplitSchFilter(FilterStr, FltNames, FltOps, FltWanted);
+        If Mode = 'query' Then
+        Begin
+            SplitQueryProps(PropsStr, PropNames, PropKeys);
+            ObjHead := '{"_doc":"' + EscapeJsonString(DocPath) + '"';
+        End;
+
         If (Mode = 'modify') Or (Mode = 'delete') Then
             SchBeginEdit(SchLib, '');
 
@@ -94467,7 +94593,16 @@ Begin
                 Obj := Iterator.FirstSchObject;
                 While Obj <> Nil Do
                 Begin
-                    If MatchesFilter(Obj, FilterStr) Then
+                    Counted := NoFilter;
+                    If Not NoFilter Then
+                    Begin
+                        If SplitFilter Then
+                            Counted := MatchesSplitFilter(Obj, FltNames, FltOps, FltWanted,
+                                FltUnsup, FltGates, FltExtras, FilterId)
+                        Else
+                            Counted := MatchesFilter(Obj, FilterStr);
+                    End;
+                    If Counted Then
                     Begin
                         FoundObj := Obj;
                         Break;
@@ -94527,21 +94662,25 @@ Begin
             While Obj <> Nil Do
             Begin
                 If (Limit > 0) And (TotalMatched >= Limit) Then Break;
-                If MatchesFilter(Obj, FilterStr) Then
+                Counted := NoFilter;
+                If Not NoFilter Then
+                Begin
+                    If SplitFilter Then
+                        Counted := MatchesSplitFilter(Obj, FltNames, FltOps, FltWanted,
+                            FltUnsup, FltGates, FltExtras, FilterId)
+                    Else
+                        Counted := MatchesFilter(Obj, FilterStr);
+                End;
+                If Counted Then
                 Begin
                     If Mode = 'query' Then
                     Begin
-                        ObjJson := BuildObjectJson(Obj, PropsStr);
-                        If Length(ObjJson) <= 2 Then
-                            ObjJson := '{"_doc":"' + EscapeJsonString(DocPath) + '"}'
-                        Else
-                            ObjJson := Copy(ObjJson, 1, 1)
-                                + '"_doc":"' + EscapeJsonString(DocPath)
-                                + '","_owner_part_id":' + IntToStr(Obj.OwnerPartId)
-                                + ',' + Copy(ObjJson, 2, Length(ObjJson));
-                        If Not First Then Result := Result + ',';
-                        First := False;
-                        Result := Result + ObjJson;
+                        ObjBody := QueryObjectBody(Obj, PropNames, PropKeys,
+                            PropGates, PropExtras, GateId);
+                        { An object asked for no property keeps "_doc" alone. }
+                        If ObjBody = '' Then Pieces.Add(ObjHead + '}')
+                        Else Pieces.Add(ObjHead + ',"_owner_part_id":'
+                            + IntToStr(Obj.OwnerPartId) + ',' + ObjBody + '}');
                     End
                     Else If Mode = 'modify' Then
                     Begin
@@ -94561,6 +94700,22 @@ Begin
             SchEndEdit(SchLib, 'Edit');
             MarkLibDirty(SchLib);
         End;
+        If Pieces.Count > 0 Then
+        Begin
+            Joined := LmJoinPieces(Pieces);
+            If First Then Result := Joined Else Result := ',' + Joined;
+        End;
+        Pieces.Free;
+        PropNames.Free;
+        PropKeys.Free;
+        PropGates.Free;
+        PropExtras.Free;
+        FltNames.Free;
+        FltOps.Free;
+        FltWanted.Free;
+        FltUnsup.Free;
+        FltGates.Free;
+        FltExtras.Free;
         Exit;
     End;
 

@@ -619,6 +619,41 @@ def si_value_text(value: str, kind: str, with_unit: bool) -> Optional[str]:
     return f"{mantissa}{letter}{unit}"
 
 
+#: The file extension of a document kind, where the kind has exactly one, so
+#: Altium can pass the other documents over by name.
+_KIND_EXTENSIONS = {"PCB": ".pcbdoc", "SCH": ".schdoc",
+                    "PCBLIB": ".pcblib", "SCHLIB": ".schlib"}
+
+#: An unfiltered list longer than this keeps what the editor holds.
+_LIST_ALL_UP_TO = 60
+
+
+def _loaded_first(docs: list) -> list:
+    """An unfiltered list as it is when short; otherwise the documents the
+    editor holds or that have unsaved edits, then one row that says how many
+    were left out, in which projects' folders, and how to list them."""
+    if len(docs) <= _LIST_ALL_UP_TO:
+        return docs
+    kept: list = []
+    folders: dict[str, int] = {}
+    for d in docs:
+        if not isinstance(d, dict) or d.get("loaded") or d.get("unsaved") or d.get("modified"):
+            kept.append(d)
+            continue
+        path = str(d.get("file_path") or "").replace("/", "\\")
+        folder = path.rpartition("\\")[0]
+        folders[folder] = folders.get(folder, 0) + 1
+    if not folders:
+        return docs
+    most = sorted(folders.items(), key=lambda kv: (-kv[1], kv[0]))
+    kept.append({"not_listed": sum(folders.values()),
+                 "folders": dict(most[:20]),
+                 "folders_total": len(folders),
+                 "note": "Project members on disk that the editor has not "
+                         "loaded. List them with project= or kind=."})
+    return kept
+
+
 def _filter_documents(docs: list, project: str, kind: str,
                       loaded_only: bool) -> list:
     """The documents that match every filter given."""
@@ -1844,9 +1879,10 @@ def register_application_tools(mcp):
                                  loaded_only: bool = False) -> list[dict[str, Any]]:
         """List all documents known to the current Altium workspace.
 
-        With many projects open this runs to tens of thousands of tokens
-        (40k on average, measured); narrow it with ``project``, ``kind``
-        or ``loaded_only``.
+        Narrow it with ``project``, ``kind`` or ``loaded_only``. Without
+        any of them, a workspace of more than 60 documents answers the
+        loaded and unsaved ones, then one row (``not_listed``,
+        ``folders``) that counts the rest.
 
         Returns both project members and any free documents. Each entry
         carries a `loaded` flag that distinguishes "listed as project
@@ -1881,11 +1917,16 @@ def register_application_tools(mcp):
             loaded_only: keep only documents resident in the editor.
         """
         bridge = get_bridge()
-        result = await bridge.send_command_async("application.get_open_documents")
+        ext = _KIND_EXTENSIONS.get(kind.strip().upper())
+        result = await bridge.send_command_async(
+            "application.get_open_documents",
+            {"extensions": f"|{ext}|"} if ext else {})
         if isinstance(result, list):
             from ..ui.title_state import mark_modified
             result = [mark_modified(d) for d in result]
             result = _filter_documents(result, project, kind, loaded_only)
+            if not (project.strip() or kind.strip() or loaded_only):
+                result = _loaded_first(result)
         return result
 
     @mcp.tool()
