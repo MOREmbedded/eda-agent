@@ -1,0 +1,20 @@
+Title: * rc
+Date: Thu Dec 24 01:50:22 2026
+Plotname: Operating Point
+Flags: real
+No. Variables: 5
+No. Points:            1
+Offset:   0.0000000000000000e+000
+Command: Linear Technology Corporation LTspice XVII
+Variables:
+	0	V(in)	voltage
+	1	V(out)	voltage
+	2	I(C1)	device_current
+	3	I(R1)	device_current
+	4	I(V1)	device_current
+Values:
+0		0.000000000000000e+000
+	0.000000000000000e+000
+	0.000000000000000e+000
+	0.000000000000000e+000
+	0.000000000000000e+000

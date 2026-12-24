@@ -1,0 +1,36 @@
+Title: * open-loop synchronous buck, 12 V to 5 V, 1 A
+Date: Thu Dec 24 01:50:54 2026
+Plotname: Operating Point
+Flags: real
+No. Variables: 13
+No. Points:            1
+Offset:   0.0000000000000000e+000
+Command: Linear Technology Corporation LTspice XVII
+Variables:
+	0	V(in)	voltage
+	1	V(sw)	voltage
+	2	V(g)	voltage
+	3	V(gb)	voltage
+	4	V(out)	voltage
+	5	I(C1)	device_current
+	6	I(L1)	device_current
+	7	I(Rload)	device_current
+	8	I(S2)	device_current
+	9	I(S1)	device_current
+	10	I(Vgb)	device_current
+	11	I(Vg)	device_current
+	12	I(Vin)	device_current
+Values:
+0		1.200000000000000e+001
+	-1.999996611975934e-002
+	0.000000000000000e+000
+	5.000000000000000e+000
+	4.900000000000000e+000
+	2.303000000000000e-016
+	9.999995080000034e-001
+	9.800000000000001e-001
+	9.999983059879868e-001
+	-1.202012016611942e-006
+	0.000000000000000e+000
+	0.000000000000000e+000
+	-1.202012016611942e-006

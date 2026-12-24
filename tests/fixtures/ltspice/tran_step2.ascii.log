@@ -1,0 +1,37 @@
+Circuit: * rc stepped twice
+
+Per .tran options, skipping operating point for transient analysis.
+.step rr=500 vv=3
+.step rr=1000 vv=3
+.step rr=500 vv=4
+.step rr=1000 vv=4
+.step rr=500 vv=5
+.step rr=1000 vv=5
+
+
+Measurement: vmax
+  step	MAX(v(out))	FROM	TO
+     1	1.90095	0	0.001
+     2	1.29731	0	0.001
+     3	2.5346	0	0.001
+     4	1.72975	0	0.001
+     5	3.16825	0	0.001
+     6	2.16219	0	0.001
+
+
+Date: Thu Dec 24 01:50:30 2026
+Total elapsed time: 0.062 seconds.
+
+tnom = 27
+temp = 27
+method = modified trap
+totiter = 74
+traniter = 74
+tranpoints = 38
+accept = 38
+rejected = 0
+matrix size = 3
+fillins = 0
+solver = Normal
+Matrix Compiler1: off
+Matrix Compiler2: 175 bytes object code size

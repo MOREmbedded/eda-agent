@@ -1,0 +1,22 @@
+Title: * rc stepped
+Date: Thu Dec 24 01:50:27 2026
+Plotname: Operating Point
+Flags: real stepped
+No. Variables: 6
+No. Points:            1
+Offset:   0.0000000000000000e+000
+Command: Linear Technology Corporation LTspice XVII
+Variables:
+	0	rr	param
+	1	V(in)	voltage
+	2	V(out)	voltage
+	3	I(C1)	device_current
+	4	I(R1)	device_current
+	5	I(V1)	device_current
+Values:
+0		5.000000000000000e+002
+	0.000000000000000e+000
+	0.000000000000000e+000
+	0.000000000000000e+000
+	0.000000000000000e+000
+	0.000000000000000e+000

@@ -1,0 +1,605 @@
+{
+ "program": "XVIIx64.exe",
+ "runs": {
+  "tran/binary": {
+   "args": [
+    "-b",
+    "tran.net"
+   ],
+   "rc": 0,
+   "seconds": 1.42,
+   "files": {
+    "tran.log": 572,
+    "tran.net": 300,
+    "tran.op.raw": 694,
+    "tran.raw": 2426
+   }
+  },
+  "tran/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "tran.net"
+   ],
+   "rc": 0,
+   "seconds": 1.42,
+   "files": {
+    "tran.log": 570,
+    "tran.net": 300,
+    "tran.op.raw": 477,
+    "tran.raw": 21809
+   }
+  },
+  "tran_double/binary": {
+   "args": [
+    "-b",
+    "tran_double.net"
+   ],
+   "rc": 0,
+   "seconds": 1.06,
+   "files": {
+    "tran_double.log": 392,
+    "tran_double.net": 122,
+    "tran_double.op.raw": 744,
+    "tran_double.raw": 3680
+   }
+  },
+  "tran_double/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "tran_double.net"
+   ],
+   "rc": 0,
+   "seconds": 1.22,
+   "files": {
+    "tran_double.log": 393,
+    "tran_double.net": 122,
+    "tran_double.op.raw": 494,
+    "tran_double.raw": 21826
+   }
+  },
+  "tran_step/binary": {
+   "args": [
+    "-b",
+    "tran_step.net"
+   ],
+   "rc": 0,
+   "seconds": 1.17,
+   "files": {
+    "tran_step.log": 717,
+    "tran_step.log.raw": 1008,
+    "tran_step.net": 247,
+    "tran_step.op.raw": 754,
+    "tran_step.raw": 6574
+   }
+  },
+  "tran_step/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "tran_step.net"
+   ],
+   "rc": 0,
+   "seconds": 1.47,
+   "files": {
+    "tran_step.log": 737,
+    "tran_step.log.raw": 1008,
+    "tran_step.net": 247,
+    "tran_step.op.raw": 531,
+    "tran_step.raw": 64913
+   }
+  },
+  "tran_step2/binary": {
+   "args": [
+    "-b",
+    "tran_step2.net"
+   ],
+   "rc": 0,
+   "seconds": 1.26,
+   "files": {
+    "tran_step2.log": 692,
+    "tran_step2.log.raw": 1150,
+    "tran_step2.net": 187,
+    "tran_step2.raw": 6090
+   }
+  },
+  "tran_step2/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "tran_step2.net"
+   ],
+   "rc": 0,
+   "seconds": 1.18,
+   "files": {
+    "tran_step2.log": 692,
+    "tran_step2.log.raw": 1150,
+    "tran_step2.net": 187,
+    "tran_step2.raw": 41346
+   }
+  },
+  "ac/binary": {
+   "args": [
+    "-b",
+    "ac.net"
+   ],
+   "rc": 0,
+   "seconds": 1.34,
+   "files": {
+    "ac.log": 316,
+    "ac.net": 150,
+    "ac.raw": 10440
+   }
+  },
+  "ac/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "ac.net"
+   ],
+   "rc": 0,
+   "seconds": 1.15,
+   "files": {
+    "ac.log": 316,
+    "ac.net": 150,
+    "ac.raw": 30073
+   }
+  },
+  "ac_step/binary": {
+   "args": [
+    "-b",
+    "ac_step.net"
+   ],
+   "rc": 0,
+   "seconds": 1.21,
+   "files": {
+    "ac_step.log": 377,
+    "ac_step.log.raw": 926,
+    "ac_step.net": 144,
+    "ac_step.raw": 10568
+   }
+  },
+  "ac_step/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "ac_step.net"
+   ],
+   "rc": 0,
+   "seconds": 1.08,
+   "files": {
+    "ac_step.log": 377,
+    "ac_step.log.raw": 926,
+    "ac_step.net": 144,
+    "ac_step.raw": 30384
+   }
+  },
+  "dc/binary": {
+   "args": [
+    "-b",
+    "dc.net"
+   ],
+   "rc": 0,
+   "seconds": 1.15,
+   "files": {
+    "dc.log": 351,
+    "dc.net": 71,
+    "dc.raw": 1054
+   }
+  },
+  "dc/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "dc.net"
+   ],
+   "rc": 0,
+   "seconds": 1.39,
+   "files": {
+    "dc.log": 351,
+    "dc.net": 71,
+    "dc.raw": 2072
+   }
+  },
+  "dc_step/binary": {
+   "args": [
+    "-b",
+    "dc_step.net"
+   ],
+   "rc": 0,
+   "seconds": 1.07,
+   "files": {
+    "dc_step.log": 387,
+    "dc_step.net": 108,
+    "dc_step.raw": 1394
+   }
+  },
+  "dc_step/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "dc_step.net"
+   ],
+   "rc": 0,
+   "seconds": 1.27,
+   "files": {
+    "dc_step.log": 387,
+    "dc_step.net": 108,
+    "dc_step.raw": 3781
+   }
+  },
+  "op/binary": {
+   "args": [
+    "-b",
+    "op.net"
+   ],
+   "rc": 0,
+   "seconds": 1.42,
+   "files": {
+    "op.log": 371,
+    "op.net": 63,
+    "op.raw": 710
+   }
+  },
+  "op/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "op.net"
+   ],
+   "rc": 0,
+   "seconds": 1.15,
+   "files": {
+    "op.log": 371,
+    "op.net": 63,
+    "op.raw": 486
+   }
+  },
+  "op_step/binary": {
+   "args": [
+    "-b",
+    "op_step.net"
+   ],
+   "rc": 0,
+   "seconds": 1.06,
+   "files": {
+    "op_step.log": 379,
+    "op_step.net": 98,
+    "op_step.raw": 826
+   }
+  },
+  "op_step/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "op_step.net"
+   ],
+   "rc": 0,
+   "seconds": 1.16,
+   "files": {
+    "op_step.log": 379,
+    "op_step.net": 98,
+    "op_step.raw": 846
+   }
+  },
+  "tf/binary": {
+   "args": [
+    "-b",
+    "tf.net"
+   ],
+   "rc": 0,
+   "seconds": 1.17,
+   "files": {
+    "tf.log": 371,
+    "tf.net": 73,
+    "tf.op.raw": 710,
+    "tf.raw": 696
+   }
+  },
+  "tf/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "tf.net"
+   ],
+   "rc": 0,
+   "seconds": 1.17,
+   "files": {
+    "tf.log": 371,
+    "tf.net": 73,
+    "tf.op.raw": 486,
+    "tf.raw": 430
+   }
+  },
+  "noise/binary": {
+   "args": [
+    "-b",
+    "noise.net"
+   ],
+   "rc": 0,
+   "seconds": 1.07,
+   "files": {
+    "noise.log": 232,
+    "noise.net": 92,
+    "noise.raw": 1742
+   }
+  },
+  "noise/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "noise.net"
+   ],
+   "rc": 0,
+   "seconds": 1.21,
+   "files": {
+    "noise.log": 232,
+    "noise.net": 92,
+    "noise.raw": 5633
+   }
+  },
+  "four/binary": {
+   "args": [
+    "-b",
+    "four.net"
+   ],
+   "rc": 0,
+   "seconds": 1.22,
+   "files": {
+    "four.log": 1161,
+    "four.net": 87,
+    "four.op.raw": 614,
+    "four.raw": 3106
+   }
+  },
+  "four/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "four.net"
+   ],
+   "rc": 0,
+   "seconds": 1.11,
+   "files": {
+    "four.log": 1160,
+    "four.net": 87,
+    "four.op.raw": 389,
+    "four.raw": 107635
+   }
+  },
+  "buck/binary": {
+   "args": [
+    "-b",
+    "buck.net"
+   ],
+   "rc": 0,
+   "seconds": 1.34,
+   "files": {
+    "buck.log": 709,
+    "buck.net": 571,
+    "buck.op.raw": 1168,
+    "buck.raw": 309802
+   }
+  },
+  "buck/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "buck.net"
+   ],
+   "rc": 0,
+   "seconds": 1.85,
+   "files": {
+    "buck.log": 710,
+    "buck.net": 571,
+    "buck.op.raw": 909,
+    "buck.raw": 5813352
+   }
+  },
+  "bad_model/binary": {
+   "args": [
+    "-b",
+    "bad_model.net"
+   ],
+   "rc": 1,
+   "seconds": 1.31,
+   "files": {
+    "bad_model.log": 180,
+    "bad_model.net": 60
+   }
+  },
+  "bad_model/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "bad_model.net"
+   ],
+   "rc": 1,
+   "seconds": 1.07,
+   "files": {
+    "bad_model.log": 180,
+    "bad_model.net": 60
+   }
+  },
+  "bad_subckt/binary": {
+   "args": [
+    "-b",
+    "bad_subckt.net"
+   ],
+   "rc": 1,
+   "seconds": 1.22,
+   "files": {
+    "bad_subckt.log": 194,
+    "bad_subckt.net": 65
+   }
+  },
+  "bad_subckt/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "bad_subckt.net"
+   ],
+   "rc": 1,
+   "seconds": 1.15,
+   "files": {
+    "bad_subckt.log": 194,
+    "bad_subckt.net": 65
+   }
+  },
+  "bad_syntax/binary": {
+   "args": [
+    "-b",
+    "bad_syntax.net"
+   ],
+   "rc": 1,
+   "seconds": 1.15,
+   "files": {
+    "bad_syntax.log": 138,
+    "bad_syntax.net": 48
+   }
+  },
+  "bad_syntax/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "bad_syntax.net"
+   ],
+   "rc": 1,
+   "seconds": 1.15,
+   "files": {
+    "bad_syntax.log": 138,
+    "bad_syntax.net": 48
+   }
+  },
+  "bad_loop/binary": {
+   "args": [
+    "-b",
+    "bad_loop.net"
+   ],
+   "rc": 1,
+   "seconds": 1.12,
+   "files": {
+    "bad_loop.log": 400,
+    "bad_loop.net": 49
+   }
+  },
+  "bad_loop/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "bad_loop.net"
+   ],
+   "rc": 1,
+   "seconds": 1.37,
+   "files": {
+    "bad_loop.log": 400,
+    "bad_loop.net": 49
+   }
+  },
+  "warn_float/binary": {
+   "args": [
+    "-b",
+    "warn_float.net"
+   ],
+   "rc": 0,
+   "seconds": 1.06,
+   "files": {
+    "warn_float.log": 507,
+    "warn_float.net": 69,
+    "warn_float.op.raw": 714,
+    "warn_float.raw": 850
+   }
+  },
+  "warn_float/ascii": {
+   "args": [
+    "-b",
+    "-ascii",
+    "warn_float.net"
+   ],
+   "rc": 0,
+   "seconds": 1.37,
+   "files": {
+    "warn_float.log": 519,
+    "warn_float.net": 69,
+    "warn_float.op.raw": 488,
+    "warn_float.raw": 161832
+   }
+  },
+  "asc/netlist": {
+   "args": [
+    "-netlist",
+    "rc filter.asc"
+   ],
+   "rc": 0,
+   "seconds": 2.26,
+   "files": {
+    "rc filter.asc": 545,
+    "rc filter.net": 222
+   }
+  },
+  "asc/batch": {
+   "args": [
+    "-b",
+    "rc filter.asc"
+   ],
+   "rc": "timeout",
+   "seconds": 60.01,
+   "files": {
+    "rc filter.asc": 545
+   }
+  },
+  "asc/run_batch": {
+   "args": [
+    "-Run",
+    "-b",
+    "rc filter.asc"
+   ],
+   "rc": 0,
+   "seconds": 0.88,
+   "files": {
+    "rc filter.asc": 545,
+    "rc filter.log": 494,
+    "rc filter.net": 215,
+    "rc filter.op.raw": 848,
+    "rc filter.raw": 2580
+   }
+  },
+  "fastaccess/tran": {
+   "args": [
+    "-FastAccess",
+    "tran.raw"
+   ],
+   "rc": 0,
+   "seconds": 1.13,
+   "files": {
+    "tran.raw": 2448
+   }
+  },
+  "fastaccess/ac": {
+   "args": [
+    "-FastAccess",
+    "ac.raw"
+   ],
+   "rc": "timeout",
+   "seconds": 20.01,
+   "files": {
+    "ac.raw": 10440,
+    "tran.raw": 2448
+   }
+  },
+  "fastaccess/tran_step": {
+   "args": [
+    "-FastAccess",
+    "tran_step.raw"
+   ],
+   "rc": 0,
+   "seconds": 0.64,
+   "files": {
+    "ac.raw": 10440,
+    "tran.raw": 2448,
+    "tran_step.raw": 6596
+   }
+  }
+ }
+}

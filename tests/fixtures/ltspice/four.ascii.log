@@ -1,0 +1,39 @@
+Circuit: * fourier
+
+.OP point found by inspection.
+N-Period=1
+Fourier components of V(out)
+DC component:-7.2223e-010
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	1.000e+03	9.999e-01	1.000e+00	   -0.00°	    0.00°
+    2   	2.000e+03	1.018e-08	1.018e-08	   -8.57°	   -8.57°
+    3   	3.000e+03	1.555e-08	1.555e-08	   -3.99°	   -3.99°
+    4   	4.000e+03	2.020e-08	2.020e-08	   -4.92°	   -4.92°
+    5   	5.000e+03	2.539e-08	2.539e-08	   -5.42°	   -5.42°
+    6   	6.000e+03	3.023e-08	3.023e-08	   -3.97°	   -3.97°
+    7   	7.000e+03	3.629e-08	3.629e-08	   -0.85°	   -0.85°
+    8   	8.000e+03	4.023e-08	4.024e-08	   -3.70°	   -3.70°
+    9   	9.000e+03	4.389e-08	4.389e-08	   -6.86°	   -6.86°
+Total Harmonic Distortion: 0.000008%(0.000000%)
+
+
+
+Date: Thu Dec 24 01:50:51 2026
+Total elapsed time: 0.021 seconds.
+
+tnom = 27
+temp = 27
+method = modified trap
+totiter = 2034
+traniter = 2034
+tranpoints = 1018
+accept = 1018
+rejected = 0
+matrix size = 2
+fillins = 0
+solver = Normal
+Matrix Compiler1: 36 bytes object code size  0.0/0.0/[0.0]
+Matrix Compiler2:       9 opcodes  0.0/[0.0]/0.0
+
