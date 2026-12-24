@@ -124,3 +124,6 @@ render-core/target/
 
 # The Rust route core's build output
 route-core/target/
+
+# Recorded LTspice output the tests read
+!/tests/fixtures/ltspice/*.log
