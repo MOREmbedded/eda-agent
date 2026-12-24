@@ -16,6 +16,15 @@ maturity classification for every tool.
 
 ### Added
 
+- **Power tree planning.** `design_calc_power_tree` solves a supply in every
+  operating mode: typical and maximum current and power, minimum and maximum
+  voltage of each rail, losses, average power and battery life. It checks
+  current, input range, dropout, supply window and junction temperature,
+  draws a block diagram per mode, and reads and writes LTpowerPlanner III
+  (`.ltp3`) files. `design_plan_power_tree` drafts the tree from the
+  compiled netlist. UNVERIFIED: the draft against a live Altium project, and
+  a written file opened in LTpowerPlanner. See `docs/POWER_TREE.md`.
+
 - **`lib_presave_check`: READY or BLOCKED before Save to Server.** One
   read-only call runs every automatic house rule, the new overlap checks
   (`symbol.no-overlaps`, `footprint.no-overlaps`) and compares every pin
