@@ -139,6 +139,14 @@ Skill metadata and the structured rules in each skill's `rules.yaml`. See [skill
 |---|---|
 | `eda-agent skills list\|rules\|check\|render\|categories [--workspace DIR] [--category C] [--applies-to A] [--severity must\|should\|info] [--tag T] [--backend B] [--text S] [--json]` | List skills, query rules (generic plus the workspace's own), validate them, or regenerate `RULES.md` |
 
+## Backups
+
+Copies of unsaved library edits, kept outside Altium so a crash does not take them. Unsaved edits reach disk only through Altium's own Auto Save (Preferences > Data Management > Backup); this copies its output and the edit cache of items opened from the server into a history per file. It never opens a document or talks to Altium. Every flag is in [All options](OPTIONS.md#command-line).
+
+| Command | Purpose |
+|---|---|
+| `eda-agent edit-backup status\|run\|watch\|list\|restore\|config [TARGET] [--dir D] [--enable\|--disable] [--interval MIN] [--keep N] [--keep-days N] [--add-autosave-dir D] [--to D] [--json]` | Show the folders and last pass, run one pass or keep running, list copies, copy one out to a folder of its own, or change the settings |
+
 ## Altium 365
 
 | Command | Purpose |

@@ -83,6 +83,11 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "Where Python writes the resolved workspace path for the Altium "
            "script to read (DelphiScript cannot read environment variables). "
            "Mainly for tests."),
+    EnvVar("EDA_AGENT_EDIT_BACKUP_DIR", "Workspace and Altium bridge",
+           "the `dir` of `~/.eda-agent/edit_backup.json`, else "
+           "`<workspace>/edit_backups`",
+           "Folder for the copies of unsaved library edits "
+           "(`eda-agent edit-backup`). Overrides the settings file."),
     EnvVar("EDA_AGENT_ALTIUM_SCRIPT_PROJECT", "Workspace and Altium bridge",
            "off",
            "Full path of the installed `Altium_API.PrjScr`. When set, the "

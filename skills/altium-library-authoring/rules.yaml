@@ -301,6 +301,19 @@ rules:
       Server prompt and deletes the edit-cache copy, losing the work.
     since: 2026-12-07
 
+  - id: a365.crash-copies
+    category: a365
+    applies_to: a365-item
+    severity: should
+    rule: >
+      To guard unsaved edits on server items, rely on Altium's Auto Save and
+      `eda-agent edit-backup` (copies kept outside Altium), never on a local save. After a
+      crash, `eda-agent edit-backup list ITEM` finds the copies and `restore` copies one out
+      to open beside the item; never write into Altium's edit cache.
+    why: Unsaved edits exist only in Altium's memory; Auto Save writes a copy without
+      clearing the modified flag, and the edit cache holds only the copy from the open.
+    since: 2026-12-24
+
   - id: a365.user-releases
     category: a365
     applies_to: a365-item

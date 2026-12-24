@@ -15,6 +15,7 @@ Other subcommands:
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -2812,3 +2813,91 @@ def _skills_gate_command(action: str, workspace: str, as_json: bool) -> int:
     path.write_text(_json.dumps(data, indent=2) + "\n", encoding="utf-8")
     print(f"added   Stop hook to {path}")
     return 0
+
+
+def cmd_edit_backup(action: str, target: str = "", *, directory: Optional[str] = None,
+                    enabled: Optional[bool] = None, interval: Optional[float] = None,
+                    keep: Optional[int] = None, keep_days: Optional[int] = None,
+                    add_dirs: Optional[list] = None, to: str = "",
+                    as_json: bool = False) -> int:
+    """``eda-agent edit-backup``: copies of unsaved library edits."""
+    from . import edit_backup as eb
+
+    def show(data, text: str) -> None:
+        print(json.dumps(data, indent=2) if as_json else text)
+
+    settings = eb.read_settings()
+    if action == "config":
+        changes: dict = {}
+        if directory is not None:
+            changes["dir"] = directory or None
+        if enabled is not None:
+            changes["enabled"] = enabled
+        if interval is not None:
+            if interval <= 0:
+                print("--interval is more than 0 minutes", file=sys.stderr)
+                return 2
+            changes["interval_minutes"] = interval
+        if keep is not None:
+            changes["keep"] = keep
+        if keep_days is not None:
+            changes["keep_days"] = keep_days
+        if add_dirs:
+            changes["recovery_dirs"] = list(dict.fromkeys(
+                list(settings["recovery_dirs"]) + list(add_dirs)))
+        settings = eb.write_settings(changes) if changes else settings
+        show(settings, json.dumps(settings, indent=2)
+             + "\nA running eda-agent server picks this up when it restarts; "
+               "'eda-agent edit-backup watch' runs one now.")
+        return 0
+    root = eb.backup_root(settings)
+    if action == "status":
+        st = eb.status(settings, root)
+        lines = [f"Backup folder: {st['root']}",
+                 f"Enabled with the server: {settings['enabled']}  "
+                 f"(every {settings['interval_minutes']} min)",
+                 f"Watcher running: {st['watcher_running']}  "
+                 f"last pass: {st['last_run_utc'] or 'never'}",
+                 "Edit caches: " + (", ".join(st["edit_caches"]) or "none found"),
+                 "Auto Save folders: " + (", ".join(st["autosave_folders"]) or "none found")]
+        if st["autosave_hint"]:
+            lines.append(st["autosave_hint"])
+        show(st, "\n".join(lines))
+        return 0
+    if action == "run":
+        result = eb.run_once(settings, root)
+        show(result, f"{len(result['copied'])} copied, {result['unchanged']} unchanged, "
+                     f"{result['pruned']} pruned, {len(result['errors'])} errors -> "
+                     f"{result['root']}" + "".join(f"\n  {e}" for e in result["errors"]))
+        return 1 if result["errors"] else 0
+    if action == "watch":
+        print(f"Copying every {settings['interval_minutes']} min to {root}; Ctrl+C stops.")
+        try:
+            eb.watch(settings=settings, root=root)
+        except KeyboardInterrupt:
+            pass
+        return 0
+    if action == "list":
+        rows = eb.list_backups(root, target)
+        show(rows, "\n".join(
+            f"{r.get('copied_utc', '')}  {r.get('kind', ''):10}  "
+            f"{r.get('RevisionHRID') or r.get('key', '')}  "
+            f"{r.get('DisplayName', '')}  {r['backup']}" for r in rows)
+            or "no backups" + (f" matching {target!r}" if target else ""))
+        return 0
+    if action == "restore":
+        if not target:
+            print("restore needs the backup file (see 'edit-backup list')", file=sys.stderr)
+            return 2
+        try:
+            result = eb.restore(target, root, Path(to) if to else None)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        show(result, f"Copied to {result['restored_to']}. Open it in Altium and copy "
+                     "from it into the item opened from the server; never save it "
+                     "over the server item.")
+        return 0
+    print(f"unknown action: {action}", file=sys.stderr)
+    return 2
+
