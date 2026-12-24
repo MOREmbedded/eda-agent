@@ -1,4 +1,4 @@
-# Release verification: 2026.12.23.3
+# Release verification: 2026.12.24.3
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -6,23 +6,44 @@ same: each accepts identifiers the other rejects, and an undeclared one
 faults at runtime where `Try/Except` cannot catch it, halting the
 polling loop.
 
+## 2026.12.24.3 - where a centred String sits
+
+**NOT VERIFIED LIVE.** `Lib_AddFootprintText` with `single_line` writes the
+corner of a centred one-word stroke text so that its centre lands on x, y:
+half the frame's width less one stroke width to the left, a third of the
+text height down. It reads the corner back and, when Altium moved it, writes
+it once more. Only members it already used. The open question: whether
+Altium keeps Location 0, 0 in Properties for a text placed so. The check on
+the Python side works the Location out from the corner Altium answers with,
+so a text that ends up elsewhere is reported.
+
 ## 2026.12.23.1 - hidden pins in a symbol library
 
-**NOT VERIFIED LIVE.** `library.show_hidden_pins` sets `ShowHiddenPins` on
-the symbol library in front, asks for a redraw and reads it back. The open
-question is whether the sheet shows the pins at once. "Show
+**VERIFIED LIVE on 2026-12-24**, AD 26.12.2, script `2026.12.23.3`, on
+scratch copies of one symbol and one footprint library. `lib_open_library`
+set imperial units, snap and visible grid 100 mil and Show Hidden Pins on
+the symbol library, mm and a 0.025 mm snap grid on the footprint library,
+and read each back. No dialog appeared and no open document changed. Not
+looked at: whether the sheet redraws the pins at once. "Show
 Comment/Designator" has no scripting name in AD 26.12 and is left to the user.
 
 ## 2026.12.21.1 - the centred .Designator
 
-**NOT VERIFIED LIVE.** `Lib_AddFootprintText` reads back
-`Text.MultilineTextAutoPosition` as `justification_read`, and the pcblib
-text rows gain a read-only `justification` field from the same property.
-Both only read a property `PCBGeneric.pas` already reads and writes for
-texts. The open question: whether Altium reports a String's (not a
-Frame's) Properties-panel justification through that property. If it
-does not, a correct `.Designator` reads as not centred and the gate
-refuses it: a false refusal, never a false pass.
+**READ LIVE on 2026-12-24**, AD 26.12.2, script `2026.12.23.3`, on a copy of
+a footprint whose `.Designator` was centred by hand (Properties: String,
+center/center, Location 0, 0; 1 mm high, 0.13 mm stroke). `Multiline` reads
+False and `MultilineTextAutoPosition` reads 5, so Altium does report a
+String's justification through that property. `XLocation` / `YLocation` read
+-4.998387, -0.333225 mm: the text's lower-left corner, not the Location in
+Properties. The check compared that corner with 0, 0 and failed a right
+text; it now works the Location out.
+
+The corner scales with the text height (4.998387 and 0.333225 mm per mm) for
+".Designator" in the default stroke font. The same corner is stored in 33
+library files read without Altium, next to a second position that reads 0, 0;
+in one file that is 1 um and 26 um off, both positions are off by as much.
+Heights other than 1 mm rest on the stored text widths of a 1 mm and a
+0.452 mm text, which agree within 0.1 um per mm.
 
 ## 2026.12.14.1 - library finishing recipes
 
@@ -30,7 +51,8 @@ refuses it: a false refusal, never a false pass.
 justification the frame is placed as before, then `Multiline` is set False
 with the justification kept and the anchor put back on x, y; the reply
 reads back `multiline`, `x_read_mm` and `y_read_mm`. Whether Altium keeps
-a centre-justified String with Location 0, 0 is the open question.
+a centre-justified String with Location 0, 0 is the open question (see
+2026.12.24.3: x, y are the text's corner).
 `Lib_DeleteFootprintPrimitives` gains `text`: only texts whose string
 matches, case folded.
 
@@ -691,7 +713,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.23.3`, `version_match` =
+Expect `altium_script_version` = `2026.12.24.3`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.7.dev0`.
 
 Those are two different versions and they fail differently.

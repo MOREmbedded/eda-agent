@@ -143,6 +143,11 @@ async def _open_one(bridge, path: str, settings: dict) -> dict[str, Any]:
             continue
         wrong += differences(reply, want)
         done.update({k: reply.get(k) for k in want} if isinstance(reply, dict) else {})
+    if "snap_x" in done:  # Altium answers in mil; the option is in mm
+        mils = done.pop("snap_x")
+        done.pop("snap_y", None)
+        done["snap_grid_mm"] = (round(float(mils) * MM_PER_MIL, 6)
+                                if isinstance(mils, (int, float)) else mils)
     by_hand = [f"{where}: {options[key[len(kind) + 1:]]}" for key, where in BY_HAND.items()
                if key.startswith(kind + "_") and options.get(key[len(kind) + 1:]) is not None]
     answer: dict[str, Any] = {"library": path, "ok": not wrong, "kind": kind, "set": done}

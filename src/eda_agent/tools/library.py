@@ -2803,9 +2803,12 @@ def _designator_plan(layer: str, x: float, y: float, units: str, justification: 
     return out
 
 
-def _designator_readback(reply: dict, plan: dict) -> list[str]:
-    """What Altium kept that breaks the .Designator rule (empty when right)."""
-    from ..library_verify import justification_name
+def _designator_readback(reply: dict, plan: dict, style: dict) -> list[str]:
+    """What Altium kept that breaks the .Designator rule (empty when right).
+    ``style`` is the text as it was sent (height in mm, rotation, text_kind,
+    mirrored): Altium answers with the text's corner, and the Location
+    follows from both."""
+    from ..library_verify import designator_location, justification_name
     if reply.get("success") is False or reply.get("error"):
         return []
     problems = []
@@ -2818,13 +2821,15 @@ def _designator_readback(reply: dict, plan: dict) -> list[str]:
     elif int(just) != 5:
         problems.append(f"justification is {justification_name(just)}, must be center")
     tol = plan["tol_mm"]
-    for axis in ("x", "y"):
-        got = reply.get(f"{axis}_read_mm")
-        want = plan[f"{axis}_mm"]
-        if got is None:
-            problems.append(f"Location {axis.upper()} not read back")
-        elif abs(float(got) - want) > tol:
-            problems.append(f"Location {axis.upper()} reads {got} mm, must be {want}")
+    where, why_not = designator_location({**style, "x": reply.get("x_read_mm"),
+                                          "y": reply.get("y_read_mm"), "justification": just})
+    if where is None:
+        problems.append(f"Location not known: {why_not}; check it in Properties")
+        return problems
+    for axis, got in zip(("x", "y"), where):
+        if abs(got - plan[f"{axis}_mm"]) > tol:
+            problems.append(f"Location {axis.upper()} is {got:.3f} mm, must be "
+                            f"{plan[f'{axis}_mm']}")
     return problems
 
 
@@ -5455,8 +5460,9 @@ def register_library_tools(mcp):
             single_line: With ``justification``: a String, not a Frame,
                 whose justification point is put on x, y (a centred
                 ``.Designator`` whose Location reads 0, 0). The reply's
-                ``multiline``, ``x_read_mm`` and ``y_read_mm`` say what
-                Altium kept.
+                ``multiline`` says what Altium kept; ``x_read_mm`` and
+                ``y_read_mm`` are the text's lower-left corner, also for
+                a centred text.
             mirror: Mirror the text; set it for a BOTTOM layer.
             library_path: .PcbLib to focus first; default the active one.
             component_name: Footprint to switch to first; default the
@@ -5525,7 +5531,11 @@ def register_library_tools(mcp):
             "library.add_footprint_text", params,
         )
         if designator is not None and isinstance(result, dict):
-            problems = _designator_readback(result, designator)
+            problems = _designator_readback(result, designator, {
+                "height": float(params["size"]) * (MM_PER_MIL if params.get("units", "mil")
+                                                   == "mil" else 1.0),
+                "rotation": rotation, "mirrored": mirror,
+                "text_kind": 1 if use_ttfont or font_name.strip() else 0})
             if problems:
                 result = {**result, "ok": False, "designator_problems": problems,
                           "next": "the .Designator Altium kept breaks rule "

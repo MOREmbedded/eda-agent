@@ -48,6 +48,7 @@ def load_rules(kind: str, workspace: Optional[Path], extra: Optional[list] = Non
 
 
 async def footprint_snapshot(bridge, name: str, library_path: str) -> dict:
+    from ..library_verify import name_layers
     from .rows import _scope_wire, decode_reply, field_types, rows_as_dicts
     prims = await bridge.send_command_async(
         "library.get_footprint_primitives",
@@ -57,13 +58,26 @@ async def footprint_snapshot(bridge, name: str, library_path: str) -> dict:
     types = await field_types(bridge, "pcblib", "text")
     params = {"doc": "pcblib", "kind": "text", "layer": "", "where": "",
               "fields": "text,layer,multiline,justification,x,y,height,stroke_width,font_name,"
-                        "text_kind,rotation",
+                        "text_kind,rotation,font_id,mirrored",
               "offset": "0", "limit": "0",
               "library_path": library_path, **_scope_wire({"footprint": name}, "mm")}
     texts = decode_reply(await bridge.send_command_async("rows.read_rows", params), types, "mm")
-    return {"primitives": prims if isinstance(prims, dict) else {},
+    snap = {"primitives": prims if isinstance(prims, dict) else {},
             "pads": (pads or {}).get("pads") if isinstance(pads, dict) else [],
             "text_rows": rows_as_dicts(texts) if isinstance(texts, dict) else []}
+    return name_layers(snap, await _mech_layers(bridge, library_path))
+
+
+async def _mech_layers(bridge, library_path: str) -> list[dict]:
+    """The library's mechanical layers with the names it gives them, []
+    when they cannot be read (a check then says it does not know)."""
+    try:
+        reply = await bridge.send_command_async(
+            "library.get_mech_layers", {"library_path": library_path} if library_path else {})
+    except Exception:  # noqa: BLE001  the checks work without the names
+        return []
+    layers = reply.get("layers") if isinstance(reply, dict) else None
+    return [m for m in layers or [] if isinstance(m, dict)]
 
 
 async def symbol_snapshot(bridge, name: str, library_path: str) -> dict:
@@ -105,7 +119,9 @@ def register_library_verify_tools(mcp) -> None:
         workspace's own rule of the same id) and carry their values in
         ``params``; a check whose rule the workspace lacks does not run.
         Footprint checks: footprint.designator-string (one
-        .Designator, String not Frame, centred on x_mm/y_mm, on ``layer``),
+        .Designator, String not Frame, centred on x_mm/y_mm, on ``layer``,
+        its Location worked out from the text's corner, which is all
+        Altium's API gives),
         footprint.silk-not-on-pads (real silk-to-copper gap, rotated pads),
         footprint.mm-on-grid, footprint.pin1-assembly-marker (filled
         triangle + circle on the assembly layer), footprint.silk-pin1-dot,

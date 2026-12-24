@@ -5265,6 +5265,7 @@ Var
     Ang : Double;
     SingleLine, MultiRead : Boolean;
     ReadX, ReadY, JustRead : Integer;
+    CornerX, CornerY : Integer;
 Begin
     UnitsStr := ExtractJsonValue(Params, 'units');
     If UnitsProblem(UnitsStr) <> '' Then
@@ -5464,14 +5465,39 @@ Begin
         End;
         If SingleLine And (Just > 0) Then
         Begin
-            { The justification stays; only the frame goes, and the anchor }
-            { is put back on x, y. Read back: the caller checks both.      }
+            { The justification stays; only the frame goes. XLocation of a  }
+            { String is its lower-left corner whatever the justification:   }
+            { the ".Designator" Properties shows centred at 0, 0 reads      }
+            { -4.998, -0.333 mm at 1 mm high. So a centred one-word stroke  }
+            { text goes with its corner half its length left of x and a     }
+            { third of its height below y. Its frame is the text plus one   }
+            { stroke width on either side. Read back: the caller checks.    }
+            CornerX := AnchorX;
+            CornerY := AnchorY;
+            If (Just = 5) And (Not UseTTFont) And (Not Mirror) And (Pos(' ', TextStr) = 0)
+                And (ExtractJsonValue(Params, 'frame_width') = '') Then
+            Begin
+                FX := Round(FrameW / 2) - Text.Width;
+                FY := Round(Text.Size / 3);
+                CornerX := AnchorX - Round(FX * Cos(Ang) - FY * Sin(Ang));
+                CornerY := AnchorY - Round(FX * Sin(Ang) + FY * Cos(Ang));
+            End;
             Text.BeginModify;
             Try Text.Multiline := False; Except NoteWriteFailed('Text.Multiline'); End;
             Try Text.MultilineTextAutoPosition := Just; Except NoteWriteFailed('Text.MultilineTextAutoPosition'); End;
-            Text.XLocation := AnchorX;
-            Text.YLocation := AnchorY;
+            Text.XLocation := CornerX;
+            Text.YLocation := CornerY;
             Text.EndModify;
+            If (Text.XLocation <> CornerX) Or (Text.YLocation <> CornerY) Then
+            Begin
+                { Altium moved it: written once more, off by as much. }
+                FX := 2 * CornerX - Text.XLocation;
+                FY := 2 * CornerY - Text.YLocation;
+                Text.BeginModify;
+                Text.XLocation := FX;
+                Text.YLocation := FY;
+                Text.EndModify;
+            End;
             Try Text.GraphicallyInvalidate; Except End;
         End;
         MultiRead := False;

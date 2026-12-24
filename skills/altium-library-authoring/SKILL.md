@@ -73,7 +73,7 @@ Changing an existing item: `altium365_where_used` first, for all items at once.
   Tools|Document Options cannot be set by a script: click the label, verify by screenshot.
 
 ## Altium PcbLib
-- `.Designator` text: Text type STRING, never Frame. A Frame's Location is its lower-left corner, so it never reads 0,0.
+- `.Designator` text: Text type STRING, never Frame. A Frame's Location is its lower-left corner, so it never reads 0,0. The x, y the tools read are the text's corner: a right one 1 mm high reads -4.998, -0.333 mm. Never move it because of that.
   `lib_add_footprint_text(justification="center", frame_width=...)` makes a Frame: convert it and read it back.
 - Silkscreen check on every footprint created or touched, existing ones included: read TopOverlay and BottomOverlay back;
   no track, arc or region on a pad or inside its mask clearance. Corner triangles and fills left by a wizard or an older

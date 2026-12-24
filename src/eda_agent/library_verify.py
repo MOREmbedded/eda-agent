@@ -80,15 +80,54 @@ def justification_name(code: Any) -> str:
         return f"unknown ({code})"
 
 
+def _mech_number(name: Any) -> Optional[int]:
+    """19 for "Mechanical 19", "M19", "Mechanical Layer 19"; else None."""
+    m = re.fullmatch(r"(?:m|mech|mechanical|mechanicallayer)(\d+)", _layer_key(name))
+    return int(m.group(1)) if m else None
+
+
 def same_layer(a: Any, b: Any) -> bool:
     """Two layer names for the same layer, loosely: case, spaces and
-    "Mechanical 19" / "M19" / "Mechanical Layer 19" spellings folded."""
-    def norm(name: Any) -> str:
-        key = _layer_key(name)
-        m = re.fullmatch(r"(?:m|mech|mechanical|mechanicallayer)(\d+)", key)
-        return f"mechanical{int(m.group(1))}" if m else key
-    na, nb = norm(a), norm(b)
-    return bool(na) and bool(nb) and (na == nb or na in nb or nb in na)
+    "Mechanical 19" / "M19" / "Mechanical Layer 19" spellings folded. Two
+    numbered layers are the same only by number."""
+    na, nb = _mech_number(a), _mech_number(b)
+    if na is not None and nb is not None:
+        return na == nb
+    ka, kb = _layer_key(a), _layer_key(b)
+    return bool(ka) and bool(kb) and (ka == kb or ka in kb or kb in ka)
+
+
+#: How far a centred String ".Designator" in Altium's default stroke font
+#: starts left of and below its Location, per mm of text height. Altium's
+#: API gives that corner as XLocation / YLocation, never the Location the
+#: Properties panel shows. Read live on AD 26.12 and in 33 library files.
+_DESIGNATOR_CORNER = (4.998387, 0.333225)
+
+
+def designator_location(row: dict) -> tuple[Optional[tuple[float, float]], str]:
+    """The Location (mm) the Properties panel shows for a String
+    ``.Designator``, worked out from the corner the API gives, and "" ; or
+    (None, why it cannot be worked out)."""
+    x, y = _f(row.get("x")), _f(row.get("y"))
+    if x is None or y is None:
+        return None, "position not read"
+    just = _f(row.get("justification"))
+    if just in (0, 3):  # none, bottom left: the corner is the Location
+        return (x, y), ""
+    if just != 5:
+        return None, "no known corner for this justification"
+    height = _f(row.get("height"))
+    if not height:
+        return None, "text height not read"
+    if _f(row.get("text_kind")) or (_f(row.get("font_id")) or 1) != 1:
+        return None, ("its font is not the default stroke font, so the corner Altium gives "
+                      "does not tell where the centre is")
+    if _bool(row.get("mirrored")):
+        return None, "it is mirrored"
+    angle = math.radians(_f(row.get("rotation")) or 0.0)
+    dx, dy = _DESIGNATOR_CORNER[0] * height, _DESIGNATOR_CORNER[1] * height
+    return (x + dx * math.cos(angle) - dy * math.sin(angle),
+            y + dx * math.sin(angle) + dy * math.cos(angle)), ""
 
 
 #: Layer-name hints, case folded with spaces removed.
@@ -135,10 +174,49 @@ def _layer_key(name: Any) -> str:
     return re.sub(r"[\s_\-]+", "", str(name or "")).lower()
 
 
-def _on_layer(obj: dict, layer: str) -> bool:
-    want = _layer_key(layer)
-    have = _layer_key(obj.get("layer"))
-    return bool(want) and (have == want or want in have)
+def _on_layer(obj: dict, layer: str, mech: Any = None) -> bool:
+    """Whether an object is on ``layer``, by the layer's own name
+    ("Mechanical19"), by the name the library gives it (``layer_name``,
+    "Top Designator"), or by the rule's mechanical number ``mech``."""
+    number = _mech_number(obj.get("layer"))
+    if number is not None and mech is not None and number == _f(mech):
+        return True
+    want, wanted_number = _layer_key(layer), _mech_number(layer)
+    if not want:
+        return False
+    if number is not None and number == wanted_number:
+        return True
+    for name in (obj.get("layer"), obj.get("layer_name")):
+        have = _layer_key(name)
+        if have == want or (wanted_number is None and want in have):
+            return True
+    return False
+
+
+def _layer_unnamed(obj: dict, layer: str) -> bool:
+    """A numbered layer whose name in the library was not read, asked for
+    by name: neither on the layer nor off it."""
+    return (_mech_number(obj.get("layer")) is not None and not obj.get("layer_name")
+            and _mech_number(layer) is None)
+
+
+def _layer_label(obj: dict) -> str:
+    layer, name = str(obj.get("layer")), str(obj.get("layer_name") or "")
+    return layer if not name or same_layer(layer, name) else f"{layer} ({name})"
+
+
+def name_layers(snap: dict, mech_layers: Iterable[dict]) -> dict:
+    """Give every object of a snapshot on a mechanical layer the name the
+    library has for that layer (``layer_name``). Rules name layers so."""
+    names = {n: str(m.get("name") or "") for m in mech_layers or []
+             if (n := _mech_number(m.get("layer"))) is not None}
+    prims = snap.get("primitives") or {}
+    lists = [prims.get(k) for k in ("texts", "tracks", "arcs", "regions", "fills")]
+    for objects in [*lists, snap.get("text_rows")]:
+        for obj in objects or []:
+            if not obj.get("layer_name") and names.get(_mech_number(obj.get("layer"))):
+                obj["layer_name"] = names[_mech_number(obj.get("layer"))]
+    return snap
 
 
 def _is_silk(obj: dict) -> bool:
@@ -278,47 +356,50 @@ def _designators(texts: list[dict]) -> list[dict]:
 def check_designator(rule: Rule, snap: dict) -> dict:
     p = _params(rule)
     texts = (snap.get("primitives") or {}).get("texts") or []
+    rows = _designators(snap.get("text_rows") or [])
     found = _designators(texts)
     if not found:
         return _result(rule, FAIL, "no .Designator text")
-    problems = []
-    layer = str(p.get("layer") or "")
-    on_layer = [t for t in found if _on_layer(t, layer)] if layer else found
+    problems, unknown = [], []
+    layer, mech = str(p.get("layer") or ""), p.get("mech")
+    on_layer = [t for t in found if _on_layer(t, layer, mech)] if layer else found
     if layer and not on_layer:
-        problems.append(f".Designator is not on {layer} (found on "
-                        + ", ".join(sorted({str(t.get('layer')) for t in found})) + ")")
+        labels = ", ".join(sorted({_layer_label(t) for t in found}))
+        if any(_layer_unnamed(t, layer) for t in found):
+            unknown.append(f"on {labels}, whose name in this library was not read, so not "
+                           f"known to be {layer}")
+        else:
+            problems.append(f".Designator is not on {layer} (found on {labels})")
     if p.get("only_one") and len(found) > 1:
         problems.append(f"{len(found)} .Designator texts (on "
-                        + ", ".join(str(t.get("layer")) for t in found) + "); exactly one allowed")
+                        + ", ".join(_layer_label(t) for t in found) + "); exactly one allowed")
     target = (on_layer or found)[0]
+    row = next((r for r in rows if not layer or _on_layer(r, layer, mech)),
+               rows[0] if len(rows) == 1 else None)
     box = [_f(target.get(k)) for k in ("x1", "y1", "x2", "y2")]
+    tol = float(p["tol_mm"])
     if None not in box:
-        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-        tol = float(p["tol_mm"])
-        if abs(cx - float(p["x_mm"])) > tol or abs(cy - float(p["y_mm"])) > tol:
-            problems.append(f"text centre at ({cx:.3f}, {cy:.3f}) mm, wanted "
-                            f"({p['x_mm']}, {p['y_mm']}) +- {tol}")
+        where, why_not = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), ""
+        label = "text centre at"
     else:
         # No box (AD 26.12 gives none): the Location the Properties panel
         # shows, which the house rule wants to read exactly x_mm / y_mm.
-        x, y = _f(target.get("x")), _f(target.get("y"))
-        tol = float(p["tol_mm"])
-        if x is not None and y is not None and (
-                abs(x - float(p["x_mm"])) > tol or abs(y - float(p["y_mm"])) > tol):
-            problems.append(f"Location ({x:.3f}, {y:.3f}) mm, wanted "
-                            f"({p['x_mm']}, {p['y_mm']}) +- {tol}")
+        where, why_not = designator_location(
+            {**target, **{k: v for k, v in (row or {}).items() if v is not None}})
+        label = "Location"
+    if where is None:
+        unknown.append("Location not known: " + why_not)
+    elif abs(where[0] - float(p["x_mm"])) > tol or abs(where[1] - float(p["y_mm"])) > tol:
+        problems.append(f"{label} ({where[0]:.3f}, {where[1]:.3f}) mm, wanted "
+                        f"({p['x_mm']}, {p['y_mm']}) +- {tol}")
     multiline = None
     just_read: Optional[int] = None
-    for row in snap.get("text_rows") or []:
-        if str(row.get("text", "")).strip().lower() == ".designator" and \
-                (not layer or _on_layer(row, layer)):
-            multiline = _bool(row.get("multiline"))
-            try:
-                just_read = int(row.get("justification"))
-            except (TypeError, ValueError):
-                just_read = None
-            break
-    unknown = []
+    if row is not None:
+        multiline = _bool(row.get("multiline"))
+        try:
+            just_read = int(row.get("justification"))
+        except (TypeError, ValueError):
+            just_read = None
     kind = str(p.get("text_kind") or "").lower()
     if kind:
         if multiline is None:
@@ -401,12 +482,13 @@ def check_pin1_assembly(rule: Rule, snap: dict) -> dict:
     tol = float(p["tol_mm"])
     leg, radius = float(p["triangle_leg_mm"]), float(p["circle_r_mm"])
     want_area = leg * leg / 2
-    regions = [r for r in prims.get("regions") or [] if _on_layer(r, layer)]
+    mech = p.get("mech")
+    regions = [r for r in prims.get("regions") or [] if _on_layer(r, layer, mech)]
     triangles = [r for r in regions
                  if _f(r.get("area")) is not None and abs(float(r["area"]) - want_area)
                  <= max(tol * leg * 2, 0.02 * want_area)]
     circles = [a for a in prims.get("arcs") or []
-               if _on_layer(a, layer) and _f(a.get("r")) is not None
+               if _on_layer(a, layer, mech) and _f(a.get("r")) is not None
                and abs(float(a["r"]) - radius) <= tol
                and ((_f(a.get("end")) or 360.0) - (_f(a.get("start")) or 0.0)) % 360 == 0]
     problems = []
@@ -415,6 +497,10 @@ def check_pin1_assembly(rule: Rule, snap: dict) -> dict:
                         + (f"; regions there: {[r.get('area') for r in regions]}" if regions else ""))
     if not circles:
         problems.append(f"no circle r {radius} mm on {layer}")
+    if problems and any(_layer_unnamed(o, layer) for k in ("regions", "arcs")
+                        for o in prims.get(k) or []):
+        return _result(rule, UNKNOWN, "the library's layer names were not read, so not known "
+                       f"which layer is {layer}")
     if problems:
         return _result(rule, FAIL, "; ".join(problems))
     return _result(rule, PASS, f"pin-1 triangle and circle r {radius} mm on {layer}")
