@@ -240,7 +240,24 @@ pin-1 dot; a linked 3D model; and for symbols pin descriptions, colour,
 length, grid and a comparison with a pin table. Rules without a check are
 listed as manual; your answers for them go in `answers`, and the whole set
 goes to the rules gate, which clears the item only when every MUST rule
-passed.
+passed. Symbols are also checked for overlaps (pins of one part that end at
+one point, touch, cross or sit closer than the pin pitch, with part zero
+counted in every part; pin ends inside a rectangle; text on a pin), and
+footprints for copper of two different pads that overlaps.
+
+**The last gate before Save to Server.** `lib_presave_check` answers READY
+or BLOCKED for an item the user is about to save. It runs everything
+`lib_verify_item` runs and compares every pin (pad) with the server copy:
+position, side, length, part and hidden state. A difference is allowed only
+when `altium365_where_used` finds the item in no project or release of the
+workspace; the where-used index is refreshed first, so the answer covers
+every project, not the ones on this disk. For a symbol the server copy is
+the released revision, downloaded from Altium 365 and read without Altium.
+For a footprint, and for a symbol the scanned library does not list yet, it
+is the baseline `lib_presave_baseline` took right after the item was opened
+from the server. A check that could not run (no server copy, usage not
+known) blocks the item too: BLOCKED lists each reason. Nothing is saved or
+changed.
 
 **Finish an item in one call.** `lib_finish_footprint` puts the house
 markings on a new footprint the way a reviewed one already has them: give

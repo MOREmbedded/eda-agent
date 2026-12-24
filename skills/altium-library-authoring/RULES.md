@@ -91,13 +91,32 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 
 ## review
 
+- **MUST** `footprint.no-overlaps` (footprint; backend: Altium): Copper of two different pads never overlaps on a layer they share, and no pad is a copy of another one. Pads of one name may overlap (an odd pad built from several).
+  Check: tool: lib_presave_check, lib_verify_item, automated: yes
+
+- **MUST** `footprint.used-pads-unchanged` (footprint; backend: Altium): Every pad keeps its place, size, shape, rotation, hole and layer from the server copy, unless altium365_where_used finds the footprint in no project or release. The server copy is the baseline lib_presave_baseline took right after opening it.
+  Check: tool: lib_presave_baseline, lib_presave_check, automated: yes
+
+- **MUST** `library.presave-check` (symbol, footprint, a365-item; backend: Altium): Take lib_presave_baseline right after opening an existing item from the server. Before telling the user an item is ready for Save to Server, run lib_presave_check on it and quote its verdict. Hand over only a READY item; for a BLOCKED one fix the blockers or report them, never call it ready.
+  Why: Items with overlapping pins and unchecked usage reached the user as "all OK".
+  Check: tool: lib_presave_check, automated: yes
+
 - **MUST** `library.used-means-every-project` (symbol, footprint, component; backend: Altium): Before moving, renaming or removing a pin of an existing symbol, a pad of an existing footprint, or calling an item unused, ask altium365_where_used. It covers every project and release of the workspace and says what it could not read. An item in use keeps its pin and pad positions. Never conclude from the projects on this disk.
   Why: A moved pin breaks every sheet that uses the symbol at its next update.
   Check: tool: altium365_where_used, automated: no
 
 - **MUST** `library.verify-everything-touched` (symbol, footprint, model3d, component; backend: Altium): On any library item touched, even for a graphics-only edit, verify all pins and their definitions against the datasheet, the footprint against the drawing and the 3D model before handing it over.
 
+- **MUST** `symbol.no-overlaps` (symbol; backend: Altium): In each part (part zero counts in every part) no two pins end at the same point, touch, cross or sit closer than the pin pitch side by side; no pin end is inside a rectangle and no text sits on a pin. Only lib_presave_check or lib_verify_item can pass this rule.
+  Why: Overlapping pins in a two-part symbol were handed over as checked (2026-12-23).
+  Check: tool: lib_presave_check, lib_verify_item, automated: yes
+  Values: min_pitch_mil=100
+
 - **MUST** `symbol.pins-match-table` (symbol; backend: Altium): Pin numbers, names and electrical types match the datasheet pin table (or ball map) one for one; no pin missing or extra.
+
+- **MUST** `symbol.used-pins-unchanged` (symbol; backend: Altium): Every pin keeps the position, side, length, part and hidden state it has in the server copy, unless altium365_where_used finds the symbol in no project or release. Only lib_presave_check can pass this rule: it fetches the released revision and asks where-used itself.
+  Why: A moved pin breaks every sheet that uses the symbol at its next update.
+  Check: tool: lib_presave_check, automated: yes
 
 - **SHOULD** `footprint.rule-check` (footprint; backend: Altium): Run the Component Rule Check after every footprint edit. "Duplicate primitives/pads" on a segmented exposed pad or paste-window grid is a false positive.
   Check: tool: lib_check_pcblib, automated: yes

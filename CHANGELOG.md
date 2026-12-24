@@ -14,6 +14,21 @@ maturity classification for every tool.
 
 ## [Unreleased]
 
+### Added
+
+- **`lib_presave_check`: READY or BLOCKED before Save to Server.** One
+  read-only call runs every automatic house rule, the new overlap checks
+  (`symbol.no-overlaps`, `footprint.no-overlaps`) and compares every pin
+  (pad) with the server copy; a used item may not move a pin, and "used"
+  comes from the where-used index over every Altium 365 project and
+  release, refreshed first. The released symbol revision is downloaded
+  and read without Altium (`read_schlib_pins`, which reads Altium's binary
+  pin records); `lib_presave_baseline` keeps a footprint's pads (or a
+  symbol's pins) as opened from the server. The rules gate takes the new
+  rules only from these checks. UNVERIFIED live: the reader matched 17
+  released symbols pin for pin with Altium's own reads, but the tool has
+  not run against a live Altium session yet.
+
 ### Changed
 
 - **Impedance is solved with a boundary-element field solver**, in the

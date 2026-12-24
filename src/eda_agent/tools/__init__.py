@@ -74,6 +74,7 @@ from .altium365 import register_altium365_tools
 from .pinouts import register_pinout_tools
 from .library_verify import register_library_verify_tools
 from .library_finish import register_library_finish_tools
+from .library_presave import register_library_presave_tools
 from .library_open import register_library_open_tools
 from .offline_export import register_offline_export_tools
 from .library_patterns import register_library_pattern_tools
@@ -265,6 +266,7 @@ def register_all_tools(mcp):
     register_altium365_tools(mcp)
     register_library_verify_tools(mcp)
     register_library_finish_tools(mcp)
+    register_library_presave_tools(mcp)
     register_library_open_tools(mcp)
     register_offline_export_tools(mcp)
     register_library_pattern_tools(mcp)
@@ -510,6 +512,7 @@ __all__ = [
     "register_pinout_tools",
     "register_library_verify_tools",
     "register_library_finish_tools",
+    "register_library_presave_tools",
     "register_library_open_tools",
     "register_offline_export_tools",
     "register_library_pattern_tools",
