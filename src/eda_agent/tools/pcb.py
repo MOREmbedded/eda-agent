@@ -7,6 +7,7 @@ component placement, trace lengths, layer stackup, board outline, etc.
 """
 
 from ..bridge.stackup import layer_stackup
+import asyncio
 import json
 import math
 import re
@@ -8392,6 +8393,7 @@ def register_pcb_tools(mcp):
         dielectric_constant: float,
         copper_oz: float = 1.0,
         spacing_mils: float = 0.0,
+        solder_mask_mils: float = 0.6,
         width_tolerance_mils: int = 1,
         gap_tolerance_mils: int = 1,
         max_uncoupled_length_mils: int = 100,
@@ -8400,18 +8402,19 @@ def register_pcb_tools(mcp):
         """Size and optionally create controlled-impedance PCB rules.
 
         Creates a Width rule and, for ``*_diff`` geometries, a Differential
-        Pairs Routing gap rule. Values come from the existing verified inverse
-        impedance calculator. Closed-form sizing is an initial engineering
-        value; fabrication-house field-solver values remain authoritative.
+        Pairs Routing gap rule. The width comes from the field solver, with
+        ``solder_mask_mils`` of mask over an outer layer (0 for bare
+        copper). For a controlled-impedance order the fab's stack-up report
+        rules, since it knows its own pressed thickness and Er.
         """
         from ..design.impedance_sizing import trace_width_for_impedance
 
         try:
-            sized = trace_width_for_impedance(
-                target_ohms, geometry, dielectric_height_mils,
+            sized = await asyncio.to_thread(
+                trace_width_for_impedance, target_ohms, geometry, dielectric_height_mils,
                 dielectric_constant=dielectric_constant,
                 copper_oz=copper_oz,
-                spacing_mils=spacing_mils,
+                spacing_mils=spacing_mils, solder_mask_mils=solder_mask_mils,
             )
         except (TypeError, ValueError) as exc:
             return {"success": False, "reason": str(exc)}
@@ -8440,7 +8443,7 @@ def register_pcb_tools(mcp):
             })
         plan = {"success": True, "dry_run": dry_run, "target_ohms": target_ohms,
                 "geometry": geometry, "sizing": sized.__dict__, "rules": rules,
-                "fab_field_solver_required": True}
+                "engine": "field solver"}
         if dry_run:
             return plan
         bridge = get_bridge()

@@ -51,7 +51,7 @@ def test_the_section_letters_are_inputs_of_the_impedance_calculators():
 
 
 def test_every_grouped_input_exists():
-    for key in re.findall(r"(\w+): \"(?:cfg|mat|rough|board|solver)\"", _object("TK_GRP_OF")):
+    for key in re.findall(r"(\w+): \"(?:cfg|mat|coat|rough|board|solver)\"", _object("TK_GRP_OF")):
         assert key in ALL_KEYS, key
     for key in re.findall(r"(\w+): \"", _object("TK_SYM")):
         assert key in ALL_KEYS or key == "r", key

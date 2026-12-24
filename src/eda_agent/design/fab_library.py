@@ -37,7 +37,7 @@ from typing import Any, Optional
 
 from ..units import MILS_PER_MM, OZ_TO_MILS
 from .fab_profile import FabProfile, Stackup, StackupLayer, dielectric_spans
-from .impedance_sizing import trace_width_for_impedance
+from ..engineering.toolkit import line as solver
 
 _DATA = Path(__file__).resolve().parent / "fab_data"
 STALE_AFTER_DAYS = 365
@@ -420,12 +420,10 @@ def impedance_widths(template: str | Stackup, targets: list[dict]) -> dict:
 
     ``targets`` items: {"ohms": 50} single-ended, or {"ohms": 90,
     "spacing_mils": 5} differential. Outer layers are microstrip over the
-    dielectric to the next copper. An inner layer is sized as stripline
-    only when it sits near the middle (the closed form is symmetric);
-    one much nearer one plane is reported, not sized: the symmetric form
-    there is wrong by more than its own accuracy. Closed forms are
-    +/-10 %; the fab's field solver has the last word, and solder mask
-    over a microstrip lowers it a few ohms more."""
+    dielectric to the next copper, under a typical solder mask; an inner
+    layer is a stripline with each side's own height and Er, centred or
+    not. Sized by the field solver at the published Dk; for a controlled
+    impedance order the fab's own figures rule."""
     stk = template if isinstance(template, Stackup) else None
     if stk is None:
         got = stackup_template(template)
@@ -441,15 +439,10 @@ def impedance_widths(template: str | Stackup, targets: list[dict]) -> dict:
         if i == 0 or i == len(copper) - 1:
             span = spans[0] if i == 0 else spans[-1]
             geometry, h, er = "microstrip", span.height_mils, span.er
+            sides = [span]
         else:
             above, below = spans[i - 1], spans[i]
-            if max(above.height_mils, below.height_mils) > 1.5 * min(
-                    above.height_mils, below.height_mils):
-                row["not_sized"] = (f"asymmetric: {above.height_mils:.2f} mil to one "
-                                    f"plane, {below.height_mils:.2f} to the other; "
-                                    f"the symmetric stripline form does not hold")
-                rows.append(row)
-                continue
+            sides = [below, above]
             geometry = "stripline"
             h = above.height_mils + c.thickness_mils + below.height_mils
             er = (None if above.er is None or below.er is None else
@@ -460,19 +453,26 @@ def impedance_widths(template: str | Stackup, targets: list[dict]) -> dict:
             rows.append(row)
             continue
         row.update(geometry=geometry, height_mils=round(h, 3), er=round(er, 3))
+        if geometry == "stripline":
+            row.update(height_below_mils=round(sides[0].height_mils, 3),
+                       height_above_mils=round(sides[1].height_mils, 3))
+            layer = solver.Line("stripline", h=sides[0].height_mils, er=sides[0].er,
+                                t=oz * OZ_TO_MILS, h2=sides[1].height_mils, er2=sides[1].er)
+        else:
+            layer = solver.Line("microstrip", h=h, er=er, t=oz * OZ_TO_MILS)
+            row["solder_mask_mils"] = layer.mask
         for t in targets:
             spacing = float(t.get("spacing_mils", 0) or 0)
-            g = geometry + ("_diff" if spacing else "")
-            r = trace_width_for_impedance(float(t["ohms"]), g, h,
-                                          dielectric_constant=er, copper_oz=oz,
-                                          spacing_mils=spacing)
-            row["results"].append({"ohms": t["ohms"], "geometry": g,
+            w = solver.width_for(layer, float(t["ohms"]), spacing or None)
+            row["results"].append({"ohms": t["ohms"],
+                                   "geometry": geometry + ("_diff" if spacing else ""),
                                    "spacing_mils": spacing or None,
-                                   "width_mils": round(r.width_mils, 2),
-                                   "feasible": r.feasible})
+                                   "width_mils": round(w or 0.0, 2),
+                                   "feasible": w is not None})
         rows.append(row)
     return {"ok": True, "stackup": stk.name, "layers": rows,
-            "accuracy": "closed form, +/-10 %; confirm with the fab's solver"}
+            "accuracy": ("field solver at the published Dk; the fab's pressed thickness "
+                         "and etch decide the rest")}
 
 
 __all__ = [

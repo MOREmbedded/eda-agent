@@ -1930,7 +1930,7 @@ _RECIPES: tuple[dict[str, Any], ...] = (
         "backends": ("altium",),
         "use": ["pcb_impedance_profile", "pcb_impedance_profile_layer",
                 "pcb_compute_impedance"],
-        "avoid": [("pcb_calc", "a closed-form estimate, not Altium's field solver")],
+        "avoid": [("pcb_calc", "this project's own field solver, not Altium's")],
         "note": ("Set the profile and enable its layers, then pcb_compute_impedance "
                  "runs the Layer Stack Manager's solver and writes the widths, gaps "
                  "and impedances into the board. Each line solves what its mode "

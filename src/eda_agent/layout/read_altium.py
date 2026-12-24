@@ -766,7 +766,9 @@ def read_board(send: Send, page: int = PAGE,
                          for c in classes.get("net_classes") or []}
     board.diff_pairs = [DiffPair(d["name"], d.get("positive", ""), d.get("negative", ""))
                         for d in classes.get("diff_pairs") or []]
-    board.meta["stack"] = _physical_stack(send)
+    layers = _stack_layers(send)
+    board.meta["stack"] = _physical_stack(layers)
+    board.meta["solder_mask"] = _solder_mask(layers)
     return board
 
 
@@ -817,10 +819,9 @@ def _copper_items(send: Send, page: int, layers: list[str]) -> tuple[list[dict],
         return _paged(send, "copper", "copper", max(page, COPPER_PAGE)), "script"
 
 
-def _physical_stack(send: Send) -> list[dict]:
-    """The copper and dielectric layers top down, as the Layer Stack Manager
-    has them: {kind, name, thickness (mils), er}. Empty when the reply has
-    none (an older script, a fixture): impedance is then not judged."""
+def _stack_layers(send: Send) -> list[dict]:
+    """The layer stack's rows top down, or none when the reply has none
+    (an older script, a fixture)."""
     try:
         # The read-only name, so a read does not count as a change to the
         # board (board_stamp); an older script knows only the other.
@@ -832,13 +833,28 @@ def _physical_stack(send: Send) -> list[dict]:
             got = send("pcb.physical_stack", {}) or {}
         except Exception:  # noqa: BLE001
             return []
-    out = []
-    for l in got.get("layers") or []:
-        if l.get("kind") not in ("copper", "dielectric"):
-            continue
-        out.append({"kind": l["kind"], "name": str(l.get("name", "")),
-                    "thickness": float(l.get("thickness_mils") or 0.0),
-                    "er": float(l.get("constant") or 0.0)})
+    return [l for l in got.get("layers") or [] if isinstance(l, dict)]
+
+
+def _physical_stack(layers: list[dict]) -> list[dict]:
+    """The copper and dielectric layers top down, as the Layer Stack Manager
+    has them: {kind, name, thickness (mils), er}. With none, impedance is
+    not judged."""
+    return [{"kind": l["kind"], "name": str(l.get("name", "")),
+             "thickness": float(l.get("thickness_mils") or 0.0),
+             "er": float(l.get("constant") or 0.0)}
+            for l in layers if l.get("kind") in ("copper", "dielectric")]
+
+
+def _solder_mask(layers: list[dict]) -> dict[str, dict]:
+    """The solder mask on each side the stack gives one with a thickness and
+    an Er: {"top"/"bottom": {thickness (mils), er}}."""
+    out: dict[str, dict] = {}
+    copper = [i for i, l in enumerate(layers) if l.get("kind") == "copper"]
+    for i, l in enumerate(layers):
+        t, er = float(l.get("thickness_mils") or 0.0), float(l.get("constant") or 0.0)
+        if l.get("kind") == "solder_mask" and t > 0 and er >= 1.0 and copper:
+            out["top" if i < copper[0] else "bottom"] = {"thickness": t, "er": er}
     return out
 
 

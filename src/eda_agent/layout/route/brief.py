@@ -124,7 +124,7 @@ from ..model import LayoutBoard
 Polygon = list[tuple[float, float]]
 
 #: Percent an impedance may be off its target when the entry gives no
-#: tolerance: the closed forms' own accuracy.
+#: tolerance: what fabs hold as standard.
 IMPEDANCE_TOL = 10.0
 
 #: Kinds a net is found to be, and what the AI should read before briefing it.
@@ -1341,8 +1341,8 @@ def _impedance_errors(board: LayoutBoard, e: NetRules, tag: str) -> list[str]:
         return out
     widths = ", ".join(f"{w:g} on {l}" for l, w in need.items())
     if e.width is None:
-        return [f"{tag}: {what} needs a width of {widths} (IPC-2141 closed form, about 10%; "
-                "a field solver has the last word). Give width, and layers whose widths agree"]
+        return [f"{tag}: {what} needs a width of {widths} (field solver on the board's "
+                "stack). Give width, and layers whose widths agree"]
     out = []
     for l in layers:
         z = zi.z0(geo[l], e.width, gap)

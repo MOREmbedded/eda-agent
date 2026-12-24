@@ -21,7 +21,7 @@ import pytest
 
 from eda_agent.design import fab_library as fl
 from eda_agent.design.fab_profile import Stackup, StackupLayer
-from eda_agent.design.impedance_sizing import z0_microstrip, z0_stripline
+from eda_agent.engineering.toolkit import line as solver
 from eda_agent.tools import pcb as pcb_tools
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -261,12 +261,18 @@ def test_outer_widths_round_trip_to_the_target():
     top = got["layers"][0]
     w = top["results"][0]["width_mils"]
     oz = 0.035 / 0.0254 / 1.378
-    assert z0_microstrip(w, top["height_mils"], top["er"], copper_oz=oz) == pytest.approx(50, abs=0.2)
+    layer = solver.Line("microstrip", h=top["height_mils"], er=top["er"], t=oz * 1.378)
+    assert solver.impedance(layer, w)["z0"] == pytest.approx(50, abs=0.1)
 
 
-def test_an_off_centre_inner_layer_is_reported_not_sized():
+def test_an_off_centre_inner_layer_is_sized_with_both_its_sides():
     got = fl.impedance_widths("JLC04161H-7628", [{"ohms": 50}])
-    assert "asymmetric" in got["layers"][1]["not_sized"]
+    row = got["layers"][1]
+    assert row["height_below_mils"] > 3 * row["height_above_mils"]
+    layer = solver.Line("stripline", h=row["height_below_mils"], er=4.6, t=0.6,
+                        h2=row["height_above_mils"], er2=4.4)
+    # Its real Er and copper differ a little from these; the size is right.
+    assert solver.impedance(layer, row["results"][0]["width_mils"])["z0"] == pytest.approx(50, abs=2)
 
 
 def test_a_centred_inner_layer_is_sized_as_stripline():
@@ -279,7 +285,8 @@ def test_a_centred_inner_layer_is_sized_as_stripline():
     row = fl.impedance_widths(stk, [{"ohms": 50}])["layers"][1]
     assert row["geometry"] == "stripline"
     w = row["results"][0]["width_mils"]
-    assert z0_stripline(w, row["height_mils"], 4.0, copper_oz=0.5) == pytest.approx(50, abs=0.2)
+    layer = solver.Line("stripline", h=8, er=4.0, t=0.689)
+    assert solver.impedance(layer, w)["z0"] == pytest.approx(50, abs=0.1)
 
 
 # The board-tool tests that stood here exercised this module's own

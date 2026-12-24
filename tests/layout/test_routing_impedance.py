@@ -13,7 +13,7 @@ import asyncio
 
 import pytest
 
-from eda_agent.design import impedance_sizing as zs
+from eda_agent.engineering.toolkit import line as solver
 from eda_agent.layout.model import Layer, LayoutBoard, Pad, PadCopper, Rule
 from eda_agent.layout.route import brief as B
 from eda_agent.layout.route import impedance as zi
@@ -48,13 +48,35 @@ def _board(stack=True) -> LayoutBoard:
 
 def test_each_copper_layer_takes_its_geometry_from_the_stack():
     geo = zi.geometry(_board())
-    assert geo["TopLayer"] == {"geometry": "microstrip", "h": FR4, "er": ER, "oz": CU / OZ_TO_MILS}
+    assert geo["TopLayer"] == {"geometry": "microstrip", "h": FR4, "er": ER, "oz": CU / OZ_TO_MILS,
+                               "mask": solver.MASK_MILS, "mask_er": solver.MASK_ER}
     assert geo["MidLayer1"]["geometry"] == "stripline"
     assert geo["MidLayer1"]["h"] == pytest.approx(2 * FR4 + CU)
     assert geo["BottomLayer"]["geometry"] == "microstrip"
     w = zi.width_for(geo["TopLayer"], 50.0)
-    assert zs.z0_microstrip(w, FR4, ER, CU / OZ_TO_MILS) == pytest.approx(50.0, abs=0.1)
+    line = solver.Line("microstrip", h=FR4, er=ER, t=CU)
+    assert solver.impedance(line, w)["z0"] == pytest.approx(50.0, abs=0.05)
     assert zi.geometry(_board(stack=False)) == {}
+
+
+def test_the_stacks_own_solder_mask_and_unequal_sides_reach_the_solver():
+    b = _board()
+    plain = zi.z0(zi.geometry(b)["TopLayer"], 10.0)
+    b.meta["solder_mask"] = {"top": {"thickness": 1.2, "er": 4.0}}
+    assert zi.geometry(b)["TopLayer"]["mask"] == 1.2
+    assert zi.z0(zi.geometry(b)["TopLayer"], 10.0) < plain - 0.5
+    centred = zi.z0(zi.geometry(b)["MidLayer1"], 10.0)
+    # The same plane spacing with the trace near one plane is lower.
+    b.meta["stack"][1]["thickness"], b.meta["stack"][3]["thickness"] = 5.0, 2 * FR4 - 5.0
+    off = zi.geometry(b)["MidLayer1"]
+    assert off["h"] == pytest.approx(2 * FR4 + CU) and zi.z0(off, 10.0) < centred - 5
+
+
+def test_the_solder_mask_is_read_from_the_stack():
+    from eda_agent.layout.read_altium import _physical_stack, _solder_mask
+    rows = _phys()["layers"]
+    assert _solder_mask(rows) == {"top": {"thickness": 0.4, "er": 3.5}}
+    assert [r["kind"] for r in _physical_stack(rows)] == [r["kind"] for r in STACK]
 
 
 def test_an_entry_is_refused_until_its_width_meets_the_target_on_every_layer_allowed():

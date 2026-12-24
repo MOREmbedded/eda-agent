@@ -1767,7 +1767,7 @@ def register_design_tools(mcp) -> None:
 
         Detects the differential pairs (nets with role ``differential``) and
         sizes each to ``target_ohms`` (90 USB / 100 HDMI/LVDS) for the supplied
-        stackup and edge-to-edge ``spacing_mils`` via the IPC-2141 impedance
+        stackup and edge-to-edge ``spacing_mils`` via the field-solver impedance
         inverse -- the trace geometry for every pair in one call instead of
         identifying pairs and running ``pcb_calc_trace_width_for_impedance`` by
         hand. The stackup and target are board-level decisions you supply; pure
@@ -2772,10 +2772,9 @@ def register_design_tools(mcp) -> None:
         target impedances and an optional comparison against a board.
 
         Widths: outer layers as microstrip over the dielectric to the next
-        copper; an inner layer only when it sits near the middle of its
-        two planes (the closed form is symmetric; otherwise it is reported
-        and not sized). Closed forms are +/-10 %, so these are starting
-        widths for the fab's solver to confirm.
+        copper, under a typical solder mask; inner layers as stripline
+        between the two dielectrics next to them, centred or not. The
+        field solver sizes them at the published Dk.
 
         Args:
             name: stack-up name, e.g. "JLC04161H-7628"

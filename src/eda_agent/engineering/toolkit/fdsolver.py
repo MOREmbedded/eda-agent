@@ -39,8 +39,8 @@ zero-thickness stripline (Cohn) and against Hammerstad-Jensen microstrip,
 which its authors give as within 0.2 % for Er_eff and 0.03 % for the
 vacuum impedance. Converged grids agree with both to better than 0.5 %.
 The quasi-static assumption holds while the cross-section is small next
-to a wavelength. Microstrip dispersion is added separately with the
-Kirschning-Jansen model.
+to a wavelength. Microstrip dispersion is added separately
+(:mod:`.fullwave`).
 
 numpy and scipy only. Both are already core dependencies.
 """
@@ -96,6 +96,19 @@ class Conformal:
     er: float
     tand: float = 0.0
     direction: int = 1  # +1 coats upward, -1 coats downward (bottom side)
+    #: Thickness over the conductors and on their sidewalls, when it
+    #: differs from ``thickness`` over the laminate. Liquid mask flows off
+    #: the copper, so it is usually thinner there. None means the same.
+    over: Optional[float] = None
+    #: Thickness on the laminate between two neighbouring conductors, where
+    #: mask pools. None means ``thickness``.
+    gap: Optional[float] = None
+    #: What it is, for a drawing.
+    kind: str = "solder_mask"
+
+    @property
+    def over_metal(self) -> float:
+        return self.thickness if self.over is None else self.over
 
 
 @dataclass
@@ -235,10 +248,7 @@ def _mesh(xs: CrossSection, resolution: float):
     ys = [d.y0 for d in xs.dielectrics] + [d.y1 for d in xs.dielectrics]
     ys += [m.y0 for m in xs.metals] + [m.y1 for m in xs.metals]
     for c in xs.coatings:
-        ys.append(c.surface_y + c.direction * c.thickness)
-        for m in xs.metals:
-            if abs(m.y0 - c.surface_y) < 1e-12 or abs(m.y1 - c.surface_y) < 1e-12:
-                ys.append((m.y1 if c.direction > 0 else m.y0) + c.direction * c.thickness)
+        ys += coating_breaks(xs, c)[1]
     struct_lo = min(ys) if xs.ground_bottom is None else xs.ground_bottom
     struct_hi = max(ys) if xs.ground_top is None else xs.ground_top
     height = max(struct_hi - struct_lo, feat)
@@ -254,8 +264,8 @@ def _mesh(xs: CrossSection, resolution: float):
     for m in xs.metals:
         t0, t1 = m.top()
         xkeys += [m.x0, m.x1, t0, t1]
-        for c in xs.coatings:
-            xkeys += [min(m.x0, t0) - c.thickness, max(m.x1, t1) + c.thickness]
+    for c in xs.coatings:
+        xkeys += coating_breaks(xs, c)[0]
     ykeys = ys + [ylo, yhi]
     scale = min(REF_RESOLUTION / resolution, 2.5)
     hmax = 4.0 * height * scale
@@ -264,6 +274,63 @@ def _mesh(xs: CrossSection, resolution: float):
     Y = _axis(ykeys, ylo, yhi, h0, hmax,
               (struct_lo - 2.0 * height, struct_hi + 2.0 * height), scale)
     return X, Y
+
+
+def _coated(c: Conformal, m: Metal) -> bool:
+    y = m.y0 if c.direction > 0 else m.y1
+    return abs(y - c.surface_y) < 1e-12
+
+
+def coating_gaps(xs: CrossSection, c: Conformal) -> list[tuple[float, float, float]]:
+    """(x from, x to, thickness) of the coating between neighbours. The
+    span runs centre to centre; the copper itself covers its ends."""
+    if c.gap is None:
+        return []
+    ms = sorted((m for m in xs.metals if _coated(c, m)), key=lambda m: m.x0)
+    return [(0.5 * (p.x0 + p.x1), 0.5 * (q.x0 + q.x1),
+             min(c.gap, min(p.y1 - p.y0, q.y1 - q.y0) + c.over_metal))
+            for p, q in zip(ms, ms[1:])]
+
+
+def coating_region(xs: CrossSection, c: Conformal, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Which points the coating fills: the layer on the laminate, and the
+    layer on the top and the sides of every conductor standing on it."""
+    if c.direction > 0:
+        sel = (y > c.surface_y) & (y < c.surface_y + c.thickness)
+    else:
+        sel = (y < c.surface_y) & (y > c.surface_y - c.thickness)
+    for g0, g1, gt in coating_gaps(xs, c):
+        inside = (x > g0) & (x < g1)
+        d = (y - c.surface_y) * c.direction
+        sel = np.where(inside, (d > 0) & (d < gt), sel)
+    o = c.over_metal
+    for m in xs.metals:
+        if o <= 0 or not _coated(c, m):
+            continue
+        t0, t1 = m.top()
+        lo, hi = min(m.x0, t0) - o, max(m.x1, t1) + o
+        if c.direction > 0:
+            band = (x > lo) & (x < hi) & (y > m.y0) & (y < m.y1 + o)
+        else:
+            band = (x > lo) & (x < hi) & (y < m.y1) & (y > m.y0 - o)
+        sel = sel | band
+    return sel
+
+
+def coating_breaks(xs: CrossSection, c: Conformal) -> tuple[list[float], list[float]]:
+    """The x and y lines the coating's outline runs along."""
+    o = c.over_metal
+    bx: list[float] = []
+    by = [c.surface_y, c.surface_y + c.direction * c.thickness]
+    for g0, g1, gt in coating_gaps(xs, c):
+        bx += [g0, g1]
+        by.append(c.surface_y + c.direction * gt)
+    for m in xs.metals:
+        if o > 0 and _coated(c, m):
+            t0, t1 = m.top()
+            bx += [min(m.x0, t0) - o, max(m.x1, t1) + o]
+            by.append((m.y1 if c.direction > 0 else m.y0) + c.direction * o)
+    return bx, by
 
 
 def _materials(xs: CrossSection, X: np.ndarray, Y: np.ndarray):
@@ -278,21 +345,7 @@ def _materials(xs: CrossSection, X: np.ndarray, Y: np.ndarray):
         er[sel] = d.er
         td[sel] = d.tand
     for c in xs.coatings:
-        if c.direction > 0:
-            sel = (CY > c.surface_y) & (CY < c.surface_y + c.thickness)
-        else:
-            sel = (CY < c.surface_y) & (CY > c.surface_y - c.thickness)
-        for m in xs.metals:
-            on = abs(m.y0 - c.surface_y) < 1e-12 if c.direction > 0 else abs(m.y1 - c.surface_y) < 1e-12
-            if not on:
-                continue
-            t0, t1 = m.top()
-            lo, hi = min(m.x0, t0) - c.thickness, max(m.x1, t1) + c.thickness
-            if c.direction > 0:
-                band = (CX > lo) & (CX < hi) & (CY > m.y0) & (CY < m.y1 + c.thickness)
-            else:
-                band = (CX > lo) & (CX < hi) & (CY < m.y1) & (CY > m.y0 - c.thickness)
-            sel = sel | band
+        sel = coating_region(xs, c, CX, CY)
         er[sel] = c.er
         td[sel] = c.tand
     return er, td

@@ -1081,6 +1081,8 @@
  "Point at an input to find its dimension": "指向某个输入即可找到其尺寸",
  "Port": "端口",
  "Reference plane": "参考平面",
+ "Mask, silkscreen and finish": "阻焊、丝印与表面处理",
+ "Silkscreen": "丝印",
  "Solder mask": "阻焊层",
  "Solver": "求解器",
  "Top view": "俯视图",

@@ -14,8 +14,8 @@ Two things set them apart from a page of formulas:
 
 - **Impedance, differential pairs and crosstalk are solved, not looked
   up.** A 2D field solver works on the real cross-section: trapezoidal
-  traces, solder mask, a prepreg with a different Er above the trace,
-  offset stripline, coplanar grounds of finite width. The published
+  traces, solder mask, silkscreen, surface finish, a prepreg with a
+  different Er above the trace, offset stripline, coplanar grounds of finite width. The published
   closed form is shown beside the result as a cross-check.
 - **Trace and via current come from a thermal model of your board**: its
   thickness, laminate, copper planes and their distance, air flow and
@@ -33,8 +33,8 @@ first match), type values (each length takes mil, mm, um, in or oz),
 and the result updates as you type. Inputs are grouped (geometry,
 material, operating point); copper roughness and the board around a hot
 trace fold away. Impedance structures show the solved cross-section as
-an engineering drawing: copper, laminate, solder mask, planes and
-dimension lines carrying your values; vias, traces, plane pairs,
+an engineering drawing: copper, laminate, solder mask, silkscreen,
+planes and dimension lines carrying your values; vias, traces, plane pairs,
 padstacks, BGA lands and small circuits get a drawing built from their
 inputs. Point at an input to light up its dimension. *Fill from the
 board* reads the layer stack of the board shown and fills copper
@@ -66,37 +66,62 @@ refused rather than read as `mA`.
 ```python
 from eda_agent.engineering import toolkit
 r = toolkit.run("microstrip", {"w": "6 mil", "h": "4 mil", "er": 4.2})
-r["outputs"][0]["display"]      # '53.85 Ω'
+r["outputs"][0]["display"]      # '53.88 Ω'
 ```
 
 ## The field solver
 
-`engineering/toolkit/fdsolver.py`. Finite differences on a graded
-tensor grid, fine at every conductor edge and dielectric interface. It
-solves Laplace's equation once per conductor with the dielectrics and
-once in vacuum, giving the capacitance matrices C and C0, then
+`engineering/toolkit/bem.py`. A boundary-element solve of the real
+cross-section: charge sits only on the copper faces and on the
+boundaries between dielectrics, and the reference planes are exact
+(image charges), so there is no grid and no box around the trace. A
+sloped etch is a sloped face, not a staircase. From the capacitance
+matrices with the dielectrics (C) and in vacuum (C0) it gets
 
 - L = mu0 eps0 C0^-1, Z0 = 1 / (c sqrt(C C0)), Er_eff = C / C0;
 - odd, even, differential and common-mode impedance from the 2 x 2
   matrices (for unequal lines, from the full characteristic impedance
   matrix);
-- dielectric loss from each region's loss tangent;
-- conductor loss from the surface current on every metal face, return
-  planes included, so current crowding at trace edges is in the answer;
+- dielectric loss, by solving with complex permittivities;
+- conductor loss and internal inductance from the surface current on
+  every copper face, return planes included, each face with its own
+  surface impedance;
 - near- and far-end crosstalk coefficients from L and C.
 
-Each structure is solved on two grids, the second twice as fine
-everywhere, and extrapolated to zero cell size with the convergence
-order of the edge singularity (h at a knife edge, h^(4/3) at a square
-corner, h^(1/3) for the loss integral). A solve takes 0.1 to 0.5 s.
+Each structure is solved twice, the second time with every panel
+halved, and extrapolated. A single line takes about 0.1 s, a masked
+pair 0.3 s, a coplanar pair up to 2 s.
 
-Around the solver:
+### What is in the cross-section
 
-- **Er(f) and tan d(f)**: the causal wideband Debye model of
-  Djordjevic and Sarkar carries the laminate's data-sheet point to the
-  analysis frequency.
-- **Microstrip dispersion**: Kirschning and Jansen.
-- **Copper roughness**: Hammerstad, Groisse or Huray (snowball).
+| Effect | How it is modelled |
+|---|---|
+| Solder mask | A layer of its own Er and tan d that follows the copper, with separate thicknesses on the laminate, over the trace and in the gap of a pair |
+| Silkscreen | Legend ink on top of the mask, with its own Er |
+| Surface finish | ENIG, ENEPIG, hard gold, immersion silver, immersion tin, HASL: the metal layers on the top and side faces of the trace, as a layered conductor. Nickel is magnetic, with its permeability falling with frequency |
+| Etch | Trapezoid: the top narrower than the base |
+| Resin beside the trace | Its own Er in a stripline (the prepreg that fills between the traces) |
+| Copper roughness | Huray, cannonball-Huray (from the foil's Rz), Hammerstad, Groisse, or a plain factor; on all faces or only the laminate side. It raises inductance as well as loss |
+| Er(f) and tan d(f) | Djordjevic-Sarkar wideband Debye, causal, for the laminate, mask and ink |
+| Dispersion | Full-wave (spectral-domain) solve of the layers, mask and silkscreen included, for single and paired traces on an outer or covered layer. Coplanar lines have none |
+
+Two impedances are reported. **Z0 / Zdiff** is the lossless figure that
+fabs quote and other field solvers print. **Z0 with skin effect and
+loss at f** is the magnitude a frequency-domain measurement sees; it is
+a little higher because the current inside the copper adds inductance.
+
+A finish is plated only on copper the mask leaves bare. With mask over
+the trace the calculator leaves it out and says so.
+
+### Three independent methods
+
+*Engine* picks the method. **Field solver** is the boundary-element
+solve. **Field solver, checked by a second solver** also runs
+`fdsolver.py`, a finite-difference solver that shares no numerics with
+it, and reports the difference. **Closed form** is the published
+formula. A third method, a spectral-domain solve
+(`tests/toolkit/spectral_reference.py`), checks layered cases in the
+tests.
 
 ### Measured accuracy
 
@@ -105,23 +130,74 @@ depend on the solver.
 
 | Quantity | Reference | Agreement |
 |---|---|---|
-| Stripline Z0, zero thickness | Cohn 1954, exact conformal map | within 0.1 % |
-| Edge-coupled stripline, odd and even mode | Cohn 1955, exact | within 0.15 % |
-| Coplanar waveguide in air | exact conformal map | within 0.2 % |
-| Microstrip Z0 and Er_eff, w/h 0.2 to 5, Er 2.2 to 9.8 | Hammerstad-Jensen 1980 (its authors: 0.2 %) | within 0.4 % |
-| Stripline Z0, finite thickness | Wheeler 1978 (0.5 %) | within 0.6 % |
-| Coplanar waveguide on a substrate | Veyres-Fouad Hanna formula (1 to 2 %) | within 1.5 % |
+| Stripline Z0, zero thickness | Cohn 1954, exact conformal map | within 0.005 % |
+| Edge-coupled stripline, odd and even mode | Cohn 1955, exact | within 0.02 % |
+| Square coaxial line | exact | within 0.01 % |
+| Microstrip in air | Hammerstad-Jensen 1980 | within 0.01 % |
+| Microstrip under mask, mask and silkscreen, masked pair, stripline with different core and prepreg | spectral-domain solve | within 0.015 % |
+| Masked pair, rectangular copper | finite differences | within 0.05 % |
+| Masked pair, trapezoidal copper | finite differences (which turn the slope into a staircase) | within 0.3 % |
+| Dispersion of a single microstrip, to 60 GHz | Kirschning-Jansen 1982 (its authors: 0.6 %) | within 0.4 % |
 | Dielectric loss, homogeneous line | pi f sqrt(Er) tan d / c, exact | within 0.2 % |
-| Conductor loss, stripline, smooth copper | Wheeler incremental-inductance rule (Pozar eq. 3.181) | within 3 % |
+| Conductor loss, stripline, smooth copper | eddy-current solve of the copper's interior | within 4 % |
 
-What the solver does not do: it is quasi-static (valid while the
-cross-section is small against a wavelength, which holds for PCB traces
-to tens of GHz), it treats copper loss as a surface effect (below about
-10 MHz on 1 oz copper the current fills the trace and the DC resistance
-applies instead), and it knows nothing about glass-weave skew or how
-your fab's resin flows. Real boards also carry a +/-10 % impedance
-tolerance from etching and pressing, which no calculation removes: for
-a controlled-impedance order, your fab's stack-up report rules.
+And against commercial field solvers, for two real stackups whose
+results were
+[published on the SI-list in 2018](https://www.freelists.org/post/si-list/2D-Field-Solver-Comparisons,2):
+
+| Zdiff | This solver | Simbeor | Si9000 | HyperLynx |
+|---|---|---|---|---|
+| Stripline pair | 99.9 or 101.1 | 100.8 | 100.6 | 100.1 |
+| Microstrip pair with solder mask | 105.8 | 105.2 | 107.3 | 106.3 |
+
+The two stripline figures are the two ways to read the post, which does
+not say which Er the resin beside the traces has. The spread between
+the commercial tools is about 1 % to 2 %; this solver falls inside or
+within 0.3 % of it. These are published figures: neither Simbeor nor
+the others were run for this comparison.
+
+What the solver does not do:
+
+- The copper's shape is solved quasi-statically and dispersion is put on
+  top of it, computed for flat strips. A coplanar line gets no
+  dispersion at all.
+- Copper loss is a surface effect. Below about 10 MHz on 1 oz copper
+  the current fills the trace and the DC resistance applies instead.
+- It knows nothing about glass weave, or how a fab's resin flows and
+  mask cures. Mask and ink Er are rarely published; 3.5 is a typical
+  value, not a measured one.
+- Two broadside lines with no plane at all are solved by finite
+  differences alone.
+- The signal-integrity channel model takes its capacitance from this
+  solver, but adds no dispersion.
+
+Real boards also carry a +/-10 % impedance tolerance from etching and
+pressing, which no calculation removes: for a controlled-impedance
+order, your fab's stack-up report rules.
+
+### The same solver in layout work
+
+Every tool that turns an impedance into a trace width uses this solver,
+so the calculator, the router and the rules cannot disagree:
+
+| Tool | What it takes from the solver |
+|---|---|
+| `pcb_calc_impedance`, `pcb_calc_trace_width_for_impedance` | Impedance of a width, width for an impedance (`solder_mask_mils`, 0.6 by default) |
+| `pcb_route_brief` | Widths for each impedance class, on each layer of the open board, with the board's own solder mask when the stack gives one |
+| Routing review | Impedance of the copper as routed |
+| `pcb_apply_impedance_rules`, `design_synthesize_rules` | Width rules |
+| Fab stackup library | Widths for every layer, offset inner layers included |
+
+`pcb_calc kind=toolkit` gives the full set of inputs (silkscreen,
+finish, roughness, etch). From Python:
+
+```python
+from eda_agent.engineering.toolkit.line import Line, impedance, width_for
+
+outer = Line("microstrip", h=4.0, er=4.2, mask=0.6)        # mils
+impedance(outer, width=5.0, gap=5.0)                       # zodd, zdiff, er_eff ...
+width_for(outer, target=100.0, gap=6.0)                    # mils, or None if out of reach
+```
 
 ## The trace thermal model
 
@@ -166,8 +242,8 @@ a board-level thermal analysis.
 
 | Calculator | Name | What it gives | Model | Status |
 |---|---|---|---|---|
-| Microstrip | `microstrip` | Trace on an outer layer over one reference plane, with optional solder mask. | Field solver + Kirschning-Jansen dispersion | solver |
-| Embedded microstrip | `embedded_microstrip` | Outer-layer style trace buried under more dielectric (coated, or under a prepreg with no plane above). | Field solver | solver |
+| Microstrip | `microstrip` | Trace on an outer layer over one reference plane, with optional solder mask. | Field solver + full-wave dispersion | solver |
+| Embedded microstrip | `embedded_microstrip` | Outer-layer style trace buried under more dielectric (coated, or under a prepreg with no plane above). | Field solver + full-wave dispersion | solver |
 | Stripline (symmetric or offset) | `stripline` | Inner-layer trace between two planes. Unequal heights give the offset (asymmetric) case. | Field solver | solver |
 | Dual stripline | `dual_stripline` | Two signal layers between two planes; the trace is on one of them. | Dual stripline as offset stripline: Field solver | solver |
 | Coplanar waveguide | `coplanar` | Trace with ground copper either side on the same layer, with or without a plane below. | Field solver | solver |
@@ -179,8 +255,8 @@ a board-level thermal analysis.
 
 | Calculator | Name | What it gives | Model | Status |
 |---|---|---|---|---|
-| Edge-coupled microstrip | `edge_coupled_microstrip` | Differential pair on an outer layer over a plane, with optional solder mask. | Field solver, edge-coupled microstrip (quasi-static) | solver |
-| Edge-coupled embedded microstrip | `edge_coupled_embedded` | Differential pair buried under a dielectric with no plane above. | Field solver, embedded edge-coupled microstrip | solver |
+| Edge-coupled microstrip | `edge_coupled_microstrip` | Differential pair on an outer layer over a plane, with optional solder mask. | Field solver, edge-coupled microstrip + full-wave dispersion | solver |
+| Edge-coupled embedded microstrip | `edge_coupled_embedded` | Differential pair buried under a dielectric with no plane above. | Field solver, embedded edge-coupled microstrip + full-wave dispersion | solver |
 | Edge-coupled stripline | `edge_coupled_stripline` | Differential pair on an inner layer between two planes, centred or offset. | Field solver, edge-coupled stripline | solver |
 | Broadside-coupled stripline | `broadside_coupled_stripline` | Pair stacked on two adjacent layers, with planes above and below (shielded) or without. | Field solver, broadside-coupled shielded stripline | solver |
 | Coplanar differential pair | `coplanar_diff` | Differential pair with ground copper either side, with or without a plane below. | Field solver, coplanar differential pair | solver |

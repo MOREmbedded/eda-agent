@@ -1084,6 +1084,8 @@
 "Point at an input to find its dimension",
 "Port",
 "Reference plane",
+"Mask, silkscreen and finish",
+"Silkscreen",
 "Solder mask",
 "Solver",
 "Top view",

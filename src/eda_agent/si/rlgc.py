@@ -5,8 +5,8 @@
   complex permittivity from the Djordjevic-Sarkar model, so the shunt
   admittance G + jwC is causal and the loss of every material, the solder
   mask included, is weighted by the field that is really in it. It is
-  solved at a few frequencies (the model is smooth in log f) on two grids
-  and extrapolated to zero cell size, as the impedance calculators do.
+  solved at a few frequencies (the model is smooth in log f) with the
+  boundary-element solver of the impedance calculators.
 * R(f) and L(f): the eddy-current solve (:mod:`.eddy`), with its external
   inductance replaced by the electrostatic one, L = mu0 eps0 C0^-1, which
   is the more accurate of the two (both are reported, and they agree
@@ -24,6 +24,7 @@ from scipy.interpolate import PchipInterpolator
 from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import splu
 
+from ..engineering.toolkit import bem
 from ..engineering.toolkit import fdsolver as fd
 from ..units import MM_PER_INCH
 from . import eddy
@@ -139,6 +140,20 @@ def capacitance(section: Section, freqs: Sequence[float], resolution: float = 40
     return np.array(out), c0, nx * ny
 
 
+def electrostatic(section: Section, freqs, resolution: float, thin: bool = False):
+    """(C*, C0, unknowns, extrapolation), from the boundary-element solver
+    the impedance calculators use; from the grid when it is too extreme a
+    section for that one."""
+    xs = section.to_fd()
+    lams = section.laminates()
+    try:
+        sols = [bem.solve(xs, [lam.eps(f) for lam in lams], loss=False) for f in freqs]
+    except bem.TooManyPanels:
+        return _extrapolated(section, freqs, resolution, thin)
+    return (np.array([s.C - 1j * s.G for s in sols]), sols[-1].C0, sols[-1].nodes,
+            max(s.extrapolation for s in sols))
+
+
 def _extrapolated(section: Section, freqs, resolution: float, thin: bool):
     """C* and C0 on two grids, extrapolated to zero cell size."""
     c1, v1, _ = capacitance(section, freqs, resolution)
@@ -179,7 +194,7 @@ def compute(section: Section, freqs: Sequence[float], resolution: float = 30.0,
     lossless = all(lam.tand <= 0 for lam in section.laminates())
     if lossless:
         samples = samples[:2]
-    cstar, c0, es_nodes, ext = _extrapolated(section, samples, resolution, thin=False)
+    cstar, c0, es_nodes, ext = electrostatic(section, samples, resolution)
     cs = _interp(samples, cstar, f)
     w = 2 * math.pi * f
     C = cs.real

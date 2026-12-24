@@ -1081,6 +1081,8 @@
  "Point at an input to find its dimension": "入力を指すと寸法が強調されます",
  "Port": "ポート",
  "Reference plane": "リファレンスプレーン",
+ "Mask, silkscreen and finish": "マスク、シルク、表面処理",
+ "Silkscreen": "シルクスクリーン",
  "Solder mask": "ソルダーマスク",
  "Solver": "ソルバー",
  "Top view": "上面図",
