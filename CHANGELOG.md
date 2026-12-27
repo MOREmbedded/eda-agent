@@ -57,7 +57,7 @@ maturity classification for every tool.
   than once per pin. `application.get_open_documents` takes `extensions`,
   so the calls that look for open libraries skip the other documents by
   name. Escaping a reply costs two comparisons a character, not five.
-  Script 2026.12.24.1. UNVERIFIED live.
+  UNVERIFIED live.
 - **Items opened from an Altium 365 server are never saved locally.** A
   plain save clears the modified flag of such an item, and Altium then
   closes it without its Save to Server prompt and drops the edits.
