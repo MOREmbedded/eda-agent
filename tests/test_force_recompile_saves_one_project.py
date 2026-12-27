@@ -62,6 +62,7 @@ type
     InitAge : LongInt;
     procedure SetModified(B : Boolean);
     procedure DoFileSave(Kind : String);
+    procedure Focus;
     property FileName : String read Path;
   end;
   IServerDocument = TServerDoc;
@@ -107,6 +108,24 @@ begin
   Modified := False;
 end;
 
+procedure TServerDoc.Focus;
+begin
+end;
+
+{ File > Save through the editor. It writes nothing here, so a save the
+  server declined stays unwritten. }
+procedure ResetParameters;
+begin
+end;
+
+procedure AddStringParameter(Name, Value : String);
+begin
+end;
+
+procedure RunProcess(Name : String);
+begin
+end;
+
 function TProj.DM_LogicalDocumentCount : Integer;
 begin
   Result := Docs.Count;
@@ -135,6 +154,11 @@ end;
 function DocWasEdited(FilePath : String) : Boolean;
 begin
   Result := Edited.IndexOf(UpperCase(FilePath)) >= 0;
+end;
+
+function DocEditedExactly(FilePath : String) : Boolean;
+begin
+  Result := DocWasEdited(FilePath);
 end;
 
 procedure ForgetDocEdited(FilePath : String);
