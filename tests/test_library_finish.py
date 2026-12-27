@@ -13,6 +13,10 @@ from eda_agent.library_finish import corner_frame, plan_footprint, plan_symbol, 
 from eda_agent.library_verify import Rule
 
 ASM = "Mechanical11"
+
+#: Per mm of height, from a centred .Designator's Location to the corner
+#: Altium's API gives as its x, y.
+CORNER = (-4.998387, -0.333225)
 RULES = [
     Rule("footprint.designator-string", params={"layer": "Mechanical19"}),
     Rule("footprint.pin1-assembly-marker",
@@ -51,7 +55,8 @@ def _reference():
          "width": 0.1}]
     ref["text_rows"] = [{"id": "1", "text": ".Designator", "layer": "Mechanical19",
                          "height": 0.5, "stroke_width": 0.05, "multiline": False,
-                         "justification": 5, "x": 0, "y": 0}]
+                         "text_kind": 0, "font_name": "Arial", "justification": 5,
+                         "x": 0.5 * CORNER[0], "y": 0.5 * CORNER[1]}]
     ref["primitives"]["texts"] = [{"text": ".Designator", "layer": "Mechanical19", "x": 0,
                                    "y": 0, "size": 0.5, "x1": None, "y1": None, "x2": None,
                                    "y2": None}]
@@ -117,6 +122,22 @@ def test_a_finished_footprint_plans_nothing():
     assert all(s["status"] == "ok" for s in plan["steps"])
 
 
+def test_a_designator_that_cannot_be_judged_is_left_alone():
+    """One centred by hand, on a layer whose name was not read: it is not
+    deleted and written again."""
+    rules = [Rule("footprint.designator-string", params={"layer": "Top Designator"})]
+    plan = plan_footprint(_reference(), _reference(), rules, "R")
+    assert plan["actions"] == []
+    assert plan["steps"][0]["status"] == "manual" and "left alone" in plan["steps"][0]["why"]
+
+
+def test_the_rule_gives_the_stroke_width_and_the_stroke_font():
+    rules = [Rule("footprint.designator-string", params={
+        "layer": "Mechanical19", "font": "stroke", "height_mm": 1.0, "stroke_width_mm": 0.13})]
+    act = _ops(plan_footprint(_fp(), _reference(), rules, "T"), "add_text")[0]
+    assert act["size"] == 1.0 and act["width"] == 0.13 and "font_name" not in act
+
+
 def test_symbol_pins_get_descriptions_functions_and_colour_from_the_table():
     pins = [{"id": "a", "designator": "1", "name": "PA0", "description": "", "color": 0},
             {"id": "b", "designator": "2", "name": "VDD", "description": "Supply", "color": 0},
@@ -174,14 +195,16 @@ class _Board:
             return {"success": True, "removed": 1}
         if command == "library.add_footprint_text":
             assert params["single_line"] == "true" and params["units"] == "mm"
+            assert not params["font_name"]         # a stroke text stays one
+            x, y = (float(params[k]) + c * float(params["size"])
+                    for k, c in zip(("x", "y"), CORNER))
             snap["text_rows"].append({"id": "9", "text": params["text"], "layer": params["layer"],
                                       "multiline": False, "justification": 5,
-                                      "x": float(params["x"]),
-                                      "y": float(params["y"]), "height": float(params["size"])})
+                                      "x": x, "y": y, "height": float(params["size"])})
             snap["primitives"]["texts"].append({"text": params["text"], "layer": params["layer"],
-                                                "x": float(params["x"]), "y": float(params["y"])})
+                                                "x": x, "y": y})
             return {"success": True, "multiline": False, "justification_read": 5,
-                    "x_read_mm": 0, "y_read_mm": 0}
+                    "x_read_mm": x, "y_read_mm": y}
         if command == "library.add_footprint_regions":
             layer, pts = params["regions"].split(";", 1)
             snap["primitives"]["regions"].append({"layer": layer.split("=")[1], "area": 0.045})
