@@ -58,6 +58,12 @@ maturity classification for every tool.
   so the calls that look for open libraries skip the other documents by
   name. Escaping a reply costs two comparisons a character, not five.
   UNVERIFIED live.
+- **The document list leaves out what the editor has not loaded.**
+  `application.get_open_documents` takes `loaded`: `true` lists only the
+  documents the editor holds, `count` also counts the other members of each
+  project. `app_list_documents`, `app_context` and the checks that only need
+  open documents ask this way; a workspace of 895 documents took 2.5 to
+  2.8 s and a 200 KB reply. Script 2026.12.27.2. UNVERIFIED live.
 - **Items opened from an Altium 365 server are never saved locally.** A
   plain save clears the modified flag of such an item, and Altium then
   closes it without its Save to Server prompt and drops the edits.
@@ -141,7 +147,7 @@ maturity classification for every tool.
   `lib_verify_item` fails a `.Designator` whose justification Altium does
   not use; it passed one. The Location is read from the anchor instead of
   worked out from the corner, so any font can be judged. The pcblib text
-  rows gain `justified`, `anchor_x` and `anchor_y`. Script 2026.12.27.1.
+  rows gain `justified`, `anchor_x` and `anchor_y`. Script 2026.12.27.2.
   UNVERIFIED live.
 - `app_open_document` no longer marks the document it opens as edited, so
   `app_list_documents` and `app_edited_documents` do not list it as unsaved.

@@ -1,10 +1,20 @@
-# Release verification: 2026.12.27.1
+# Release verification: 2026.12.27.2
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
 same: each accepts identifiers the other rejects, and an undeclared one
 faults at runtime where `Try/Except` cannot catch it, halting the
 polling loop.
+
+## 2026.12.27.2 - the document list without unloaded members
+
+**NOT VERIFIED LIVE.** `App_GetOpenDocuments` takes `loaded`. Each member
+still costs its name, its path and one `Client.GetDocumentByPath`; one the
+editor has not loaded is then passed over. No member it did not use before
+except `Project.DM_ProjectFullPath`, used elsewhere. To check: call
+`app_list_documents` on a large workspace. The loaded documents come back
+with one last `not_listed` row, and the handler time in `activity.log` is
+below the 2.5 to 2.8 s that 895 documents took.
 
 ## 2026.12.27.1 - the justification of a String is put to use
 
@@ -17,7 +27,7 @@ them on `.Designator` texts, but this bridge has not run them. To check, on
 a scratch copy of a library only:
 
 1. Read a `.Designator` centred by hand (Properties: center/center, 0, 0)
-   with `rows_get` (`pcblib`, `text`): `justified` true, `anchor_x` and
+   with `rows_read` (`pcblib`, `text`): `justified` true, `anchor_x` and
    `anchor_y` 0. If `justified` is false there, the flag means something
    else: stop.
 2. Delete it, `lib_add_footprint_text(".Designator", 0, 0, ...)`: no
@@ -768,7 +778,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.27.1`, `version_match` =
+Expect `altium_script_version` = `2026.12.27.2`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.7.dev0`.
 
 Those are two different versions and they fail differently.

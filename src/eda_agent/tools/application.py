@@ -627,6 +627,9 @@ _KIND_EXTENSIONS = {"PCB": ".pcbdoc", "SCH": ".schdoc",
 #: An unfiltered list longer than this keeps what the editor holds.
 _LIST_ALL_UP_TO = 60
 
+_NOT_LISTED_NOTE = ("Project members on disk that the editor has not loaded. "
+                    "List them with project= or kind=.")
+
 
 def _loaded_first(docs: list) -> list:
     """An unfiltered list as it is when short; otherwise the documents the
@@ -649,9 +652,25 @@ def _loaded_first(docs: list) -> list:
     kept.append({"not_listed": sum(folders.values()),
                  "folders": dict(most[:20]),
                  "folders_total": len(folders),
-                 "note": "Project members on disk that the editor has not "
-                         "loaded. List them with project= or kind=."})
+                 "note": _NOT_LISTED_NOTE})
     return kept
+
+
+def _split_counts(docs: list) -> tuple[list, list]:
+    """The documents of a ``loaded=count`` reply, and its count rows."""
+    rows = [d for d in docs if isinstance(d, dict) and "not_listed" in d]
+    return [d for d in docs if not (isinstance(d, dict) and "not_listed" in d)], rows
+
+
+def _counted_row(rows: list) -> dict:
+    """The per-project counts as the one last row ``_loaded_first`` writes."""
+    folders: dict[str, int] = {}
+    for r in rows:
+        folder = str(r.get("project_path") or "").replace("/", "\\").rpartition("\\")[0]
+        folders[folder] = folders.get(folder, 0) + int(r["not_listed"])
+    most = sorted(folders.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {"not_listed": sum(folders.values()), "folders": dict(most[:20]),
+            "folders_total": len(folders), "note": _NOT_LISTED_NOTE}
 
 
 def _filter_documents(docs: list, project: str, kind: str,
@@ -814,10 +833,11 @@ def register_application_tools(mcp):
                 warnings.append(f"could not read the active document: {exc}")
             try:
                 docs = await bridge.send_command_async(
-                    "application.get_open_documents") or []
+                    "application.get_open_documents", {"loaded": "count"}) or []
                 if isinstance(docs, dict):
                     docs = docs.get("documents", [])
-                open_count = len(docs)
+                docs, counts = _split_counts(docs)
+                open_count = len(docs) + sum(int(r["not_listed"]) for r in counts)
                 unsaved = [d.get("file_path", "") for d in docs
                            if isinstance(d, dict) and d.get("modified")]
             except Exception as exc:            # noqa: BLE001
@@ -1078,7 +1098,8 @@ def register_application_tools(mcp):
                                "failed": [], "remaining": []}
         if not docs:
             return out
-        listed = await get_bridge().send_command_async("application.get_open_documents", {})
+        listed = await get_bridge().send_command_async(
+            "application.get_open_documents", {"loaded": "true"})
         state = {os.path.normcase(str(d.get("file_path") or "")): d
                  for d in listed or [] if isinstance(d, dict)}
         keep_set = {os.path.normcase(k) for k in keep or []}
@@ -1333,7 +1354,8 @@ def register_application_tools(mcp):
             rollback = await app_restore_checkpoint(checkpoint_id, prune_added=True)
             project_dir = str(project_dir or "")
             try:
-                docs = await bridge.send_command_async("application.get_open_documents")
+                docs = await bridge.send_command_async(
+                    "application.get_open_documents", {"loaded": "true"})
                 for doc in docs if isinstance(docs, list) else []:
                     path = str(doc.get("file_path", ""))
                     if project_dir and not path.lower().startswith(project_dir.lower()):
@@ -1924,14 +1946,30 @@ def register_application_tools(mcp):
         """
         bridge = get_bridge()
         ext = _KIND_EXTENSIONS.get(kind.strip().upper())
+        params: dict[str, Any] = {"extensions": f"|{ext}|"} if ext else {}
+        unfiltered = not (project.strip() or kind.strip() or loaded_only)
+        if loaded_only:
+            params["loaded"] = "true"
+        elif unfiltered:
+            params["loaded"] = "count"
         result = await bridge.send_command_async(
-            "application.get_open_documents",
-            {"extensions": f"|{ext}|"} if ext else {})
+            "application.get_open_documents", params)
+        counts: list = []
+        if unfiltered and isinstance(result, list):
+            result, counts = _split_counts(result)
+            left_out = sum(int(r["not_listed"]) for r in counts)
+            if counts and len(result) + left_out <= _LIST_ALL_UP_TO:
+                # A short list is given whole.
+                result, counts = await bridge.send_command_async(
+                    "application.get_open_documents", {}), []
         if isinstance(result, list):
             from ..ui.title_state import mark_modified
             result = [mark_modified(d) for d in result]
             result = _filter_documents(result, project, kind, loaded_only)
-            if not (project.strip() or kind.strip() or loaded_only):
+            if counts:
+                result.append(_counted_row(counts))
+            elif unfiltered:
+                # A script from before ``loaded`` lists every document.
                 result = _loaded_first(result)
         return result
 
@@ -2610,7 +2648,7 @@ def register_application_tools(mcp):
                 # tool itself seemed to hang. Past the cap the supervisor
                 # still restarts by the window route, which needs no loop.
                 documents = await asyncio.wait_for(bridge.send_command_async(
-                    "application.get_open_documents", {}, timeout=5.0,
+                    "application.get_open_documents", {"loaded": "true"}, timeout=5.0,
                     max_extensions=0,
                 ), timeout=_RESTART_PREPARE_CAP_S)
                 if isinstance(documents, list):

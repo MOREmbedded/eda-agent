@@ -70,7 +70,7 @@ async def _unsaved_members(bridge, project_path: str) -> Optional[list[str]]:
         docs = await bridge.send_command_async(
             "project.get_documents", {"project_path": project_path})
         opened = await bridge.send_command_async(
-            "application.get_open_documents", {})
+            "application.get_open_documents", {"loaded": "true"})
     except Exception:                                     # noqa: BLE001
         return None
     if isinstance(docs, dict):
