@@ -118,6 +118,34 @@ def symbol_record(db: Path, item: str, revision: str = "") -> Optional[dict]:
     return max(found, key=lambda r: _revision(str(r.get("name") or "")), default=None)
 
 
+#: The symbols of the workspace, newest first is not promised: paged by cursor.
+SYMBOL_LIST_QUERY = ("query($ws: String!, $after: String, $first: Int) { "
+                     "desLibrary(workspaceUrl: $ws) { symbols(first: $first, after: $after) { "
+                     "pageInfo { hasNextPage endCursor } nodes { id name } } } }")
+
+
+def live_symbol_record(session, workspace_url: str, item: str,
+                       revision: str = "") -> Optional[dict]:
+    """The symbol item's record read from the server itself, for an item
+    the scanned library does not list yet (made or released after the last
+    scan): every symbol of the workspace is paged through, by name only."""
+    from .altium365_library import PageReader
+    want = item.upper()
+    reader = PageReader(session, workspace_url, SYMBOL_LIST_QUERY, "symbols")
+    found: list[dict] = []
+    cursor: Optional[str] = None
+    while True:
+        page = reader.page(cursor)
+        found += [n for n in page["nodes"]
+                  if base_item(str(n.get("name") or "")).upper() == want]
+        if not page["has_next"] or not page["nodes"]:
+            break
+        cursor = page["end_cursor"]
+    if revision:
+        found = [r for r in found if str(r.get("name", "")).upper() == f"{want}-{revision}"]
+    return max(found, key=lambda r: _revision(str(r.get("name") or "")), default=None)
+
+
 def _schlib_bytes(blob: bytes) -> bytes:
     """The .SchLib in a download: the file itself, or the one in a zip."""
     if blob[:2] != b"PK":
@@ -130,19 +158,26 @@ def _schlib_bytes(blob: bytes) -> bytes:
 
 
 def fetch_server_symbol(session, db: Path, item: str, revision: str = "", *,
-                        symbol_name: str = "",
+                        symbol_name: str = "", workspace_url: str = "",
                         urlopen: Callable = urllib.request.urlopen) -> dict:
     """The pins of a symbol item's released revision, from Altium 365.
 
+    The item is looked up in the scanned library first and, when that does
+    not list it (made after the last scan), on the server itself.
     Returns {"pins", "fractions", "source", "file"} or {"why": ...} when it
-    could not be had (no scanned record, no download, an unreadable file).
+    could not be had (no such item, no download, an unreadable file).
     """
     from .fileio.altium_schlib import read_schlib_pins
 
+    named = f"{item}{'-' + revision if revision else ''}"
     record = symbol_record(db, item, revision)
+    if (not record or not record.get("id")) and workspace_url:
+        record = live_symbol_record(session, workspace_url, item, revision)
     if not record or not record.get("id"):
-        return {"why": f"{item}{'-' + revision if revision else ''} is not in the scanned "
-                       f"library ({db}): run altium365_update_library, or take a baseline"}
+        return {"why": f"{named} is neither in the scanned library ({db}) nor among the "
+                       "workspace's symbols on the server" if workspace_url else
+                       f"{named} is not in the scanned library ({db}): run "
+                       "altium365_update_library, or take a baseline"}
     node = (session.read(SYMBOL_QUERY, {"id": record["id"]}, remember=False)
             or {}).get("desSymbolById") or {}
     url = node.get("dataDownloadUrl")
@@ -199,4 +234,5 @@ def usage_state(answer: dict) -> dict:
 
 
 __all__ = ["find_item", "save_baseline", "load_baseline", "symbol_record",
+           "live_symbol_record",
            "fetch_server_symbol", "usage_state"]

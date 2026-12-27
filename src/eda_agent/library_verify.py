@@ -695,13 +695,25 @@ def check_pins_match_table(rule: Rule, snap: dict) -> dict:
 _PIN_DIR = {0: (1, 0), 1: (0, 1), 2: (-1, 0), 3: (0, -1)}
 
 
+def pin_orientation(value: Any) -> Optional[int]:
+    """A pin orientation as Altium's 0-3 (0 right, 1 up, 2 left, 3 down),
+    from either form it comes in: the bridge's pin rows give degrees
+    (0/90/180/270), a .SchLib file and the enum give 0-3."""
+    number = _f(value)
+    if number is None:
+        return None
+    if number in (0, 1, 2, 3):
+        return int(number)
+    return int(round(number / 90.0)) % 4
+
+
 def pin_segment(pin: dict) -> Optional[tuple[Point, Point]]:
     """(body end, electrical end) of a pin in mil; Altium's Location is the
     body end. None when a field is missing."""
     x, y, length = _f(pin.get("x")), _f(pin.get("y")), _f(pin.get("length"))
     try:
-        dx, dy = _PIN_DIR[int(_f(pin.get("orientation")) or 0) % 4]
-    except (TypeError, ValueError):
+        dx, dy = _PIN_DIR[pin_orientation(pin.get("orientation"))]
+    except (KeyError, TypeError, ValueError):
         return None
     if None in (x, y, length):
         return None
@@ -767,9 +779,9 @@ def check_symbol_overlaps(rule: Rule, snap: dict) -> dict:
                         at=list(sa[1]))
                 elif _seg_seg(sa[0], sa[1], sb[0], sb[1]) <= tol:
                     hit("pins touch or cross", part, pins=[_pin_label(a), _pin_label(b)])
-                elif pitch and int(_f(a.get("orientation")) or 0) % 4 == \
-                        int(_f(b.get("orientation")) or 0) % 4:
-                    horizontal = int(_f(a.get("orientation")) or 0) % 2 == 0
+                elif pitch and pin_orientation(a.get("orientation")) == \
+                        pin_orientation(b.get("orientation")):
+                    horizontal = pin_orientation(a.get("orientation")) % 2 == 0
                     same_side = abs((sa[0][0] - sb[0][0]) if horizontal
                                     else (sa[0][1] - sb[0][1])) <= tol
                     apart = abs((sa[0][1] - sb[0][1]) if horizontal else (sa[0][0] - sb[0][0]))
@@ -860,7 +872,8 @@ def _by_name(items: list[dict], name_key: str, keys: tuple[str, ...]) -> dict[st
     out: dict[str, list] = {}
     for item in items:
         out.setdefault(str(item.get(name_key) or "").strip().upper(), []).append(
-            tuple(_norm(item.get(k)) for k in keys))
+            tuple(float(pin_orientation(item.get(k)) or 0) if k == "orientation"
+                  else _norm(item.get(k)) for k in keys))
     for v in out.values():
         v.sort(key=lambda t: tuple(str(x) for x in t))
     return out

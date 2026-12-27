@@ -48,7 +48,8 @@ def _usage(item: str, workspace_url: str, database_dir: str, refresh: bool,
             scan = scan_where_used(Altium365Session(), url, db, workers=4,
                                    max_seconds=max_seconds or None, max_age_hours=24.0)
             if not scan.get("complete", True):
-                scan_note = "the where-used refresh ran out of time; call again to finish it"
+                scan_note = ("the where-used refresh ran out of time after "
+                             f"{max_seconds} s; call again: it continues where it stopped")
         except (Altium365Error, OSError) as exc:
             scan_note = f"the where-used index was not refreshed: {exc}"
     try:
@@ -76,9 +77,10 @@ def _server_copy(kind: str, item: str, revision: str, name: str, ws: Optional[Pa
         from ..altium365 import Altium365Error, Altium365Session
         from ..altium365_library import resolve_target
         try:
-            _url, db = resolve_target(workspace_url, database_dir)
-            fetched = fetch_server_symbol(Altium365Session(), db, item, revision,
-                                          symbol_name=name)
+            url, db = resolve_target(workspace_url, database_dir)
+            session = Altium365Session()
+            fetched = fetch_server_symbol(session, db, item, revision, symbol_name=name,
+                                          workspace_url=session.permitted(url))
         except (Altium365Error, OSError, ValueError) as exc:
             fetched = {"why": f"the server copy could not be fetched: {exc}"}
         if fetched.get("pins") is not None:
@@ -177,7 +179,7 @@ def register_library_presave_tools(mcp) -> None:
                                 rules: Optional[list[dict[str, Any]]] = None,
                                 workspace: str = "", workspace_url: str = "",
                                 database_dir: str = "", refresh_usage: bool = True,
-                                usage_seconds: int = 240) -> dict[str, Any]:
+                                usage_seconds: int = 540) -> dict[str, Any]:
         """The gate before an item goes to the user for Save to Server.
         Answers READY or BLOCKED; never hand over a BLOCKED item. Read-only:
         nothing in Altium or on the server changes.
@@ -207,7 +209,10 @@ def register_library_presave_tools(mcp) -> None:
             workspace_url, database_dir: The A365 workspace and library
                 database (default: the profile's).
             refresh_usage: Refresh the where-used index first.
-            usage_seconds: Time budget for that refresh.
+            usage_seconds: Time budget for that refresh (default 540 s). The
+                first refresh after a day or more reads every project again
+                and can take longer; a second call continues where it
+                stopped.
 
         Returns:
             {verdict READY/BLOCKED, ready, blockers, item, server (where the
