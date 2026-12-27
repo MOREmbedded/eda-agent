@@ -556,10 +556,14 @@ begin
 end;
 '''
     application = r'''
+// One object's properties may be applied twice (a library primitive's again
+// after its default owner is set): only another object needs a clean record.
+var LastApplied: TSchObject;
 procedure ApplySetProperties(Obj: TSchObject; Props: String);
 begin
   if UnsupportedSchProperty(Obj, Props)<>'' then Halt(55);
-  if DiagDirty then Halt(56);
+  if DiagDirty and (Obj<>LastApplied) then Halt(56);
+  LastApplied := Obj;
   Inc(AppliedCount);
   DiagDirty := True;
 end;
@@ -667,7 +671,7 @@ end.
     # unless OwnerPartId was given.
     assert json.loads(lines[16]) == {"created": True, "object_type": "eNetLabel",
                                      "properties": zero}
-    assert lines[17] == "1,0,1,1"
+    assert lines[17] == "1,0,2,1"
     assert lines[18] == "1,1"
     assert json.loads(lines[19])["created"] is True
     assert lines[20] == "2,1"

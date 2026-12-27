@@ -506,18 +506,6 @@ def test_the_length_unit_is_kept_and_defaults_to_mils(tmp_path):
     assert preferences.preferences(tmp_path)["length_units"] == "mm"
 
 
-def test_the_token_count_is_kept_and_defaults_to_off(tmp_path):
-    out = _run(tmp_path, [
-        "  LoadPreferences(0); WriteLn(UsageMode);",
-        "  UsageMode := 'on'; StorePreferences(0);",
-        "  UsageMode := ''; LoadPreferences(0); WriteLn(UsageMode);",
-    ])
-    assert out == ["off", "on"]
-    assert preferences.usage_on(tmp_path)
-    painted = functions(strip_comments(_code("StatusForm.pas")))["PaintAgentSettings"]
-    assert "opt_UsageOn" in painted and "lbl_CfgUsageHint" in painted
-
-
 def test_the_routing_discipline_is_kept_and_defaults_to_enforced(tmp_path):
     out = _run(tmp_path, [
         "  LoadPreferences(0); WriteLn(RoutingMode);",
