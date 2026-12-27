@@ -104,6 +104,10 @@ maturity classification for every tool.
 
 ### Fixed
 
+- **`lib_presave_check`: blank pin fields no longer count as changes.**
+  Altium's pin rows leave mode and hidden blank where the server's
+  .SchLib file says 0 and false, so an unchanged used symbol could have
+  been blocked as moved.
 - **`lib_presave_check` fixes from its first live run.** Pin
   orientation from the bridge's pin rows (degrees) is now read as such:
   read as Altium's 0-3 enum, a clean 17-pin symbol showed 15 false

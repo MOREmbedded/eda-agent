@@ -868,12 +868,26 @@ def _norm(value: Any) -> Any:
     return number if number is not None else str(value or "").strip().lower()
 
 
+def _field(item: dict, key: str) -> Any:
+    """One compared field, in one form whichever reader gave it: Altium's
+    pin rows leave mode and hidden blank where the .SchLib file says 0 and
+    false (live 2026-12-27), and give orientation in degrees."""
+    if key == "orientation":
+        return float(pin_orientation(item.get(key)) or 0)
+    if key == "mode":
+        return float(_mode(item))
+    if key == "hidden":
+        value = item.get(key)
+        flag = _bool(value)
+        return flag if flag is not None else bool(_f(value) or 0)
+    return _norm(item.get(key))
+
+
 def _by_name(items: list[dict], name_key: str, keys: tuple[str, ...]) -> dict[str, list]:
     out: dict[str, list] = {}
     for item in items:
         out.setdefault(str(item.get(name_key) or "").strip().upper(), []).append(
-            tuple(float(pin_orientation(item.get(k)) or 0) if k == "orientation"
-                  else _norm(item.get(k)) for k in keys))
+            tuple(_field(item, k) for k in keys))
     for v in out.values():
         v.sort(key=lambda t: tuple(str(x) for x in t))
     return out
