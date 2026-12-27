@@ -62,6 +62,7 @@ def _pas(s: str) -> str:
     "generic.deselect_all", "project.compile", "project.add_document",
     "pcb.measure_clearance", "pcb.pours_at", "generic.zoom_to_xy",
     "application.acknowledge_lost", "application.get_edited_documents",
+    "application.open_document", "project.load_project_sheets",
 ])
 def test_saves_closes_and_reads_leave_documents(command):
     assert safety.command_leaves_documents(command)

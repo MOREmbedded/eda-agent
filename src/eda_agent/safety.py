@@ -217,7 +217,8 @@ _NO_EDIT_VERBS_EXACT = (
     "library_lookup", "dashboard_snapshot", "output_panel", "explain_pin",
     "crossref_net", "run_simulation", "run_spice_deck", "diag_workspace",
     "set_current_component", "set_current_footprint", "rewrite_file",
-    "load_project_sheets",
+    # opening a file shows it and changes nothing in it
+    "load_project_sheets", "open_document",
     # these save the project file themselves; the documents they name are
     # added, removed, created or renamed on disk, not edited in the editor
     "add_document", "remove_document", "create_document", "rename_document",

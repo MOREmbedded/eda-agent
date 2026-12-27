@@ -2643,6 +2643,7 @@ Begin
         Or (Verb = 'set_current_footprint')
         Or (Verb = 'rewrite_file')
         Or (Verb = 'load_project_sheets')
+        Or (Verb = 'open_document')
         Or (Verb = 'add_document')
         Or (Verb = 'remove_document')
         Or (Verb = 'create_document')
