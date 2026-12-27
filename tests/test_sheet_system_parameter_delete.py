@@ -144,7 +144,8 @@ const
 
 var
   _PropertyDiagStr, _DeleteFaultStr, _DeleteKeptStr : String;
-  _SchWritesLanded : Integer;
+  _SchWritesLanded, _PropertyWrites, _SetsRejected : Integer;
+  _PropCallRefused : Boolean;
 
 function TPar.GetName : String;
 begin

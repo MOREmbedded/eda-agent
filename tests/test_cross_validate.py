@@ -32,7 +32,6 @@ import pytest
 
 TESTS_DIR = Path(__file__).parent
 PASCAL_SRC = TESTS_DIR / "cross_validate_pascal.pas"
-PASCAL_EXE = TESTS_DIR / "cross_validate_pascal.exe"
 # Set FPC_UNIT_PATH env var to override (e.g. Scoop installs FPC under
 # %USERPROFILE%\scoop\apps\freepascal\<ver>\units\i386-win32\fcl-base).
 # If empty/unset, the test invokes fpc without -Fu and relies on fpc.cfg.
@@ -1220,8 +1219,13 @@ def _discover_fpc_unit_paths(fpc_exe: str) -> list:
 
 
 @pytest.fixture(scope="module")
-def fpc_executable():
-    """Compile the Pascal cross-validation program. Skip if FPC unavailable."""
+def fpc_executable(tmp_path_factory):
+    """Compile the Pascal cross-validation program. Skip if FPC unavailable.
+
+    Every worker builds in its own folder: three test files use this fixture,
+    and two workers writing one executable at once made the compile fail and
+    the tests skip.
+    """
     fpc_path = shutil.which("fpc")
     if fpc_path is None:
         pytest.skip("Free Pascal Compiler (fpc) is not installed or not on PATH")
@@ -1237,7 +1241,9 @@ def fpc_executable():
     else:
         for path in _discover_fpc_unit_paths(fpc_path):
             cmd.append(f"-Fu{path}")
-    cmd.append(str(PASCAL_SRC))
+    build = tmp_path_factory.mktemp("cross_validate")
+    exe = build / "cross_validate_pascal.exe"
+    cmd += [f"-FE{build}", f"-o{exe}", str(PASCAL_SRC)]
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -1250,10 +1256,10 @@ def fpc_executable():
             f"Ensure FPC is installed and fcl-base unit path is correct."
         )
 
-    if not PASCAL_EXE.exists():
-        pytest.skip(f"FPC compiled but executable not found: {PASCAL_EXE}")
+    if not exe.exists():
+        pytest.skip(f"FPC compiled but executable not found: {exe}")
 
-    return str(PASCAL_EXE)
+    return str(exe)
 
 
 # ---------------------------------------------------------------------------
