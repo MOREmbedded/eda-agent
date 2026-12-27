@@ -458,3 +458,23 @@ def test_degrees_now_match_the_enum_of_the_server_file():
     snap["pins"] = turned
     assert _run(lv.check_used_pins_unchanged, "symbol.used-pins-unchanged",
                 snap)["status"] == "fail"
+
+
+def test_blank_mode_and_hidden_match_zero_and_false_of_the_server_file():
+    """Live 2026-12-27: Altium's pin rows leave mode and hidden blank; the
+    .SchLib server copy gives 0 and false. An unchanged used symbol must
+    still pass."""
+    now, _ = _qpa_like({"left": 180, "right": 0, "down": 270})
+    server, _ = _qpa_like({"left": 2, "right": 0, "down": 3})
+    now = [dict(p, mode="", hidden="") for p in now]
+    server = [dict(p, mode=0, hidden=False) for p in server]
+    snap = {"pins": now, "server": {"pins": server, "source": "server"},
+            "usage": {"state": "used", "projects": ["p"]}}
+    assert _run(lv.check_used_pins_unchanged, "symbol.used-pins-unchanged",
+                snap)["status"] == "pass"
+    snap["pins"] = [dict(now[0], hidden="true")] + now[1:]
+    assert _run(lv.check_used_pins_unchanged, "symbol.used-pins-unchanged",
+                snap)["status"] == "fail"
+    snap["pins"] = [dict(now[0], hidden=1)] + now[1:]
+    assert _run(lv.check_used_pins_unchanged, "symbol.used-pins-unchanged",
+                snap)["status"] == "fail"
