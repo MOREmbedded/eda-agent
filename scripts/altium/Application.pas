@@ -128,6 +128,10 @@ End;
 { extensions, as '|.pcblib|.schlib|'. The rest are passed over by name,      }
 { before the path, lookup and escaping each listed document costs; a caller }
 { that wants the open libraries of an 800-document workspace asks this way. }
+{ loaded (optional) - 'true' lists only the documents the editor holds; a     }
+{ member it has not loaded holds no edits, and is passed over before it is    }
+{ escaped. 'count' does the same and adds a row for each project with members }
+{ left out: not_listed and project_path.                                      }
 Function App_GetOpenDocuments(Params : String; RequestId : String) : String;
 Var
     Workspace : IWorkspace;
@@ -135,12 +139,13 @@ Var
     Doc : IDocument;
     ServerDoc : IServerDocument;
     Parts : TStringList;
-    I, J : Integer;
-    FileName, FullPath, Kind, LoadedStr, Sep, Wanted : String;
+    I, J, LeftOut : Integer;
+    FileName, FullPath, Kind, LoadedStr, Sep, Wanted, OnlyLoaded : String;
     DocModified : Boolean;
 Begin
     EdRefresh(0);
     Wanted := LowerCase(ExtractJsonValue(Params, 'extensions'));
+    OnlyLoaded := LowerCase(ExtractJsonValue(Params, 'loaded'));
     Workspace := GetWorkspace;
     // Entries are joined once at the end. Appended one by one to a single
     // string, each entry copied every entry before it, so the cost grew
@@ -152,6 +157,7 @@ Begin
         For I := 0 To Workspace.DM_ProjectCount - 1 Do
         Begin
             Project := Workspace.DM_Projects(I);
+            LeftOut := 0;
             If Project <> Nil Then
             Begin
                 For J := 0 To Project.DM_LogicalDocumentCount - 1 Do
@@ -162,8 +168,6 @@ Begin
                         FileName := Doc.DM_FileName;
                         If Wanted <> '' Then
                             If Pos('|' + LowerCase(ExtractFileExt(FileName)) + '|', Wanted) = 0 Then Continue;
-                        Kind := Doc.DM_DocumentKind;
-
                         // "loaded" means the document is actually resident in
                         // the editor server (SchServer/PCBServer/Client), not
                         // just listed as a project member. Project-scope
@@ -182,8 +186,14 @@ Begin
                         // workspace.
                         ServerDoc := Nil;
                         Try ServerDoc := Client.GetDocumentByPath(FullPath); Except ServerDoc := Nil; End;
+                        If (ServerDoc = Nil) And (OnlyLoaded <> '') Then
+                        Begin
+                            Inc(LeftOut);
+                            Continue;
+                        End;
                         LoadedStr := 'false';
                         If ServerDoc <> Nil Then LoadedStr := 'true';
+                        Kind := Doc.DM_DocumentKind;
 
                         // Unsaved state. app_context filters this list on
                         // "modified" to warn about pending edits, so a missing
@@ -198,6 +208,14 @@ Begin
                             + EdDocFields(FullPath, DocModified) + '}');
                         Sep := ',';
                     End;
+                End;
+                If (LeftOut > 0) And (OnlyLoaded = 'count') Then
+                Begin
+                    FullPath := '';
+                    Try FullPath := Project.DM_ProjectFullPath; Except FullPath := ''; End;
+                    Parts.Add(Sep + '{"not_listed":' + IntToStr(LeftOut)
+                        + ',"project_path":"' + EscapeJsonString(FullPath) + '"}');
+                    Sep := ',';
                 End;
             End;
         End;

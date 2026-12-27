@@ -1,4 +1,4 @@
-# Release verification: 2026.12.24.3
+# Release verification: 2026.12.27.2
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
@@ -6,16 +6,53 @@ same: each accepts identifiers the other rejects, and an undeclared one
 faults at runtime where `Try/Except` cannot catch it, halting the
 polling loop.
 
+## 2026.12.27.2 - the document list without unloaded members
+
+**NOT VERIFIED LIVE.** `App_GetOpenDocuments` takes `loaded`. Each member
+still costs its name, its path and one `Client.GetDocumentByPath`; one the
+editor has not loaded is then passed over. No member it did not use before
+except `Project.DM_ProjectFullPath`, used elsewhere. To check: call
+`app_list_documents` on a large workspace. The loaded documents come back
+with one last `not_listed` row, and the handler time in `activity.log` is
+below the 2.5 to 2.8 s that 895 documents took.
+
+## 2026.12.27.1 - the justification of a String is put to use
+
+**NOT VERIFIED LIVE.** `Lib_AddFootprintText` with `single_line` now also
+writes `AdvanceSnapping` True, `TTFInvertedTextJustify`, `SnapPointX` and
+`SnapPointY`, and reads the first and the last two back; the text rows read
+the same three as `justified`, `anchor_x`, `anchor_y`. The names are in
+Altium's own scripting symbol table and a published community script writes
+them on `.Designator` texts, but this bridge has not run them. To check, on
+a scratch copy of a library only:
+
+1. Read a `.Designator` centred by hand (Properties: center/center, 0, 0)
+   with `rows_read` (`pcblib`, `text`): `justified` true, `anchor_x` and
+   `anchor_y` 0. If `justified` is false there, the flag means something
+   else: stop.
+2. Delete it, `lib_add_footprint_text(".Designator", 0, 0, ...)`: no
+   `designator_problems`; then `lib_verify_item` passes the rule.
+3. Save the copy and read the file without Altium: in the text record byte
+   240 is 1 and the point at 244 and 248 is 0, 0, as in a text centred by
+   hand; the corner at 13 and 17 is -4.998, -0.333 mm at 1 mm high.
+
+`application.open_document` no longer marks the document it opens as edited
+(`CommandLeavesDocuments`).
+
 ## 2026.12.24.3 - where a centred String sits
 
-**NOT VERIFIED LIVE.** `Lib_AddFootprintText` with `single_line` writes the
+**VERIFIED LIVE on 2026-12-27**, AD 26.12.2, on a scratch copy, for the
+position only. A `.Designator` 1 mm high placed at 0, 0 read back and was
+stored at -4.998387, -0.333334 mm, where a text centred by hand is. Its
+justification read 5 and was not in use: the file held byte 240 = 0 and the
+corner as the second position, where a text centred by hand holds 1 and
+0, 0. Fixed in 2026.12.27.1.
+
+`Lib_AddFootprintText` with `single_line` writes the
 corner of a centred one-word stroke text so that its centre lands on x, y:
 half the frame's width less one stroke width to the left, a third of the
 text height down. It reads the corner back and, when Altium moved it, writes
-it once more. Only members it already used. The open question: whether
-Altium keeps Location 0, 0 in Properties for a text placed so. The check on
-the Python side works the Location out from the corner Altium answers with,
-so a text that ends up elsewhere is reported.
+it once more. Only members it already used.
 
 ## 2026.12.24.2 - server items are not saved locally
 
@@ -62,7 +99,8 @@ False and `MultilineTextAutoPosition` reads 5, so Altium does report a
 String's justification through that property. `XLocation` / `YLocation` read
 -4.998387, -0.333225 mm: the text's lower-left corner, not the Location in
 Properties. The check compared that corner with 0, 0 and failed a right
-text; it now works the Location out.
+text. `MultilineTextAutoPosition` alone does not say that Altium uses the
+justification (see 2026.12.27.1).
 
 The corner scales with the text height (4.998387 and 0.333225 mm per mm) for
 ".Designator" in the default stroke font. The same corner is stored in 33
@@ -450,7 +488,8 @@ works elsewhere cannot be an undeclared identifier:
 | 45, project options | `DM_SetAppendSheetNumberToLocalNets`, `DM_SetPinSwapBy_Netlabel`, `DM_SetPinSwapBy_Pin` | no, nowhere | low, ran live, read back and restored |
 | 45, pour switches | `DrawDeadCopper`, `DrawRemovedNecks`, `DrawRemovedIslands`, `ExpandOutline` on a pour | no, nowhere | low, ran live and restored |
 | 45, pour switches | `AutoGenerateName` on a pour | yes, `PCBSetPoly` clears it when a polygon Name is written (#150) | low, ran live and restored; `AutoGenerateName` renames the pour |
-| 45, inverted text | `TTFInvertedTextJustify`, `TTFOffsetFromInvertedRect` on board text | no, nowhere | low, ran live, read back and restored |
+| 45, inverted text | `TTFOffsetFromInvertedRect` on board text | no, nowhere | low, ran live, read back and restored |
+| 45, inverted text | `TTFInvertedTextJustify` on board text | yes, `Lib_AddFootprintText` (a justified String) | low, ran live, read back and restored |
 | 45, inverted margin | `InvertedTTTextBorder` on board text | yes, `PCB_PlaceText` (the margin on create) | low, ran live, read back and restored |
 | 45, text inversion | `Inverted`, `UseInvertedRectangle` on board text | yes, `Lib_ConvertDesignatorsToStroke` | low, ran live, read back and restored |
 | 45, parameters and ports | `ReadOnlyState`, `ParamType`, synchronize switches; port `AutoSize`, `OverrideDisplayString`, `HarnessColor` | no, nowhere | low, ran live, read back and restored |
@@ -739,7 +778,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.24.3`, `version_match` =
+Expect `altium_script_version` = `2026.12.27.2`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.7.dev0`.
 
 Those are two different versions and they fail differently.

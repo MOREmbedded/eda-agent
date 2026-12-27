@@ -98,7 +98,8 @@ async def _focus(bridge, path: str) -> dict:
     if _failed(reply) and "not loaded" in str(reply.get("error", "")).lower():
         # Open under another spelling (a second drive letter mapped to the
         # same share): focus that copy rather than open a second one.
-        listed = await _send(bridge, "application.get_open_documents", {})
+        listed = await _send(bridge, "application.get_open_documents",
+                             {"loaded": "true"})
         docs = listed.get("reply", listed.get("documents", [])) \
             if isinstance(listed, dict) else listed
         for doc in docs if isinstance(docs, list) else []:
