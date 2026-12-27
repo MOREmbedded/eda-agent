@@ -439,7 +439,8 @@ def register(app: Flask) -> None:
         now = time.time()
         if now - _DOCS["at"] > 5 or request.args.get("fresh") == "1":
             try:
-                reply = c.send("application.get_open_documents", {}, 15.0, urgent=True)
+                reply = c.send("application.get_open_documents",
+                               {"extensions": "|.pcbdoc|"}, 15.0, urgent=True)
             except Exception as e:                        # noqa: BLE001
                 return jsonify({"ok": False, "reason": f"Altium did not answer: {e}"})
             rows = reply if isinstance(reply, list) else (reply or {}).get("documents") or []

@@ -282,7 +282,8 @@ def _check_command_canary() -> Check:
     try:
         from eda_agent.bridge import get_bridge
         bridge = get_bridge()
-        bridge.send_command("application.get_open_documents", {}, timeout=15.0)
+        bridge.send_command("application.get_open_documents", {"loaded": "true"},
+                            timeout=15.0)
     except Exception as exc:
         return Check(
             name="command canary",

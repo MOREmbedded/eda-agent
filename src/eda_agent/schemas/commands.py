@@ -33,6 +33,9 @@ class EmptyParams(BaseModel):
 class OpenDocumentsParams(BaseModel):
     #: ``|.pcblib|.schlib|``: only documents with one of these extensions.
     extensions: str = ""
+    #: ``true``: only documents the editor holds; ``count`` also adds a row
+    #: per project with the number of members left out.
+    loaded: str = ""
 
 
 class PingResponse(BaseModel):
