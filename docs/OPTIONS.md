@@ -29,6 +29,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 |---|---|---|
 | `EDA_AGENT_WORKSPACE` | `%USERPROFILE%\EDA Agent\workspace` | The folder Python and the Altium script exchange request and response files through. Must agree on both sides; `eda-agent health` checks it. |
 | `EDA_AGENT_POINTER_FILE` | `C:\ProgramData\eda-agent\workspace-path.txt` | Where Python writes the resolved workspace path for the Altium script to read (DelphiScript cannot read environment variables). Mainly for tests. |
+| `EDA_AGENT_EDIT_BACKUP_DIR` | the `dir` of `~/.eda-agent/edit_backup.json`, else `<workspace>/edit_backups` | Folder for the copies of unsaved library edits (`eda-agent edit-backup`). Overrides the settings file. |
 | `EDA_AGENT_ALTIUM_SCRIPT_PROJECT` | off | Full path of the installed `Altium_API.PrjScr`. When set, the first design command starts the polling loop in the open Altium if it is not running. |
 | `EDA_AGENT_ALTIUM_PROCESS` | `X2.exe`, then `DXP.exe` | The Altium process name `doctor` and the bridge look for, if yours differs. |
 | `EDA_AGENT_ALTIUM_DIR` | found from the registry | Altium's install folder, used to read its translated menu and dialog captions. Set it to aim at a second Altium version. |
@@ -901,6 +902,26 @@ List skills, query their structured rules, validate and render them
 | `--tag` | `TAG` | Only rules with this tag. |
 | `--backend` | `altium`, `kicad`, `easyeda`, `both` | Only rules for this backend. |
 | `--text` | `TEXT` | Substring search in rules. |
+| `--json` | switch | Print as JSON. |
+
+### Backups
+
+#### `eda-agent edit-backup`
+
+Keep copies of unsaved library edits (Altium Auto Save and edit cache) outside Altium
+
+| Argument | Takes | What it does |
+|---|---|---|
+| `action` | `status`, `run`, `watch`, `list`, `restore`, `config` | status: settings, folders, last pass; run: one pass; watch: a pass every interval until stopped; list: the copies (MATCH filters); restore: copy BACKUP out to a folder of its own; config: change settings. |
+| `target` | `TARGET` | list: text to match (item, name, file); restore: the backup file. |
+| `--dir` | `EB_DIR` | config: the backup folder ('' clears it). |
+| `--enable` | switch | config: start the watcher with every eda-agent server. |
+| `--disable` | switch | config: do not start it. |
+| `--interval` | `EB_INTERVAL` | config: minutes between passes. |
+| `--keep` | `EB_KEEP` | config: copies kept per file (beyond --keep-days). |
+| `--keep-days` | `EB_KEEP_DAYS` | config: days a copy is kept at least. |
+| `--add-autosave-dir` | `EB_ADD_DIRS` | config: another Auto Save folder to watch. |
+| `--to` | `EB_TO` | restore: destination folder. |
 | `--json` | switch | Print as JSON. |
 
 ### Altium 365

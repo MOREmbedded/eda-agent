@@ -13,6 +13,9 @@ Each rule has a stable id. Query them with `eda-agent skills rules --category <c
 
 - **MUST** `a365.user-releases` (a365-item; backend: Altium): Never Save to Server or release an item unless the user says so; the user checks, then releases with a comment.
 
+- **SHOULD** `a365.crash-copies` (a365-item; backend: Altium): To guard unsaved edits on server items, rely on Altium's Auto Save and `eda-agent edit-backup` (copies kept outside Altium), never on a local save. After a crash, `eda-agent edit-backup list ITEM` finds the copies and `restore` copies one out to open beside the item; never write into Altium's edit cache.
+  Why: Unsaved edits exist only in Altium's memory; Auto Save writes a copy without clearing the modified flag, and the edit cache holds only the copy from the open.
+
 - **SHOULD** `a365.options-before-drawing` (a365-item; backend: Altium): A365 opens every item with its own defaults; set document options (units, grids, visibility) before drawing.
 
 ## components-search
