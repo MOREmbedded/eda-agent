@@ -8,36 +8,31 @@ polling loop.
 
 ## 2026.12.27.2 - the document list without unloaded members
 
-**NOT VERIFIED LIVE.** `App_GetOpenDocuments` takes `loaded`. Each member
-still costs its name, its path and one `Client.GetDocumentByPath`; one the
-editor has not loaded is then passed over. No member it did not use before
-except `Project.DM_ProjectFullPath`, used elsewhere. To check: call
-`app_list_documents` on a large workspace. The loaded documents come back
-with one last `not_listed` row, and the handler time in `activity.log` is
-below the 2.5 to 2.8 s that 895 documents took.
+**VERIFIED LIVE on 2026-12-27**, AD 26.12.2. `App_GetOpenDocuments` takes
+`loaded`; a member the editor has not loaded is passed over after its name,
+its path and one `Client.GetDocumentByPath`. On a workspace of 895
+documents `app_list_documents` without a filter answered the 45 loaded ones
+and one `not_listed` row (850 members, 52 folders) in 0.50 s and 16 KB. The
+script before it took 2.5 to 2.8 s and 202 KB.
 
 ## 2026.12.27.1 - the justification of a String is put to use
 
-**NOT VERIFIED LIVE.** `Lib_AddFootprintText` with `single_line` now also
-writes `AdvanceSnapping` True, `TTFInvertedTextJustify`, `SnapPointX` and
-`SnapPointY`, and reads the first and the last two back; the text rows read
-the same three as `justified`, `anchor_x`, `anchor_y`. The names are in
-Altium's own scripting symbol table and a published community script writes
-them on `.Designator` texts, but this bridge has not run them. To check, on
-a scratch copy of a library only:
+**VERIFIED LIVE on 2026-12-27**, AD 26.12.2, script `2026.12.27.2`, on a
+scratch copy of a library. `Lib_AddFootprintText` with `single_line` now
+also writes `AdvanceSnapping` True, `TTFInvertedTextJustify`, `SnapPointX`
+and `SnapPointY`, and reads the first and the last two back; the text rows
+read the same three as `justified`, `anchor_x`, `anchor_y`.
 
-1. Read a `.Designator` centred by hand (Properties: center/center, 0, 0)
-   with `rows_read` (`pcblib`, `text`): `justified` true, `anchor_x` and
-   `anchor_y` 0. If `justified` is false there, the flag means something
-   else: stop.
-2. Delete it, `lib_add_footprint_text(".Designator", 0, 0, ...)`: no
-   `designator_problems`; then `lib_verify_item` passes the rule.
-3. Save the copy and read the file without Altium: in the text record byte
-   240 is 1 and the point at 244 and 248 is 0, 0, as in a text centred by
-   hand; the corner at 13 and 17 is -4.998, -0.333 mm at 1 mm high.
+A `.Designator` centred by hand and one placed at 0, 0 by the bridge, both
+1 mm high with a 0.13 mm stroke, read the same: `justified` true, anchor
+0, 0, corner -4.998387, -0.333225 mm. The saved file holds the same for
+both: byte 240 of the text record is 1 and the point at 244 and 248 is
+0, 0. `lib_verify_item` passed the rule. Not tried live: a rotated or
+mirrored text, a TrueType font, and a justification other than centre.
 
 `application.open_document` no longer marks the document it opens as edited
-(`CommandLeavesDocuments`).
+(`CommandLeavesDocuments`). `lib_open_library` still marks a footprint
+library, because it writes the grids; Altium then reads it modified too.
 
 ## 2026.12.24.3 - where a centred String sits
 
