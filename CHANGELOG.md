@@ -67,6 +67,9 @@ maturity classification for every tool.
   Altium's own Save commands are refused through the bridge while one holds
   edits. The idle stop never saved anything. Script 2026.12.24.2.
   UNVERIFIED live.
+- **Signal-integrity checks solve each trace cross-section once.** The
+  conductor-loss solve was repeated for every net and every run of the same
+  width on the same layer, seconds each time. The numbers do not change.
 - `app_list_documents` without a filter answers the loaded and unsaved
   documents of a workspace of more than 60, and counts the rest by folder
   in a last row; it was 40,000 tokens a call on a large workspace.
