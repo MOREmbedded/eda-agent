@@ -391,3 +391,70 @@ def test_the_baseline_tool_keeps_the_pins(monkeypatch, tmp_path):
     assert out["ok"] and out["saved"] and out["key"] == "SYM-000132-2"
     kept = lp.load_baseline(tmp_path, "symbol", "SYM-000132-2")
     assert [p["designator"] for p in kept["pins"]] == ["1", "2"]
+
+
+def test_an_item_the_scanned_library_lacks_is_found_on_the_server(tmp_path, monkeypatch):
+    (tmp_path / "symbols.json").write_text("[]", "utf-8")
+    pages = {None: ([{"id": "x", "name": "SYM-000100-1"}], "c1"),
+             "c1": ([{"id": "y", "name": "SYM-000228-1"}, {"id": "z", "name": "SYM-000228-3"}],
+                    None)}
+    asked = []
+
+    class Session:
+        def read(self, query, variables=None, remember=True):
+            if "desSymbolById" in query:
+                asked.append(variables["id"])
+                return {"desSymbolById": {"name": "SYM-000228-3", "dataDownloadUrl": ""}}
+            nodes, after = pages[variables["after"]]
+            return {"desLibrary": {"symbols": {
+                "nodes": nodes, "pageInfo": {"hasNextPage": after is not None,
+                                             "endCursor": after}}}}
+
+    got = lp.fetch_server_symbol(Session(), tmp_path, "SYM-000228",
+                                 workspace_url="https://ws.example/")
+    assert asked == ["z"]                      # the newest revision, found live
+    assert "no download" in got["why"]
+    none = lp.fetch_server_symbol(Session(), tmp_path, "SYM-000999",
+                                  workspace_url="https://ws.example/")
+    assert "nor among the workspace's symbols" in none["why"]
+
+
+def _qpa_like(orient):
+    """A 17-pin PA symbol drawn like a real one: six pins out of the left
+    edge, one out of the right, ten GND/EPAD pins 200 mil apart out of the
+    bottom, and the body outline. ``orient`` maps left/right/down to the
+    form the pins come in."""
+    pins = [_pin(d, 300, y, orientation=orient["left"])
+            for d, y in (("16", 0), ("14", -100), ("12", -200), ("5", -300), ("6", -400),
+                         ("2", -800))]
+    pins.append(_pin("9", 2700, -800, orientation=orient["right"]))
+    pins += [_pin(d, x, -1300, orientation=orient["down"], name="GND")
+             for d, x in zip(("1", "3", "4", "7", "8", "10", "11", "13", "15", "17"),
+                             range(600, 2600, 200))]
+    body = [{"part": 1, "x1": 300, "y1": -1300, "x2": 2700, "y2": 100}]
+    return pins, body
+
+
+def test_pins_read_in_degrees_are_not_seen_as_overlapping():
+    """Live 2026-12-27: the bridge's pin rows give 0/90/180/270; read as the
+    0-3 enum, left pins turned into the body and bottom pins sideways (15
+    false hits on a clean symbol)."""
+    for orient in ({"left": 180, "right": 0, "down": 270}, {"left": 2, "right": 0, "down": 3}):
+        pins, body = _qpa_like(orient)
+        res = _run(lv.check_symbol_overlaps, "symbol.no-overlaps", _sym(pins, rects=body))
+        assert res["status"] == "pass", (orient, res)
+    assert [lv.pin_orientation(v) for v in (0, 90, 180, 270, 1, 2, 3, "270", None)] == \
+        [0, 1, 2, 3, 1, 2, 3, 3, None]
+
+
+def test_degrees_now_match_the_enum_of_the_server_file():
+    now, _ = _qpa_like({"left": 180, "right": 0, "down": 270})
+    server, _ = _qpa_like({"left": 2, "right": 0, "down": 3})
+    snap = {"pins": now, "server": {"pins": server, "source": "server"},
+            "usage": {"state": "used", "projects": ["p"]}}
+    res = _run(lv.check_used_pins_unchanged, "symbol.used-pins-unchanged", snap)
+    assert res["status"] == "pass", res
+    turned = [dict(now[0], orientation=0)] + now[1:]
+    snap["pins"] = turned
+    assert _run(lv.check_used_pins_unchanged, "symbol.used-pins-unchanged",
+                snap)["status"] == "fail"

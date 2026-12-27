@@ -103,6 +103,14 @@ maturity classification for every tool.
 
 ### Fixed
 
+- **`lib_presave_check` fixes from its first live run.** Pin
+  orientation from the bridge's pin rows (degrees) is now read as such:
+  read as Altium's 0-3 enum, a clean 17-pin symbol showed 15 false
+  overlaps, and every turned pin of a used symbol would have counted as
+  moved against the server copy. An item the scanned library does not
+  list yet is looked up on the server, so its released revision is still
+  compared. The where-used refresh gets 540 s and says that a second call
+  continues where it stopped.
 - **The LTspice deck built from a schematic could simulate another circuit
   without a warning.** `1M` on a resistor became one milliohm, `1F` one
   femtofarad; `USB_D+` and `USB_D-`, or `+5V` and `-5V`, became one node;
