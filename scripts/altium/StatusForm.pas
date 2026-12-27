@@ -2149,6 +2149,52 @@ Begin
     End;
 End;
 
+{ ServerItemRefusal - Altium's own save commands write every open document, }
+{ or the one in front, and can raise the save prompt for all of them. With   }
+{ an edited item from the server open they are refused; the bridge's own     }
+{ saves leave such an item alone (ServerItemHeld).                           }
+Function ServerItemRefusal(Command : String; Params : String; RequestId : String) : String;
+Var
+    Named, Items : String;
+Begin
+    Result := '';
+    Named := '';
+    If Command = 'project.save_all' Then Named := 'Save All';
+    If Command = 'application.execute_menu' Then
+        Named := ExtractJsonValue(Params, 'menu_path');
+    If (Command = 'application.run_process') Or (Command = 'generic.run_process') Then
+        Named := ExtractJsonValue(Params, 'process_name') + ExtractJsonValue(Params, 'process');
+    If Pos('SAVE', UpperCase(Named)) = 0 Then Exit;
+    Items := EditedServerItems(0);
+    If Items = '' Then Exit;
+    Result := BuildErrorResponse(RequestId, 'SERVER_ITEM',
+        Named + ' was not run: items opened from the server hold unsaved edits ('
+        + StringReplace(Items, '|', ', ', MkSet(rfReplaceAll)) + '), and a local '
+        + 'save of one can lose them. The user saves those with File > Save to '
+        + 'Server. To save another document, use app_save_document.');
+End;
+
+{ ServerItemNote - names the edited server items this command did not write. }
+Function ServerItemNote(Response : String) : String;
+Var
+    Marker, Added : String;
+    P : Integer;
+Begin
+    Result := Response;
+    If ServerItemFiles = '' Then Exit;
+    Marker := '"success":true,"data":' + Chr(123);
+    P := Pos(Marker, Response);
+    If P = 0 Then Exit;
+    P := P + Length(Marker);
+    Added := '"server_items_not_saved":' + PipePathsToJsonArray(ServerItemFiles)
+        + ',"server_items_note":"These items were opened from the server and '
+        + 'hold unsaved edits. They were not saved locally, which would make '
+        + 'Altium drop the edits on close: the user saves each with File > '
+        + 'Save to Server."';
+    If Copy(Response, P, 1) <> Chr(125) Then Added := Added + ',';
+    Result := Copy(Response, 1, P - 1) + Added + Copy(Response, P, Length(Response));
+End;
+
 { SavingNote - a command that edited a document while saving was off says  }
 { what it did not write: the edit is in Altium and nowhere on disk. Only a }
 { success whose data is an object is touched, as in BoardFallbackNote.      }
@@ -2239,6 +2285,7 @@ Begin
     HeldFiles := '';
     ReadOnlyFiles := '';
     ReadOnlyUnsaved := 0;
+    ServerItemFiles := '';
 End;
 
 Procedure ResetRequestState(Dummy : Integer);
@@ -2283,6 +2330,8 @@ Begin
     NoteOpenProjects(0);
     Result := SavingRefusal(Command, Params, RequestId);
     If Result <> '' Then Exit;
+    Result := ServerItemRefusal(Command, Params, RequestId);
+    If Result <> '' Then Exit;
     Case Category Of
         'application': Result := HandleApplicationCommand(Action, Params, RequestId);
         'project':     Result := HandleProjectCommand(Action, Params, RequestId);
@@ -2303,6 +2352,7 @@ Begin
     Result := BoardFallbackNote(Result);
     Result := SavingNote(Result);
     Result := ReadOnlyNote(Result);
+    Result := ServerItemNote(Result);
 End;
 
 {..............................................................................}

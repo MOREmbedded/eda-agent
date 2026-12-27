@@ -618,6 +618,8 @@ Begin
         ServerDoc := Client.GetDocumentByPath(LibPath);
         If ServerDoc <> Nil Then
         Begin
+            { An item opened from the server is neither saved nor reopened here. }
+            If ServerItemHeld(ServerDoc, LibPath, ServerDoc.Modified Or DocWasEdited(LibPath)) Then Exit;
             If ReadOnlyHeld(LibPath, ServerDoc.Modified Or DocWasEdited(LibPath)) Then
             Begin
                 { Edits that cannot be written would be dropped by the reopen. }

@@ -22,7 +22,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.24.1';
+    SCRIPT_VERSION = '2026.12.24.2';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -200,6 +200,10 @@ Var
     { unsaved edits. See ReadOnlyHeld.                                     }
     ReadOnlyFiles : String;
     ReadOnlyUnsaved : Integer;
+    { File names, joined with '|', of the edited items opened from an      }
+    { Altium 365 server that this command did not write. See               }
+    { ServerItemHeld.                                                      }
+    ServerItemFiles : String;
     { The Config tab's choices, kept in PREFS_FILE. ValueFormat is how a  }
     { component value is written back: 'none' (left as it is), 'rkm'    }
     { (4K7, 2u2) or 'si' (4.7k, 2.2u). ValueUnit is 'with' to add the     }
@@ -2042,6 +2046,45 @@ Begin
     End;
 End;
 
+{ Whether Path is Altium's edit copy of an item opened from the server.     }
+Function IsServerItemPath(Path : String) : Boolean;
+Var
+    Upper : String;
+Begin
+    Upper := UpperCase(Path);
+    Result := (Pos('\VAULTEDITCACHE\', Upper) > 0)
+        Or (Pos('/VAULTEDITCACHE/', Upper) > 0);
+End;
+
+{ ServerItemHeld - True when the document is an item opened from the server }
+{ for editing, in which case the caller must not save it. A plain save      }
+{ writes the edit copy and clears Modified, so Altium later closes the tab  }
+{ without its Save to Server prompt and deletes the copy: the edits are     }
+{ gone (seen 2026-12-07 on AD 26). The user saves such an item to the       }
+{ server. Unsaved says it holds edits, and the reply then names it. A free  }
+{ document can report its bare name, so the server document's own file      }
+{ name is asked as well.                                                    }
+Function ServerItemHeld(ServerDoc : IServerDocument; Path : String; Unsaved : Boolean) : Boolean;
+Var
+    Full, Name : String;
+Begin
+    Result := False;
+    Full := Path;
+    If Not IsServerItemPath(Full) Then
+    Begin
+        If ServerDoc = Nil Then Exit;
+        Full := '';
+        Try Full := ServerDoc.FileName; Except Full := ''; End;
+        If Not IsServerItemPath(Full) Then Exit;
+    End;
+    Result := True;
+    If Not Unsaved Then Exit;
+    Name := ExtractFileName(Full);
+    If Pos('|' + UpperCase(Name) + '|', '|' + UpperCase(ServerItemFiles) + '|') > 0 Then Exit;
+    If ServerItemFiles <> '' Then ServerItemFiles := ServerItemFiles + '|';
+    ServerItemFiles := ServerItemFiles + Name;
+End;
+
 { Save every modified IServerDocument the workspace knows about, both     }
 { project-attached docs and free-floating docs (libraries opened           }
 { standalone, scratch docs). Free docs live inside the synthetic           }
@@ -2091,6 +2134,9 @@ Begin
                 Exit;
             End;
         End;
+
+        { An item opened from the server is the user's to save there. }
+        If ServerItemHeld(ServerDoc, Path, ServerDoc.Modified Or DocWasEdited(Path)) Then Exit;
 
         { Saving switched off: nothing is written, and only a document with }
         { something to write is reported as held back.                      }
@@ -2632,6 +2678,52 @@ Begin
         If Resolved <> '' Then P := Resolved;
     End;
     Result := P;
+End;
+
+{ The open items of one project that came from the server and hold edits,  }
+{ added to Found as file names joined with '|'.                             }
+Function EditedServerItemsIn(Project : IProject; Found : String) : String;
+Var
+    J : Integer;
+    Doc : IDocument;
+    ServerDoc : IServerDocument;
+    Path : String;
+Begin
+    Result := Found;
+    If Project = Nil Then Exit;
+    For J := 0 To Project.DM_LogicalDocumentCount - 1 Do
+    Begin
+        Doc := Nil;
+        Try Doc := Project.DM_LogicalDocuments(J); Except Doc := Nil; End;
+        If Doc = Nil Then Continue;
+        Path := DocFullPath(Doc);
+        If Not IsServerItemPath(Path) Then Continue;
+        ServerDoc := Nil;
+        Try ServerDoc := Client.GetDocumentByPath(Path); Except ServerDoc := Nil; End;
+        If ServerDoc = Nil Then Continue;
+        If ServerDoc.Modified Or DocWasEdited(Path) Then
+        Begin
+            If Result <> '' Then Result := Result + '|';
+            Result := Result + ExtractFileName(Path);
+        End;
+    End;
+End;
+
+{ Every open server item that holds edits. Altium's own save commands act  }
+{ on all or on whatever is in front, so they are refused while there is one.}
+Function EditedServerItems(Dummy : Integer) : String;
+Var
+    Workspace : IWorkspace;
+    I : Integer;
+Begin
+    Result := '';
+    Workspace := GetWorkspace;
+    If Workspace = Nil Then Exit;
+    For I := 0 To Workspace.DM_ProjectCount - 1 Do
+        Result := EditedServerItemsIn(Workspace.DM_Projects(I), Result);
+    Try
+        Result := EditedServerItemsIn(Workspace.DM_FreeDocumentsProject, Result);
+    Except End;
 End;
 
 {..............................................................................}
@@ -9164,6 +9256,14 @@ Begin
     End;
     If SaveBeforeClose Then
     Begin
+        If ServerItemHeld(ServerDoc, FilePath, True) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'SERVER_ITEM',
+                FilePath + ' was opened from the server, so it was not saved '
+                + 'locally and was not reloaded: that can lose its edits. The '
+                + 'user saves it with File > Save to Server.');
+            Exit;
+        End;
         { Saving switched off in the dashboard: skipping the save and then
           reopening from disk would throw the unsaved changes away, so the
           reload is refused instead, which leaves them where they are. }
@@ -10120,7 +10220,7 @@ Function App_SaveDocument(Params : String; RequestId : String) : String;
 Var
     FilePath, Reason : String;
     ServerDoc : IServerDocument;
-    WasModified, Saved, Locked : Boolean;
+    WasModified, Saved, Locked, OnServer : Boolean;
     AgeBefore, AgeAfter : Integer;
 Begin
     FilePath := ExtractJsonValue(Params, 'file_path');
@@ -10145,10 +10245,12 @@ Begin
     { Edits made through the API leave Modified False; the bridge's own   }
     { record of them counts too, as it does when a document is closed.    }
     If DocWasEdited(FilePath) Then WasModified := True;
-    Locked := ReadOnlyHeld(FilePath, WasModified);
+    OnServer := ServerItemHeld(ServerDoc, FilePath, WasModified);
+    Locked := False;
+    If Not OnServer Then Locked := ReadOnlyHeld(FilePath, WasModified);
     AgeBefore := -1;
     Try If FileExists(FilePath) Then AgeBefore := FileAge(FilePath); Except End;
-    If Not Locked Then
+    If (Not Locked) And (Not OnServer) Then
     Begin
         Try ServerDoc.SetModified(True); Except { the file age below decides } End;
         Try ServerDoc.DoFileSave(''); Except { the file age below decides } End;
@@ -10161,7 +10263,12 @@ Begin
     If Saved Then EdForget(FilePath, 'S');
 
     Reason := '';
-    If Locked Then
+    If OnServer Then
+        Reason := 'This item was opened from the server, so no local save was '
+            + 'tried: it would clear the modified flag, and Altium would then '
+            + 'close the tab without its Save to Server prompt and drop the '
+            + 'edits. The user saves it with File > Save to Server.'
+    Else If Locked Then
         Reason := 'The file is marked read-only on disk, so no save was tried. '
             + 'Check it out or clear its read-only attribute, then save again.'
     Else If Not Saved Then
@@ -10185,6 +10292,8 @@ End;
 { Stop the polling loop. Documents a tool edited, or that the editor marks  }
 { modified, are saved first; a clean document is not touched, so detaching  }
 { never rewrites a file nobody changed. app_save_all keeps its full flush.  }
+{ An item opened from the server is not written: it stays open and modified, }
+{ for the user to save there (ServerItemHeld).                              }
 Function App_StopServer(RequestId : String) : String;
 Begin
     SaveScope := 'edited';
@@ -10272,6 +10381,13 @@ Begin
                 + ',"still_dirty":' + IntToStr(StillDirty) + Skipped
                 + ',"reason":"the edited documents are read-only on disk, so '
                 + 'nothing was written: see read_only_not_saved."}')
+        Else If (SaveAttempts = 0) And (ServerItemFiles <> '') Then
+            Result := BuildSuccessResponse(RequestId,
+                '{"saved":false,"documents_seen":' + IntToStr(Seen)
+                + ',"documents_attempted":0,"documents_written":0'
+                + ',"still_dirty":' + IntToStr(StillDirty) + Skipped
+                + ',"reason":"the edited documents were opened from the server, '
+                + 'so nothing was written: see server_items_not_saved."}')
         Else If SaveAttempts = 0 Then
             Result := BuildSuccessResponse(RequestId,
                 '{"saved":true,"documents_seen":' + IntToStr(Seen)
@@ -10295,7 +10411,7 @@ Begin
                 + 'Unwind the active command and retry, or use proj_save."}')
         Else
             Result := BuildSuccessResponse(RequestId,
-                '{"saved":' + BoolToJsonStr(ReadOnlyUnsaved = 0)
+                '{"saved":' + BoolToJsonStr((ReadOnlyUnsaved = 0) And (ServerItemFiles = ''))
                 + ',"documents_seen":' + IntToStr(Seen)
                 + ',"documents_attempted":' + IntToStr(SaveAttempts)
                 + ',"documents_written":' + IntToStr(Written)
@@ -11685,6 +11801,20 @@ Begin
                         + 'could not be saved and nothing was closed. Make '
                         + 'them writable and close again, or pass save=false '
                         + 'to discard the edits."}');
+                    Exit;
+                End;
+                If ServerItemFiles <> '' Then
+                Begin
+                    Result := BuildSuccessResponse(RequestId,
+                        '{"success":false,"closed":false,"project_path":"'
+                        + EscapeJsonString(ProjectPath) + '"'
+                        + ',"saved":false,"discarded":[],"attempts":0'
+                        + ',"closed_instead":[]'
+                        + ',"reason":"Documents with unsaved edits were '
+                        + 'opened from the server (server_items_not_saved), '
+                        + 'so they were not saved locally and nothing was '
+                        + 'closed. The user saves them with File > Save to '
+                        + 'Server first."}');
                     Exit;
                 End;
                 Unwritten := UnwrittenProjectMembers(Project);
@@ -22310,6 +22440,8 @@ Begin
         ServerDoc := Client.GetDocumentByPath(LibPath);
         If ServerDoc <> Nil Then
         Begin
+            { An item opened from the server is neither saved nor reopened here. }
+            If ServerItemHeld(ServerDoc, LibPath, ServerDoc.Modified Or DocWasEdited(LibPath)) Then Exit;
             If ReadOnlyHeld(LibPath, ServerDoc.Modified Or DocWasEdited(LibPath)) Then
             Begin
                 { Edits that cannot be written would be dropped by the reopen. }
@@ -133684,6 +133816,52 @@ Begin
     End;
 End;
 
+{ ServerItemRefusal - Altium's own save commands write every open document, }
+{ or the one in front, and can raise the save prompt for all of them. With   }
+{ an edited item from the server open they are refused; the bridge's own     }
+{ saves leave such an item alone (ServerItemHeld).                           }
+Function ServerItemRefusal(Command : String; Params : String; RequestId : String) : String;
+Var
+    Named, Items : String;
+Begin
+    Result := '';
+    Named := '';
+    If Command = 'project.save_all' Then Named := 'Save All';
+    If Command = 'application.execute_menu' Then
+        Named := ExtractJsonValue(Params, 'menu_path');
+    If (Command = 'application.run_process') Or (Command = 'generic.run_process') Then
+        Named := ExtractJsonValue(Params, 'process_name') + ExtractJsonValue(Params, 'process');
+    If Pos('SAVE', UpperCase(Named)) = 0 Then Exit;
+    Items := EditedServerItems(0);
+    If Items = '' Then Exit;
+    Result := BuildErrorResponse(RequestId, 'SERVER_ITEM',
+        Named + ' was not run: items opened from the server hold unsaved edits ('
+        + StringReplace(Items, '|', ', ', MkSet(rfReplaceAll)) + '), and a local '
+        + 'save of one can lose them. The user saves those with File > Save to '
+        + 'Server. To save another document, use app_save_document.');
+End;
+
+{ ServerItemNote - names the edited server items this command did not write. }
+Function ServerItemNote(Response : String) : String;
+Var
+    Marker, Added : String;
+    P : Integer;
+Begin
+    Result := Response;
+    If ServerItemFiles = '' Then Exit;
+    Marker := '"success":true,"data":' + Chr(123);
+    P := Pos(Marker, Response);
+    If P = 0 Then Exit;
+    P := P + Length(Marker);
+    Added := '"server_items_not_saved":' + PipePathsToJsonArray(ServerItemFiles)
+        + ',"server_items_note":"These items were opened from the server and '
+        + 'hold unsaved edits. They were not saved locally, which would make '
+        + 'Altium drop the edits on close: the user saves each with File > '
+        + 'Save to Server."';
+    If Copy(Response, P, 1) <> Chr(125) Then Added := Added + ',';
+    Result := Copy(Response, 1, P - 1) + Added + Copy(Response, P, Length(Response));
+End;
+
 { SavingNote - a command that edited a document while saving was off says  }
 { what it did not write: the edit is in Altium and nowhere on disk. Only a }
 { success whose data is an object is touched, as in BoardFallbackNote.      }
@@ -133774,6 +133952,7 @@ Begin
     HeldFiles := '';
     ReadOnlyFiles := '';
     ReadOnlyUnsaved := 0;
+    ServerItemFiles := '';
 End;
 
 Procedure ResetRequestState(Dummy : Integer);
@@ -133818,6 +133997,8 @@ Begin
     NoteOpenProjects(0);
     Result := SavingRefusal(Command, Params, RequestId);
     If Result <> '' Then Exit;
+    Result := ServerItemRefusal(Command, Params, RequestId);
+    If Result <> '' Then Exit;
     Case Category Of
         'application': Result := HandleApplicationCommand(Action, Params, RequestId);
         'project':     Result := HandleProjectCommand(Action, Params, RequestId);
@@ -133838,6 +134019,7 @@ Begin
     Result := BoardFallbackNote(Result);
     Result := SavingNote(Result);
     Result := ReadOnlyNote(Result);
+    Result := ServerItemNote(Result);
 End;
 
 {..............................................................................}
