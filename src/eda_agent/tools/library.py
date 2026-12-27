@@ -2806,9 +2806,9 @@ def _designator_plan(layer: str, x: float, y: float, units: str, justification: 
 def _designator_readback(reply: dict, plan: dict, style: dict) -> list[str]:
     """What Altium kept that breaks the .Designator rule (empty when right).
     ``style`` is the text as it was sent (height in mm, rotation, text_kind,
-    mirrored): Altium answers with the text's corner, and the Location
-    follows from both."""
-    from ..library_verify import designator_location, justification_name
+    mirrored); Altium answers with its corner, its anchor and whether the
+    justification is in use."""
+    from ..library_verify import designator_faults, designator_location, justification_name
     if reply.get("success") is False or reply.get("error"):
         return []
     problems = []
@@ -2821,9 +2821,13 @@ def _designator_readback(reply: dict, plan: dict, style: dict) -> list[str]:
     elif int(just) != 5:
         problems.append(f"justification is {justification_name(just)}, must be center")
     tol = plan["tol_mm"]
-    where, why_not = designator_location({**style, "x": reply.get("x_read_mm"),
-                                          "y": reply.get("y_read_mm"), "justification": just,
-                                          "multiline": reply.get("multiline")})
+    row = {**style, "x": reply.get("x_read_mm"), "y": reply.get("y_read_mm"),
+           "justification": just, "multiline": reply.get("multiline"),
+           "justified": reply.get("justified"), "anchor_x": reply.get("anchor_x_read_mm"),
+           "anchor_y": reply.get("anchor_y_read_mm")}
+    wrong, _not_read = designator_faults(row)
+    problems += wrong
+    where, why_not = designator_location(row)
     if where is None:
         problems.append(f"Location not known: {why_not}; check it in Properties")
         return problems
@@ -5463,7 +5467,8 @@ def register_library_tools(mcp):
                 ``.Designator`` whose Location reads 0, 0). The reply's
                 ``multiline`` says what Altium kept; ``x_read_mm`` and
                 ``y_read_mm`` are the text's lower-left corner, also for
-                a centred text.
+                a centred text; ``anchor_x_read_mm``, ``anchor_y_read_mm``
+                its Location, valid when ``justified`` is true.
             mirror: Mirror the text; set it for a BOTTOM layer.
             library_path: .PcbLib to focus first; default the active one.
             component_name: Footprint to switch to first; default the
@@ -5481,8 +5486,9 @@ def register_library_tools(mcp):
 
         Returns:
             ``success``, ``footprint``, ``text``, ``layer``, ``x``, ``y``,
-            ``multiline``, ``justification_read``, ``x_read_mm``,
-            ``y_read_mm``.
+            ``multiline``, ``justification_read``, ``justified``,
+            ``x_read_mm``, ``y_read_mm``, ``anchor_x_read_mm``,
+            ``anchor_y_read_mm``.
         """
         if not text:
             return {"ok": False,

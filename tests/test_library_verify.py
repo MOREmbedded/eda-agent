@@ -35,7 +35,8 @@ def _footprint(**over):
     snap = {"primitives": prims,
             "pads": [_pad("1", -0.75, 0), _pad("2", 0.75, 0)],
             "text_rows": [{"text": ".Designator", "layer": "Top Designator", "multiline": False,
-                           "justification": 5}]}
+                           "justification": 5, "justified": True,
+                           "anchor_x": 0, "anchor_y": 0}]}
     snap.update(over)
     return snap
 

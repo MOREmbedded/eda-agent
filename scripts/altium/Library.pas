@@ -5284,6 +5284,7 @@ Var
     SingleLine, MultiRead : Boolean;
     ReadX, ReadY, JustRead : Integer;
     CornerX, CornerY : Integer;
+    AnchorRead : String;
 Begin
     UnitsStr := ExtractJsonValue(Params, 'units');
     If UnitsProblem(UnitsStr) <> '' Then
@@ -5517,12 +5518,34 @@ Begin
                 Text.YLocation := FY;
                 Text.EndModify;
             End;
+            { Altium uses the justification of a String only with            }
+            { AdvanceSnapping on; it is then drawn from its snap point,      }
+            { which is the Location Properties shows. Without it the text    }
+            { reads centre here and is left-bottom in Altium.                }
+            Text.BeginModify;
+            Try
+                Text.AdvanceSnapping := True;
+                Text.TTFInvertedTextJustify := Just;
+                Text.SnapPointX := AnchorX;
+                Text.SnapPointY := AnchorY;
+            Except
+                NoteWriteFailed('Text.AdvanceSnapping');
+            End;
+            Text.EndModify;
             Try Text.GraphicallyInvalidate; Except End;
         End;
         MultiRead := False;
         Try MultiRead := Text.Multiline; Except End;
         JustRead := -1;
         Try JustRead := Text.MultilineTextAutoPosition; Except End;
+        AnchorRead := '';
+        Try
+            AnchorRead := ',"justified":' + BoolToJsonStr(Text.AdvanceSnapping)
+                + ',"anchor_x_read_mm":' + FloatToJsonStr(CoordToMM(Text.SnapPointX - Footprint.X))
+                + ',"anchor_y_read_mm":' + FloatToJsonStr(CoordToMM(Text.SnapPointY - Footprint.Y));
+        Except
+            AnchorRead := '';
+        End;
         ReadX := Text.XLocation - Footprint.X;
         ReadY := Text.YLocation - Footprint.Y;
     Finally
@@ -5539,7 +5562,7 @@ Begin
         ',"text":"' + EscapeJsonString(TextStr) + '"' +
         ',"font_name":"' + EscapeJsonString(FontNameStr) + '"' +
         ',"justification":' + IntToStr(Just) +
-        ',"justification_read":' + IntToStr(JustRead) +
+        ',"justification_read":' + IntToStr(JustRead) + AnchorRead +
         ',"layer":"' + EscapeJsonString(LayerStr) + '"' +
         ',"x":' + FloatToJsonStr(X) +
         ',"y":' + FloatToJsonStr(Y) + '}';

@@ -56,7 +56,8 @@ def _reference():
     ref["text_rows"] = [{"id": "1", "text": ".Designator", "layer": "Mechanical19",
                          "height": 0.5, "stroke_width": 0.05, "multiline": False,
                          "text_kind": 0, "font_name": "Arial", "justification": 5,
-                         "x": 0.5 * CORNER[0], "y": 0.5 * CORNER[1]}]
+                         "x": 0.5 * CORNER[0], "y": 0.5 * CORNER[1],
+                         "justified": True, "anchor_x": 0, "anchor_y": 0}]
     ref["primitives"]["texts"] = [{"text": ".Designator", "layer": "Mechanical19", "x": 0,
                                    "y": 0, "size": 0.5, "x1": None, "y1": None, "x2": None,
                                    "y2": None}]
@@ -178,12 +179,13 @@ class _Board:
             return {"kinds": [{"doc": "pcblib", "kind": "text", "fields": [
                 {"name": n, "type": t} for n, t in (
                     ("text", "s"), ("layer", "s"), ("multiline", "b"),
-                    ("justification", "i"), ("x", "s"),
+                    ("justification", "i"), ("justified", "b"), ("x", "s"),
+                    ("anchor_x", "s"), ("anchor_y", "s"),
                     ("y", "s"), ("height", "s"), ("stroke_width", "s"))]}]}
         if command == "rows.read_rows":
             snap = self._by_scope(params)
             fields = ["id", "text", "layer", "multiline", "justification", "x", "y", "height",
-                      "stroke_width"]
+                      "stroke_width", "justified", "anchor_x", "anchor_y"]
             return {"fields": fields,
                     "rows": [[r.get(f) for f in fields] for r in snap["text_rows"]]}
         if command == "library.delete_footprint_primitives":
@@ -200,11 +202,15 @@ class _Board:
                     for k, c in zip(("x", "y"), CORNER))
             snap["text_rows"].append({"id": "9", "text": params["text"], "layer": params["layer"],
                                       "multiline": False, "justification": 5,
-                                      "x": x, "y": y, "height": float(params["size"])})
+                                      "x": x, "y": y, "height": float(params["size"]),
+                                      "justified": True, "anchor_x": float(params["x"]),
+                                      "anchor_y": float(params["y"])})
             snap["primitives"]["texts"].append({"text": params["text"], "layer": params["layer"],
                                                 "x": x, "y": y})
             return {"success": True, "multiline": False, "justification_read": 5,
-                    "x_read_mm": x, "y_read_mm": y}
+                    "x_read_mm": x, "y_read_mm": y, "justified": True,
+                    "anchor_x_read_mm": float(params["x"]),
+                    "anchor_y_read_mm": float(params["y"])}
         if command == "library.add_footprint_regions":
             layer, pts = params["regions"].split(";", 1)
             snap["primitives"]["regions"].append({"layer": layer.split("=")[1], "area": 0.045})
