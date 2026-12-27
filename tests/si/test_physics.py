@@ -196,3 +196,23 @@ def test_inductance_tends_to_the_electrostatic_one(ms):
     l_es = fd.MU0 * fd.EPS0 * np.linalg.inv(r.C0)[0, 0]
     assert r.L[-1, 0, 0] == pytest.approx(l_es, rel=3e-4)
     assert r.L[0, 0, 0] > r.L[-1, 0, 0]
+
+
+def test_a_section_is_solved_once(monkeypatch):
+    """A board check asks for one trace width on one layer net after net."""
+    calls = []
+    fresh = eddy.solve_fresh
+    monkeypatch.setattr(eddy, "_SOLVED", type(eddy._SOLVED)())
+    monkeypatch.setattr(eddy, "_SOLVED_LIMIT", 2)
+    monkeypatch.setattr(eddy, "solve_fresh", lambda *a: calls.append(a) or fresh(*a))
+
+    def section(width):
+        return microstrip(width, 0.1e-3, 35e-6, mat.laminate("fr4"))
+
+    first = eddy.solve(section(300e-6), f_max=1e8, points=3)
+    assert eddy.solve(section(300e-6), f_max=1e8, points=3) is first and len(calls) == 1
+    with pytest.raises(ValueError):
+        first.Z[0] = 0                       # shared, so not to be changed
+    eddy.solve(section(310e-6), f_max=1e8, points=3)
+    eddy.solve(section(300e-6), f_max=2e8, points=3)
+    assert len(calls) == 3 and len(eddy._SOLVED) == 2
