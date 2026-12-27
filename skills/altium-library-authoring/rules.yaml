@@ -72,6 +72,35 @@ rules:
     severity: must
     rule: Pin numbers, names and electrical types match the datasheet pin table (or ball map) one for one; no pin missing or extra.
 
+  - id: symbol.no-overlaps
+    category: review
+    applies_to: symbol
+    severity: must
+    rule: >
+      In each part (part zero counts in every part) no two pins end at the same point,
+      touch, cross or sit closer than the pin pitch side by side; no pin end is inside a
+      rectangle and no text sits on a pin. Only lib_presave_check or lib_verify_item can
+      pass this rule.
+    why: Overlapping pins in a two-part symbol were handed over as checked (2026-12-23).
+    check: {tool: "lib_presave_check, lib_verify_item", automated: "yes"}
+    params: {min_pitch_mil: 100}
+    since: 2026-12-24
+    tags: [overlap, gate]
+
+  - id: symbol.used-pins-unchanged
+    category: review
+    applies_to: symbol
+    severity: must
+    rule: >
+      Every pin keeps the position, side, length, part and hidden state it has in the
+      server copy, unless altium365_where_used finds the symbol in no project or release.
+      Only lib_presave_check can pass this rule: it fetches the released revision and
+      asks where-used itself.
+    why: A moved pin breaks every sheet that uses the symbol at its next update.
+    check: {tool: lib_presave_check, automated: "yes"}
+    since: 2026-12-24
+    tags: [where-used, gate]
+
   - id: symbol.nc-variant-pin-keeps-function
     category: library
     applies_to: symbol
@@ -122,6 +151,29 @@ rules:
       Silkscreen never overlaps pads. On BGA packages use only the pin-1 dot, no
       outline over the ball field.
     since: 2026-12-07
+
+  - id: footprint.no-overlaps
+    category: review
+    applies_to: footprint
+    severity: must
+    rule: >
+      Copper of two different pads never overlaps on a layer they share, and no pad is a
+      copy of another one. Pads of one name may overlap (an odd pad built from several).
+    check: {tool: "lib_presave_check, lib_verify_item", automated: "yes"}
+    since: 2026-12-24
+    tags: [overlap, gate]
+
+  - id: footprint.used-pads-unchanged
+    category: review
+    applies_to: footprint
+    severity: must
+    rule: >
+      Every pad keeps its place, size, shape, rotation, hole and layer from the server
+      copy, unless altium365_where_used finds the footprint in no project or release. The
+      server copy is the baseline lib_presave_baseline took right after opening it.
+    check: {tool: "lib_presave_baseline, lib_presave_check", automated: "yes"}
+    since: 2026-12-24
+    tags: [where-used, gate]
 
   - id: footprint.peg-variants-separate
     category: library
@@ -269,6 +321,20 @@ rules:
     why: A moved pin breaks every sheet that uses the symbol at its next update.
     check: {tool: altium365_where_used, automated: "no"}
     since: 2026-12-23
+
+  - id: library.presave-check
+    category: review
+    applies_to: symbol, footprint, a365-item
+    severity: must
+    rule: >
+      Take lib_presave_baseline right after opening an existing item from the server.
+      Before telling the user an item is ready for Save to Server, run lib_presave_check
+      on it and quote its verdict. Hand over only a READY item; for a BLOCKED one fix
+      the blockers or report them, never call it ready.
+    why: Items with overlapping pins and unchecked usage reached the user as "all OK".
+    check: {tool: lib_presave_check, automated: "yes"}
+    since: 2026-12-24
+    tags: [gate]
 
   # ---- library hygiene / review -----------------------------------------
   - id: library.no-duplicates

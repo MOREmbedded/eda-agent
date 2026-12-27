@@ -85,7 +85,7 @@ def test_edit_tracked_until_every_must_rule_is_answered(ws):
 
     must = [r["id"] for r in rg.rules_for("footprint", ws) if r["severity"] == "must"
             and r["id"] not in AUTOMATIC_ONLY]
-    machine = {"footprint.designator-string": "pass"}
+    machine = {rid: "pass" for rid in AUTOMATIC_ONLY if rid.startswith("footprint.")}
     partial = rg.check_results("footprint", "PCC-1", {must[0]: "pass"}, ws, machine=machine)
     assert not partial["ok"] and partial["missing"]
     failed = rg.check_results("footprint", "PCC-1",
@@ -112,9 +112,21 @@ def test_a_typed_pass_never_clears_the_designator_rule(ws):
     assert "footprint.designator-string" in must
     typed = rg.check_results("footprint", "PCC-2", {m: "pass" for m in must}, ws)
     assert not typed["ok"]
-    assert typed["needs_automatic_check"] == ["footprint.designator-string"]
-    assert typed["typed_answers_ignored"] == ["footprint.designator-string"]
+    assert "footprint.designator-string" in typed["needs_automatic_check"]
+    assert "footprint.designator-string" in typed["typed_answers_ignored"]
     assert "lib_verify_item" in typed["next"]
+
+
+def test_a_typed_pass_never_clears_the_presave_rules(ws):
+    """Pins of a used symbol, overlaps: only lib_presave_check passes them,
+    and the gate says so."""
+    must = [r["id"] for r in rg.rules_for("symbol", ws) if r["severity"] == "must"]
+    assert {"symbol.no-overlaps", "symbol.used-pins-unchanged"} <= set(must)
+    typed = rg.check_results("symbol", "SYM-2", {m: "pass" for m in must}, ws)
+    assert not typed["ok"]
+    assert {"symbol.no-overlaps", "symbol.used-pins-unchanged"} <= \
+        set(typed["needs_automatic_check"])
+    assert "lib_presave_check" in typed["next"]
 
 
 def test_an_automatic_fail_beats_a_typed_pass(ws):
