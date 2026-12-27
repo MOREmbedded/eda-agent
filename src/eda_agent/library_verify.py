@@ -108,37 +108,94 @@ def same_layer(a: Any, b: Any) -> bool:
 
 
 #: How far a centred String ".Designator" in Altium's default stroke font
-#: starts left of and below its Location, per mm of text height. Altium's
-#: API gives that corner as XLocation / YLocation, never the Location the
-#: Properties panel shows. Read live on AD 26.12 and in 33 library files.
+#: starts left of and below its centre, per mm of text height: the corner
+#: Altium's API gives as XLocation / YLocation. Read live on AD 26.12 and
+#: in 33 library files.
 _DESIGNATOR_CORNER = (4.998387, 0.333225)
+
+#: A .Designator drawn further than this from its Location (mm) is wrong.
+_DRAWN_TOL_MM = 0.1
+
+#: An anchor beyond this (mm) is Altium's "never set" value, not a place.
+_ANCHOR_LIMIT_MM = 5000.0
+
+
+def _point(row: dict, x: str, y: str) -> Optional[tuple[float, float]]:
+    px, py = _f(row.get(x)), _f(row.get(y))
+    if px is None or py is None or max(abs(px), abs(py)) > _ANCHOR_LIMIT_MM:
+        return None
+    return px, py
+
+
+def justification_used(row: dict) -> Optional[bool]:
+    """Whether Altium draws this text by its justification. A String keeps
+    a justification number that Altium ignores until the text is anchored
+    (``justified``, AdvanceSnapping in its API): it is left-bottom then,
+    and Properties shows it so. None when that was not read, or when the
+    flag says no while the text has an anchor of its own."""
+    if _bool(row.get("multiline")) or _f(row.get("justification")) in (0, 3):
+        return True
+    flag = _bool(row.get("justified"))
+    if flag is not False:
+        return flag
+    corner, anchor = _point(row, "x", "y"), _point(row, "anchor_x", "anchor_y")
+    if corner and anchor and math.dist(corner, anchor) > 0.001:
+        return None
+    return False
 
 
 def designator_location(row: dict) -> tuple[Optional[tuple[float, float]], str]:
-    """The Location (mm) the Properties panel shows for a
-    ``.Designator``, worked out from the corner the API gives, and "" ; or
-    (None, why it cannot be worked out)."""
-    x, y = _f(row.get("x")), _f(row.get("y"))
-    if x is None or y is None:
+    """The Location (mm) the Properties panel shows for a text and "" ; or
+    (None, why it is not known). It is the text's anchor when Altium uses
+    its justification, else the lower-left corner the API gives as x, y."""
+    corner = _point(row, "x", "y")
+    if corner is None:
         return None, "position not read"
-    just = _f(row.get("justification"))
     # A Frame's Location is its corner; a String's is with none or bottom left.
-    if _bool(row.get("multiline")) or just in (0, 3):
-        return (x, y), ""
-    if just != 5:
-        return None, "no known corner for this justification"
-    height = _f(row.get("height"))
-    if not height:
-        return None, "text height not read"
-    if _f(row.get("text_kind")) or (_f(row.get("font_id")) or 1) != 1:
-        return None, ("its font is not the default stroke font, so the corner Altium gives "
-                      "does not tell where the centre is")
-    if _bool(row.get("mirrored")):
-        return None, "it is mirrored"
+    if _bool(row.get("multiline")) or _f(row.get("justification")) in (0, 3):
+        return corner, ""
+    used = justification_used(row)
+    if used is None:
+        return None, ("whether Altium uses its justification was not read (deploy the current "
+                      "script and reload it in Altium)")
+    if not used:
+        return corner, ""
+    anchor = _point(row, "anchor_x", "anchor_y")
+    return (anchor, "") if anchor else (None, "its anchor was not read")
+
+
+def designator_centre(row: dict) -> Optional[tuple[float, float]]:
+    """Where a centred ``.Designator`` is really drawn, worked out from its
+    corner; None for a font whose size is not known here."""
+    corner, height = _point(row, "x", "y"), _f(row.get("height"))
+    if (corner is None or not height or _f(row.get("justification")) != 5
+            or _bool(row.get("multiline")) or _bool(row.get("mirrored"))
+            or _f(row.get("text_kind")) or (_f(row.get("font_id")) or 1) != 1):
+        return None
     angle = math.radians(_f(row.get("rotation")) or 0.0)
     dx, dy = _DESIGNATOR_CORNER[0] * height, _DESIGNATOR_CORNER[1] * height
-    return (x + dx * math.cos(angle) - dy * math.sin(angle),
-            y + dx * math.sin(angle) + dy * math.cos(angle)), ""
+    return (corner[0] + dx * math.cos(angle) - dy * math.sin(angle),
+            corner[1] + dx * math.sin(angle) + dy * math.cos(angle))
+
+
+def designator_faults(row: dict) -> tuple[list[str], list[str]]:
+    """What is wrong with how Altium holds a centred ``.Designator``, and
+    what was not read: its justification not in use, or the text drawn away
+    from its Location."""
+    if _f(row.get("justification")) != 5 or _bool(row.get("multiline")):
+        return [], []
+    used = justification_used(row)
+    if used is None:
+        return [], ["whether Altium uses the justification not read (deploy the current script "
+                    "and reload it in Altium)"]
+    if not used:
+        return [".Designator holds center, but Altium does not use it: Properties shows it "
+                "bottom_left (set Justification there again, both buttons)"], []
+    where, drawn = designator_location(row)[0], designator_centre(row)
+    if where and drawn and math.dist(where, drawn) > _DRAWN_TOL_MM:
+        return [f".Designator is drawn centred on ({drawn[0]:.3f}, {drawn[1]:.3f}) mm, away "
+                f"from its Location ({where[0]:.3f}, {where[1]:.3f})"], []
+    return [], []
 
 
 #: Layer-name hints, case folded with spaces removed.
@@ -431,6 +488,11 @@ def check_designator(rule: Rule, snap: dict) -> dict:
             problems.append(f".Designator justification is {justification_name(just_read)}, "
                             f"must be {justification_name(code)} (Properties > "
                             "Justification, both buttons)")
+        elif code == 5:
+            wrong, not_read = designator_faults({**target, **(row or {})})
+            problems += wrong
+            if where is not None:       # else said with the Location above
+                unknown += not_read
     if problems:
         return _result(rule, FAIL, "; ".join(problems))
     if unknown:

@@ -36,13 +36,17 @@ End;
 { texts); text_kind 0 stroke / 1 TrueType / 2 barcode; font_id 1 Default /  }
 { 2 Sans Serif / 3 Serif (stroke fonts). justification = Altium's          }
 { MultilineTextAutoPosition: 1 top left .. 5 centre .. 9 bottom right, 0    }
-{ none (the anchor is the lower-left corner of the baseline).              }
+{ none (the anchor is the lower-left corner of the baseline). justified =    }
+{ Altium uses that justification (AdvanceSnapping); without it a String is  }
+{ left-bottom whatever the number says. anchor_x / anchor_y = the Location  }
+{ Properties shows for a justified text; x / y stay its lower-left corner.  }
 Function RowsPcbLibTextSpec(Dummy : Integer) : String;
 Begin
     Result := 'id:s:r|footprint:s:r|description:s:r|layer:s:w|layer_name:s:r'
         + '|text:s:w|shown:s:r|special:b:r|x:l:w|y:l:w|height:l:w'
         + '|stroke_width:l:w|rotation:a:w|mirrored:b:w|text_kind:i:r'
         + '|font_id:i:r|font_name:s:r|bold:b:r|italic:b:r|multiline:b:r|justification:i:r'
+        + '|justified:b:r|anchor_x:l:r|anchor_y:l:r'
         + '|inverted:b:r|is_designator:b:r|is_comment:b:r'
         + '|keepout:b:r|selected:b:r';
 End;
@@ -176,6 +180,10 @@ Begin
             'italic':        V := BoolToJsonStr(Txt.Italic);
             'multiline':     V := BoolToJsonStr(Txt.Multiline);
             'justification': V := IntToStr(Txt.MultilineTextAutoPosition);
+            'justified':     V := BoolToJsonStr(Txt.AdvanceSnapping);
+            { A text that never had one holds the lowest integer there. }
+            'anchor_x':      If Txt.SnapPointX > -2000000000 Then V := RowsLen(Txt.SnapPointX - XOrg, Units);
+            'anchor_y':      If Txt.SnapPointY > -2000000000 Then V := RowsLen(Txt.SnapPointY - YOrg, Units);
             'inverted':      V := BoolToJsonStr(Txt.Inverted);
             'is_designator': V := BoolToJsonStr(Txt.IsDesignator);
             'is_comment':    V := BoolToJsonStr(Txt.IsComment);

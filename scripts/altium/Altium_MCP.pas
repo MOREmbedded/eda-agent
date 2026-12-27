@@ -22,7 +22,7 @@ Const
     // returns, mismatch means Altium is running a stale compiled script
     // (DelphiScript caches compiled units until the script project is
     // reopened or Altium is restarted).
-    SCRIPT_VERSION = '2026.12.24.3';
+    SCRIPT_VERSION = '2026.12.27.1';
 
     // How far up the mechanical layers a pair tidy looks. Altium allows 1024,
     // and checking every combination of those is a million probes for a stack
@@ -27106,6 +27106,7 @@ Var
     SingleLine, MultiRead : Boolean;
     ReadX, ReadY, JustRead : Integer;
     CornerX, CornerY : Integer;
+    AnchorRead : String;
 Begin
     UnitsStr := ExtractJsonValue(Params, 'units');
     If UnitsProblem(UnitsStr) <> '' Then
@@ -27339,12 +27340,34 @@ Begin
                 Text.YLocation := FY;
                 Text.EndModify;
             End;
+            { Altium uses the justification of a String only with            }
+            { AdvanceSnapping on; it is then drawn from its snap point,      }
+            { which is the Location Properties shows. Without it the text    }
+            { reads centre here and is left-bottom in Altium.                }
+            Text.BeginModify;
+            Try
+                Text.AdvanceSnapping := True;
+                Text.TTFInvertedTextJustify := Just;
+                Text.SnapPointX := AnchorX;
+                Text.SnapPointY := AnchorY;
+            Except
+                NoteWriteFailed('Text.AdvanceSnapping');
+            End;
+            Text.EndModify;
             Try Text.GraphicallyInvalidate; Except End;
         End;
         MultiRead := False;
         Try MultiRead := Text.Multiline; Except End;
         JustRead := -1;
         Try JustRead := Text.MultilineTextAutoPosition; Except End;
+        AnchorRead := '';
+        Try
+            AnchorRead := ',"justified":' + BoolToJsonStr(Text.AdvanceSnapping)
+                + ',"anchor_x_read_mm":' + FloatToJsonStr(CoordToMM(Text.SnapPointX - Footprint.X))
+                + ',"anchor_y_read_mm":' + FloatToJsonStr(CoordToMM(Text.SnapPointY - Footprint.Y));
+        Except
+            AnchorRead := '';
+        End;
         ReadX := Text.XLocation - Footprint.X;
         ReadY := Text.YLocation - Footprint.Y;
     Finally
@@ -27361,7 +27384,7 @@ Begin
         ',"text":"' + EscapeJsonString(TextStr) + '"' +
         ',"font_name":"' + EscapeJsonString(FontNameStr) + '"' +
         ',"justification":' + IntToStr(Just) +
-        ',"justification_read":' + IntToStr(JustRead) +
+        ',"justification_read":' + IntToStr(JustRead) + AnchorRead +
         ',"layer":"' + EscapeJsonString(LayerStr) + '"' +
         ',"x":' + FloatToJsonStr(X) +
         ',"y":' + FloatToJsonStr(Y) + '}';
@@ -116643,13 +116666,17 @@ End;
 { texts); text_kind 0 stroke / 1 TrueType / 2 barcode; font_id 1 Default /  }
 { 2 Sans Serif / 3 Serif (stroke fonts). justification = Altium's          }
 { MultilineTextAutoPosition: 1 top left .. 5 centre .. 9 bottom right, 0    }
-{ none (the anchor is the lower-left corner of the baseline).              }
+{ none (the anchor is the lower-left corner of the baseline). justified =    }
+{ Altium uses that justification (AdvanceSnapping); without it a String is  }
+{ left-bottom whatever the number says. anchor_x / anchor_y = the Location  }
+{ Properties shows for a justified text; x / y stay its lower-left corner.  }
 Function RowsPcbLibTextSpec(Dummy : Integer) : String;
 Begin
     Result := 'id:s:r|footprint:s:r|description:s:r|layer:s:w|layer_name:s:r'
         + '|text:s:w|shown:s:r|special:b:r|x:l:w|y:l:w|height:l:w'
         + '|stroke_width:l:w|rotation:a:w|mirrored:b:w|text_kind:i:r'
         + '|font_id:i:r|font_name:s:r|bold:b:r|italic:b:r|multiline:b:r|justification:i:r'
+        + '|justified:b:r|anchor_x:l:r|anchor_y:l:r'
         + '|inverted:b:r|is_designator:b:r|is_comment:b:r'
         + '|keepout:b:r|selected:b:r';
 End;
@@ -116783,6 +116810,10 @@ Begin
             'italic':        V := BoolToJsonStr(Txt.Italic);
             'multiline':     V := BoolToJsonStr(Txt.Multiline);
             'justification': V := IntToStr(Txt.MultilineTextAutoPosition);
+            'justified':     V := BoolToJsonStr(Txt.AdvanceSnapping);
+            { A text that never had one holds the lowest integer there. }
+            'anchor_x':      If Txt.SnapPointX > -2000000000 Then V := RowsLen(Txt.SnapPointX - XOrg, Units);
+            'anchor_y':      If Txt.SnapPointY > -2000000000 Then V := RowsLen(Txt.SnapPointY - YOrg, Units);
             'inverted':      V := BoolToJsonStr(Txt.Inverted);
             'is_designator': V := BoolToJsonStr(Txt.IsDesignator);
             'is_comment':    V := BoolToJsonStr(Txt.IsComment);
@@ -134336,6 +134367,7 @@ Begin
         Or (Verb = 'set_current_footprint')
         Or (Verb = 'rewrite_file')
         Or (Verb = 'load_project_sheets')
+        Or (Verb = 'open_document')
         Or (Verb = 'add_document')
         Or (Verb = 'remove_document')
         Or (Verb = 'create_document')

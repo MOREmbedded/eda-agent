@@ -31,7 +31,8 @@ CORNER = {"x": -4.998387, "y": -0.333225}
 def _snap(**row):
     text_row = {"text": ".Designator", "layer": "Mechanical19", "multiline": False,
                 "justification": 5, "height": 1.0, "stroke_width": 0.13, "text_kind": 0,
-                "font_id": 1, "rotation": 0, "mirrored": False, **CORNER, **row}
+                "font_id": 1, "rotation": 0, "mirrored": False,
+                "justified": True, "anchor_x": 0, "anchor_y": 0, **CORNER, **row}
     return {"primitives": {"texts": [{"text": ".Designator", "layer": "Mechanical19",
                                       "x": text_row["x"], "y": text_row["y"]}]},
             "text_rows": [text_row]}
@@ -62,31 +63,70 @@ def test_an_unread_justification_is_not_a_pass():
 
 
 def test_a_centred_string_with_its_corner_on_the_origin_fails():
-    """x, y read 0, 0 and the justification reads centre, yet the text
-    starts at the origin: its Location is half its length away."""
+    """Properties shows centre at 0, 0, yet the text starts at the origin."""
     res = _check(_snap(x=0, y=0))
-    assert res["status"] == "fail" and "Location (4.998, 0.333) mm" in res["message"]
+    assert res["status"] == "fail" and "drawn centred on (4.998, 0.333) mm" in res["message"]
+
+
+#: What Altium 26.12 answered for a .Designator placed through its API at
+#: 0, 0 with justification 5 (2026-12-27): in the right place, and its
+#: justification not in use. The library file says so in byte 240.
+NOT_USED = {"justified": False, "x": -4.998387, "y": -0.333334,
+            "anchor_x": -4.998387, "anchor_y": -0.333334}
+
+
+def test_a_justification_altium_does_not_use_fails():
+    res = _check(_snap(**NOT_USED))
+    assert res["status"] == "fail"
+    assert "does not use it" in res["message"] and "Location (-4.998, -0.333) mm" in res["message"]
+
+
+@pytest.mark.parametrize("over", [{"justified": None}, {"justified": ""},
+                                  {"justified": False}])
+def test_a_justification_not_known_to_be_used_is_unknown(over):
+    """Not read (an older script), or the flag says no while the text has
+    an anchor of its own: neither a pass nor a fail."""
+    res = _check(_snap(**over))
+    assert res["status"] == "unknown" and "uses its justification" in res["message"]
+    snap = _snap(**over)
+    snap["primitives"]["texts"][0].update({"x1": -5, "y1": -0.5, "x2": 5, "y2": 0.5})
+    assert _check(snap)["status"] == "unknown"
+
+
+def test_an_anchor_altium_never_set_is_not_a_location():
+    where, why = lv.designator_location(_snap(anchor_x=-54999.7, anchor_y=-54999.7)["text_rows"][0])
+    assert where is None and "anchor" in why
 
 
 @pytest.mark.parametrize("over,where", [
     ({}, (0, 0)),
+    ({"anchor_x": 0.5, "anchor_y": -1}, (0.5, -1)),
+    ({"text_kind": 1, "font_id": 3, "mirrored": "true"}, (0, 0)),   # any font: the anchor says it
+    ({"justification": 3, "x": 0, "y": 0}, (0, 0)),
+    (NOT_USED, (-4.998387, -0.333334)),
+    ({"multiline": True, "x": -5.1284, "y": -0.7964}, (-5.1284, -0.7964)),  # a Frame
+])
+def test_the_location_is_the_anchor_of_a_justified_text(over, where):
+    got, why = lv.designator_location(_snap(**over)["text_rows"][0])
+    assert why == "" and got == pytest.approx(where, abs=1e-6)
+
+
+@pytest.mark.parametrize("over,centre", [
+    ({}, (0, 0)),
     ({"x": -4.9974, "y": -0.3592}, (0.001, -0.026)),     # a library file 26 um off
     ({"height": 0.5, "x": -2.4992, "y": -0.1666}, (0, 0)),
     ({"rotation": 90, "x": 0.333225, "y": -4.998387}, (0, 0)),
-    ({"justification": 3, "x": 0, "y": 0}, (0, 0)),
-    ({"multiline": True, "x": -5.1284, "y": -0.7964}, (-5.1284, -0.7964)),  # a Frame
 ])
-def test_the_location_is_worked_out_from_the_corner(over, where):
-    got, why = lv.designator_location(_snap(**over)["text_rows"][0])
-    assert why == "" and got == pytest.approx(where, abs=1e-4)
+def test_the_drawn_centre_is_worked_out_from_the_corner(over, centre):
+    row = _snap(**over)["text_rows"][0]
+    assert lv.designator_centre(row) == pytest.approx(centre, abs=1e-4)
+    assert lv.designator_faults(row) == ([], [])
 
 
-@pytest.mark.parametrize("over,why", [({"text_kind": 1}, "stroke font"), ({"font_id": 3}, "stroke font"),
-                                      ({"mirrored": "true"}, "mirrored"),
-                                      ({"height": None}, "height")])
-def test_a_location_that_cannot_be_worked_out_is_unknown(over, why):
-    res = _check(_snap(**over))
-    assert res["status"] == "unknown" and why in res["message"]
+@pytest.mark.parametrize("over", [{"text_kind": 1}, {"font_id": 3}, {"mirrored": "true"},
+                                  {"height": None}])
+def test_a_text_whose_size_is_not_known_has_no_drawn_centre(over):
+    assert lv.designator_centre(_snap(**over)["text_rows"][0]) is None
 
 
 TOP = Rule("footprint.designator-string",
@@ -146,6 +186,8 @@ def test_rows_read_the_justification():
     spec_and_get = (PAS / "RowsPcbLibMore.pas").read_text(encoding="utf-8")
     assert "|justification:i:r" in spec_and_get
     assert "'justification': V := IntToStr(Txt.MultilineTextAutoPosition);" in spec_and_get
+    assert "|justified:b:r|anchor_x:l:r|anchor_y:l:r" in spec_and_get
+    assert "'justified':     V := BoolToJsonStr(Txt.AdvanceSnapping);" in spec_and_get
 
 
 def test_the_handler_reads_the_justification_back():
@@ -164,6 +206,12 @@ def test_the_handler_puts_the_corner_where_the_centre_lands_on_x_y():
     single = body[body.index("If SingleLine And (Just > 0)"):]
     assert "FX := Round(FrameW / 2) - Text.Width;" in single
     assert "FY := Round(Text.Size / 3);" in single
+    # Then the justification is put to use, with the anchor on x, y.
+    used = single.index("Text.AdvanceSnapping := True;")
+    assert used > single.index("Text.XLocation := CornerX;")
+    assert used < single.index("Text.TTFInvertedTextJustify := Just;")
+    assert single.index("Text.SnapPointX := AnchorX;") > used
+    assert single.index("Text.SnapPointY := AnchorY;") > used
     # The frame of a 1 mm .Designator with a 0.13 mm stroke is 10.2568 mm wide.
     assert 10.2568 / 2 - 0.13 == pytest.approx(-CORNER["x"], abs=1e-4)
     assert 1 / 3 == pytest.approx(-CORNER["y"], abs=2e-4)
@@ -171,7 +219,7 @@ def test_the_handler_puts_the_corner_where_the_centre_lands_on_x_y():
 
 def test_the_verify_snapshot_asks_for_the_justification():
     src = (Path(library.__file__).parent / "library_verify.py").read_text(encoding="utf-8")
-    assert "multiline,justification," in src
+    assert "multiline,justification," in src and "justified,anchor_x,anchor_y" in src
 
 
 # --- the tool -------------------------------------------------------------------
@@ -209,7 +257,8 @@ def _tool(monkeypatch, reply, rule_params=None):
 
 
 GOOD = {"success": True, "multiline": False, "justification_read": 5,
-        "x_read_mm": -2.4992, "y_read_mm": -0.1666}
+        "x_read_mm": -2.4992, "y_read_mm": -0.1666,
+        "justified": True, "anchor_x_read_mm": 0, "anchor_y_read_mm": 0}
 
 
 def test_a_bare_designator_call_makes_a_centred_string_on_the_rule_layer(monkeypatch):
@@ -246,8 +295,11 @@ def test_the_rule_layer_by_another_name_goes_through(monkeypatch):
 @pytest.mark.parametrize("reply,problem", [
     ({**GOOD, "justification_read": 3}, "bottom_left"),
     ({**GOOD, "multiline": True}, "FRAME"),
-    ({**GOOD, "x_read_mm": -0.4}, "Location X"),
-    ({**GOOD, "x_read_mm": 0, "y_read_mm": 0}, "Location X is 2.499"),
+    ({**GOOD, "anchor_x_read_mm": -0.4}, "Location X"),
+    ({**GOOD, "x_read_mm": 0, "y_read_mm": 0}, "drawn centred on (2.499"),
+    ({**GOOD, "justified": False, "anchor_x_read_mm": -2.4992, "anchor_y_read_mm": -0.1666},
+     "does not use it"),
+    ({k: v for k, v in GOOD.items() if k != "justified"}, "uses its justification was not read"),
     ({k: v for k, v in GOOD.items() if k != "justification_read"}, "not read back"),
 ])
 def test_what_altium_kept_is_read_back(monkeypatch, reply, problem):

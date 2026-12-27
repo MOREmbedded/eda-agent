@@ -58,7 +58,7 @@ async def footprint_snapshot(bridge, name: str, library_path: str) -> dict:
     types = await field_types(bridge, "pcblib", "text")
     params = {"doc": "pcblib", "kind": "text", "layer": "", "where": "",
               "fields": "text,layer,multiline,justification,x,y,height,stroke_width,font_name,"
-                        "text_kind,rotation,font_id,mirrored",
+                        "text_kind,rotation,font_id,mirrored,justified,anchor_x,anchor_y",
               "offset": "0", "limit": "0",
               "library_path": library_path, **_scope_wire({"footprint": name}, "mm")}
     texts = decode_reply(await bridge.send_command_async("rows.read_rows", params), types, "mm")
@@ -150,8 +150,7 @@ def register_library_verify_tools(mcp) -> None:
         ``params``; a check whose rule the workspace lacks does not run.
         Footprint checks: footprint.designator-string (one
         .Designator, String not Frame, centred on x_mm/y_mm, on ``layer``,
-        its Location worked out from the text's corner, which is all
-        Altium's API gives),
+        its justification in use by Altium),
         footprint.silk-not-on-pads (real silk-to-copper gap, rotated pads),
         footprint.mm-on-grid, footprint.pin1-assembly-marker (filled
         triangle + circle on the assembly layer), footprint.silk-pin1-dot,
