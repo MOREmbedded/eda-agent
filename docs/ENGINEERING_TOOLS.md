@@ -140,15 +140,48 @@ These tools do not write a project or maintain revision history.
 
 ## LTspice
 
-The `eng_ltspice_check_netlist`, `eng_ltspice_parse_log` and
-`eng_ltspice_parse_trace` tools work without LTspice. To run a simulation,
-install LTspice or set `EDA_AGENT_LTSPICE_EXE` to its executable. Batch runs
-are stored under `%USERPROFILE%\EDA Agent\ltspice` by default; override with
-`EDA_AGENT_LTSPICE_RUNS`. Optional `EDA_AGENT_LTSPICE_MODEL_ROOTS` is a
-semicolon-separated allowlist of model directories. The runner checks file
-directives, limits parallel processes, and enforces a timeout. On Windows the
-LTspice process is started hidden (`SW_HIDE`), so batch runs never flash a
-window on screen.
+Install LTspice (24 or XVII) or set `EDA_AGENT_LTSPICE_EXE` to its executable.
+The tools that read files and check netlists work without it.
+
+| Task | Tool |
+|---|---|
+| Run a netlist | `eng_ltspice_run` |
+| Run a circuit drawn in LTspice (`.asc`, `.net`, `.cir`) | `eng_ltspice_run_file` |
+| Averages, ripple, efficiency, settling, bandwidth, loop margins | `eng_ltspice_measure` |
+| A picture of the waveforms | `eng_ltspice_plot` |
+| The points of a waveform | `eng_ltspice_trace` |
+| Earlier runs | `eng_ltspice_runs` |
+
+`eng_ltspice_run_file` works on a copy, together with the symbols and models
+the circuit uses, so your file is never changed.
+
+**Corners and sweeps.** Both run tools take `changes`
+(`{"vin": "24", "R1": "4.7k"}`, a `.param` or a part's value) and `sweep`
+(`{"Rload": [1, 10, 100]}`, up to three at once, every combination).
+A name the circuit does not have is refused, because LTspice would run and
+ignore it. `directives` adds lines such as `.meas`.
+
+**Measuring.** `eng_ltspice_measure` takes trace names or arithmetic on them:
+`V(out)`, `V(a,b)`, `-V(in)*I(Vin)`, `db(V(out)/V(in))`. Averages are
+integrals over time, as in LTspice's own `.MEAS`, not averages of samples.
+Give `start` and `stop` to measure the settled part of a run. A swept run
+returns every step with its parameters, and the worst case. `response=True`
+adds rise time, overshoot and settling time; `loop_gain=True` adds crossover,
+phase margin and gain margin.
+
+`eng_ltspice_measure`, `eng_ltspice_trace` and `eng_ltspice_plot` also read any
+`.raw` file, binary or ASCII, through `file`: simulate in the LTspice window
+and measure the result here. That window compresses waveforms unless the
+circuit says `.options plotwinsize=0`, which shifts averages slightly (about
+0.1 % on the switching converter in our tests). Runs started here turn
+compression off.
+
+Batch runs are stored under `%USERPROFILE%\EDA Agent\ltspice`; choose another
+drive with `EDA_AGENT_LTSPICE_RUNS`. Includes may name files in the run folder,
+in LTspice's own library and in the folders of
+`EDA_AGENT_LTSPICE_MODEL_ROOTS` (separated by semicolons). The runner checks
+file directives, limits parallel processes and enforces a timeout. LTspice
+starts hidden, so a batch run never flashes a window.
 
 ### Simulating the schematic you have open
 
@@ -163,7 +196,7 @@ classification `sim_get_readiness` reports, then the pin-to-net
 connectivity - and emits deck text. It runs nothing: pass the result to
 `eng_ltspice_run`, which sandboxes and safety-checks it.
 
-Read two parts of the response before running anything:
+Read these parts of the response before running anything:
 
 - **`pin_order_assumptions`** lists every diode, transistor and FET whose
   node order came from pin NUMBER order. SPICE reads terminals
@@ -173,7 +206,13 @@ Read two parts of the response before running anything:
   their order cannot be wrong.
 - **`skipped`** gives a reason per omitted part, and **`net_renames`**
   lists nets whose names SPICE could not accept (a `/` in a bus name,
-  for instance).
+  for instance). Two nets never share a node: `USB_D+` becomes `USB_DP` and
+  `USB_D-` becomes `USB_DN`.
+- **`value_readings`** lists every R, L and C value written differently in
+  the deck. `1M` on a schematic resistor is a megohm, but SPICE reads
+  `1M` as one milliohm, so the deck says `1Meg`. A value that cannot be read
+  (`600R@100MHz`) refuses the deck and is named in `value_problems`. Parts
+  marked DNP are left out.
 
 `ground_net` (default `GND`) picks the net that becomes node 0. A
 schematic where nothing matched is refused rather than emitted: without

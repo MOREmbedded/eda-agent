@@ -13,3 +13,4 @@
 # Images.
 *.png binary
 *.jpg binary
+tests/fixtures/ltspice/** binary

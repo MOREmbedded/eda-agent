@@ -70,9 +70,10 @@ hide:
 
     DC IR drop and PDN impedance on the real copper, and 3D board
     temperatures and hotspots from the part powers. FYPA and FYTA can
-    solve the same board as a second opinion.
+    solve the same board as a second opinion. The power tree plans every
+    rail in every mode, with block diagrams and LTpowerPlanner files.
 
-    [:octicons-arrow-right-24: PDN analysis](PDN.md) · [Thermal](THERMAL.md)
+    [:octicons-arrow-right-24: Power tree](POWER_TREE.md) · [PDN analysis](PDN.md) · [Thermal](THERMAL.md)
 
 -   :material-account-cog:{ .lg .middle } **Your house style**
 

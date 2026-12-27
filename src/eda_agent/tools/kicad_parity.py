@@ -628,6 +628,8 @@ GAPS: dict[str, str] = {
     "sim_thermal_analysis": "as sim_emc_prescan",
     "sim_pdn_ir_drop": "as sim_emc_prescan",
     "sim_pdn_impedance": "as sim_emc_prescan",
+    "design_calc_power_tree": "works on files; registered with the Altium suite, not yet on the KiCad surface",
+    "design_plan_power_tree": "reads the compiled netlist through Altium; a KiCad netlist reader for it is not written",
     "sim_read_touchstone": "reads a file only; registered with the Altium suite, not yet on the KiCad surface",
     "app_features": "reports this installation; registered with the Altium suite, not yet on the KiCad surface",
     "app_install_features": "as app_features",

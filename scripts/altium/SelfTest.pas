@@ -359,7 +359,7 @@ Begin
     AssertContains(Resp, '"id":"test-ver"', 'Version has correct id');
 
     // Open documents (should always succeed, may return empty array)
-    Resp := App_GetOpenDocuments('test-docs');
+    Resp := App_GetOpenDocuments('{}', 'test-docs');
     AssertValidJson(Resp, 'OpenDocs response');
     AssertContains(Resp, '"success":true', 'OpenDocs succeeds');
 

@@ -1,10 +1,22 @@
-# Release verification: 2026.12.23.3
+# Release verification: 2026.12.24.1
 
 Unless a section records live verification explicitly, the Pascal below has
 been checked by FPC and the linter but **not executed by Altium's DelphiScript engine**. The two are not the
 same: each accepts identifiers the other rejects, and an undeclared one
 faults at runtime where `Try/Except` cannot catch it, halting the
 polling loop.
+
+## 2026.12.24.1 - open libraries shown, not opened again
+
+**NOT VERIFIED LIVE.** A `library_path` that is open already is brought
+forward with `Client.ShowDocument` (`ShowOpenLibrary`), and a read puts the
+caller's document back the same way (`ShowOpenDocument`). Both check what
+is in front afterwards and fall back to `WorkspaceManager:OpenObject`, the
+only route before. `app_set_active_document` has used the same call live
+for months at 0.3 s, against about 2 s per `OpenObject`; whether the
+library reads really drop from 4 s to under 1 s is to be timed with
+`eda-agent perf`. A symbol library's batch edits, deletes and queries now
+split the filter once per walk with the code the sheet walk already used.
 
 ## 2026.12.23.1 - hidden pins in a symbol library
 
@@ -691,7 +703,7 @@ objects you can delete afterwards.
 app_ping
 ```
 
-Expect `altium_script_version` = `2026.12.23.3`, `version_match` =
+Expect `altium_script_version` = `2026.12.24.1`, `version_match` =
 `true`, and `mcp_server_version` = `0.8.7.dev0`.
 
 Those are two different versions and they fail differently.

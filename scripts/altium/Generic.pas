@@ -5501,7 +5501,7 @@ Var
     LibComp : ISch_Component;
     Removed, ParamsOfSymbol, IsLibDoc, LibPending : Boolean;
     SchLibDoc : ISch_Lib;
-    ObjJson, SymbolRef : String;
+    SymbolRef : String;
     First : Boolean;
     MaxIter, LastAddr, ThisAddr, SameTries : Integer;
     UnshownPins : TStringList;
@@ -5529,6 +5529,33 @@ Begin
         LibComp := GetTargetLibComponent(SchLib);
         If LibComp = Nil Then Exit;
 
+        { The filter and the property names are split once for the whole    }
+        { walk, as for a sheet below, not once for every pin. A batch edit  }
+        { walks the symbol once per change: 44 changes on a large symbol    }
+        { took 14 s (activity log, 2026-12-07).                             }
+        NoFilter := (FilterStr = '');
+        FltNames := TStringList.Create;
+        FltOps := TStringList.Create;
+        FltWanted := TStringList.Create;
+        FltUnsup := TStringList.Create;
+        FltGates := TStringList.Create;
+        FltExtras := TStringList.Create;
+        PropNames := TStringList.Create;
+        PropKeys := TStringList.Create;
+        PropGates := TStringList.Create;
+        PropExtras := TStringList.Create;
+        Pieces := TStringList.Create;
+        FilterId := -1;
+        GateId := -1;
+        SplitFilter := False;
+        If Not NoFilter Then
+            SplitFilter := SplitSchFilter(FilterStr, FltNames, FltOps, FltWanted);
+        If Mode = 'query' Then
+        Begin
+            SplitQueryProps(PropsStr, PropNames, PropKeys);
+            ObjHead := '{"_doc":"' + EscapeJsonString(DocPath) + '"';
+        End;
+
         If (Mode = 'modify') Or (Mode = 'delete') Then
             SchBeginEdit(SchLib, '');
 
@@ -5554,7 +5581,16 @@ Begin
                 Obj := Iterator.FirstSchObject;
                 While Obj <> Nil Do
                 Begin
-                    If MatchesFilter(Obj, FilterStr) Then
+                    Counted := NoFilter;
+                    If Not NoFilter Then
+                    Begin
+                        If SplitFilter Then
+                            Counted := MatchesSplitFilter(Obj, FltNames, FltOps, FltWanted,
+                                FltUnsup, FltGates, FltExtras, FilterId)
+                        Else
+                            Counted := MatchesFilter(Obj, FilterStr);
+                    End;
+                    If Counted Then
                     Begin
                         FoundObj := Obj;
                         Break;
@@ -5614,21 +5650,25 @@ Begin
             While Obj <> Nil Do
             Begin
                 If (Limit > 0) And (TotalMatched >= Limit) Then Break;
-                If MatchesFilter(Obj, FilterStr) Then
+                Counted := NoFilter;
+                If Not NoFilter Then
+                Begin
+                    If SplitFilter Then
+                        Counted := MatchesSplitFilter(Obj, FltNames, FltOps, FltWanted,
+                            FltUnsup, FltGates, FltExtras, FilterId)
+                    Else
+                        Counted := MatchesFilter(Obj, FilterStr);
+                End;
+                If Counted Then
                 Begin
                     If Mode = 'query' Then
                     Begin
-                        ObjJson := BuildObjectJson(Obj, PropsStr);
-                        If Length(ObjJson) <= 2 Then
-                            ObjJson := '{"_doc":"' + EscapeJsonString(DocPath) + '"}'
-                        Else
-                            ObjJson := Copy(ObjJson, 1, 1)
-                                + '"_doc":"' + EscapeJsonString(DocPath)
-                                + '","_owner_part_id":' + IntToStr(Obj.OwnerPartId)
-                                + ',' + Copy(ObjJson, 2, Length(ObjJson));
-                        If Not First Then Result := Result + ',';
-                        First := False;
-                        Result := Result + ObjJson;
+                        ObjBody := QueryObjectBody(Obj, PropNames, PropKeys,
+                            PropGates, PropExtras, GateId);
+                        { An object asked for no property keeps "_doc" alone. }
+                        If ObjBody = '' Then Pieces.Add(ObjHead + '}')
+                        Else Pieces.Add(ObjHead + ',"_owner_part_id":'
+                            + IntToStr(Obj.OwnerPartId) + ',' + ObjBody + '}');
                     End
                     Else If Mode = 'modify' Then
                     Begin
@@ -5648,6 +5688,22 @@ Begin
             SchEndEdit(SchLib, 'Edit');
             MarkLibDirty(SchLib);
         End;
+        If Pieces.Count > 0 Then
+        Begin
+            Joined := LmJoinPieces(Pieces);
+            If First Then Result := Joined Else Result := ',' + Joined;
+        End;
+        Pieces.Free;
+        PropNames.Free;
+        PropKeys.Free;
+        PropGates.Free;
+        PropExtras.Free;
+        FltNames.Free;
+        FltOps.Free;
+        FltWanted.Free;
+        FltUnsup.Free;
+        FltGates.Free;
+        FltExtras.Free;
         Exit;
     End;
 

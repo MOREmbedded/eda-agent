@@ -1,0 +1,38 @@
+Circuit: * rc stepped
+
+.OP point found by inspection.
+.step rr=500
+.step rr=1000
+.step rr=2000
+
+
+Measurement: vmax
+  step	MAX(v(out))	FROM	TO
+     1	4.99977	0	0.005
+     2	4.96633	0	0.005
+     3	4.58952	0	0.005
+
+Measurement: trise
+  step	trise	FROM	TO
+     1	0.000294092	5.39913e-005	0.000348083
+     2	0.000587702	0.000106631	0.000694333
+     3	0.00117882	0.000211814	0.00139064
+
+
+Date: Thu Dec 24 01:50:26 2026
+Total elapsed time: 0.041 seconds.
+
+tnom = 27
+temp = 27
+method = modified trap
+totiter = 288
+traniter = 288
+tranpoints = 145
+accept = 138
+rejected = 7
+matrix size = 3
+fillins = 0
+solver = Normal
+Matrix Compiler1: 50 bytes object code size  0.0/0.0/[0.0]
+Matrix Compiler2: off  [0.0]/0.0/0.0
+

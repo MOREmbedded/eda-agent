@@ -49,7 +49,7 @@ def spice_value(text: str) -> Optional[float]:
     Handles SPICE suffixes (``4.7u``, ``1meg``), RKM notation (``4K7``,
     ``2R2``, ``100N``) and trailing text (``10k 1%``, ``100nF X7R``).
     """
-    s = str(text or "").strip().replace(",", ".")
+    s = str(text or "").strip().replace(",", ".").replace("\u03bc", "\u00b5")
     if not s:
         return None
     first = s.split()[0]
@@ -63,9 +63,7 @@ def spice_value(text: str) -> Optional[float]:
     if not m:
         return None
     base = float(m.group(1))
-    suf = (m.group(2) or "").upper()
-    if suf == "µ":
-        suf = "U"
+    suf = (m.group(2) or "").replace("\u00b5", "u").upper()   # upper() makes a Greek M of it
     return base * _SUFFIX.get(suf, 1.0)
 
 
@@ -74,8 +72,14 @@ def _is_number(tok: str) -> bool:
     return bool(m) and m.end() == len(tok)
 
 
-def _same_value(a: str, b: str) -> Optional[bool]:
+def _same_value(a: str, b: str, element: str = "") -> Optional[bool]:
+    """Compare an LTspice value with a schematic one, each in its own language:
+    ``1M`` on a schematic resistor is ``1Meg`` in LTspice."""
     va, vb = spice_value(a), spice_value(b)
+    if element:
+        from ..engineering.spice_values import read_value
+        sheet = read_value(b, element)
+        vb = vb if sheet is None else sheet
     if va is None or vb is None:
         if not a or not b:
             return None
@@ -195,7 +199,7 @@ def compare(ltspice: dict[str, Any], altium: list[dict[str, Any]],
         lt, al = lt_parts[k], alt_parts[k]
         if lt["prefix"] in "RCL":
             alt_value = str(al.get("value") or al.get("comment") or "")
-            same = _same_value(lt["value"], alt_value)
+            same = _same_value(lt["value"], alt_value, lt["prefix"])
             if same is False:
                 value_diffs.append({"designator": al["designator"],
                                     "ltspice": lt["value"], "altium": alt_value})
@@ -203,7 +207,7 @@ def compare(ltspice: dict[str, Any], altium: list[dict[str, Any]],
     ground = ground_net.strip().upper()
 
     def lt_net(n: str) -> str:
-        return "0" if n in ("0", "GND") else n
+        return "0" if n.upper() in ("0", "GND") else n
 
     def alt_net(n: str) -> str:
         return "0" if n.strip().upper() == ground else n

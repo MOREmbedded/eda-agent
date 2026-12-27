@@ -26,6 +26,11 @@ that is subtly wrong still simulates:
   nothing on the sheet, this refuses instead of emitting: a deck with no
   ground either fails to converge or solves a different circuit, and the
   second is worse.
+* **Values.** ``1M`` on a resistor is a megohm on the sheet and a
+  milliohm in SPICE. R, L and C values are read the way the sheet means
+  them (spice_values.py) and written so SPICE reads the same number.
+* **Net names.** ``USB_D+`` and ``USB_D-`` lose their sign in a SPICE node
+  name, and SPICE ignores case. Two nets never share a node name here.
 """
 
 from __future__ import annotations
@@ -33,6 +38,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from typing import Any
+
+from .spice_values import ascii_only, not_fitted, to_spice
 
 #: Element letters whose terminals are positionally interchangeable (R, L,
 #: C) or where order only sets a sign convention (V, I). Everything else
@@ -70,6 +77,8 @@ class DeckResult:
     model_files: list[dict[str, str]] = field(default_factory=list)
     pin_maps: dict[str, dict[str, Any]] = field(default_factory=dict)
     pin_map_problems: list[dict[str, Any]] = field(default_factory=list)
+    value_readings: dict[str, dict[str, str]] = field(default_factory=dict)
+    value_problems: list[dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -85,16 +94,50 @@ class DeckResult:
             "model_files": self.model_files,
             "pin_maps": self.pin_maps,
             "pin_map_problems": self.pin_map_problems,
+            "value_readings": self.value_readings,
+            "value_problems": self.value_problems,
         }
 
 
-def _sanitise_node(net: str, renames: dict[str, str]) -> str:
-    cleaned = _UNSAFE_NODE.sub("_", net.strip()).strip("_")
-    if not cleaned:
-        cleaned = "N_unnamed"
-    if cleaned != net:
-        renames[net] = cleaned
-    return cleaned
+class _Nodes:
+    """Net names to SPICE node names, one to one.
+
+    Two nets that end up with one node name are shorted together in the
+    simulation, and nothing reports it. A sign at either end is spelled as
+    a letter (``+5V`` P5V, ``USB_D-`` USB_DN), and a name already taken by
+    another net, in any case, gets a number.
+    """
+
+    def __init__(self, nets: list[str]):
+        self.renames: dict[str, str] = {}
+        self._node: dict[str, str] = {}
+        #: LTspice reads a node named GND as node 0, whatever the sheet means.
+        self._taken = {"0", "gnd"}
+        plain = {n for n in nets if n and not _UNSAFE_NODE.search(n)}
+        # Nets that can keep their name are served first, so a renamed one
+        # never takes it from them.
+        for net in sorted(set(nets), key=lambda n: (n not in plain, n)):
+            if net:
+                self._assign(net)
+
+    def _assign(self, net: str) -> None:
+        name = re.sub(r"^\+", "P", re.sub(r"^-", "N", net))
+        name = re.sub(r"\+$", "P", re.sub(r"-$", "N", name))
+        name = _UNSAFE_NODE.sub("_", name).strip("_") if _UNSAFE_NODE.search(name) else name
+        base = "N_" + name if name in ("", "0") else name
+        base = "N_unnamed" if base == "N_" else base
+        name, n = base, 2
+        while name.lower() in self._taken:
+            name, n = f"{base}_{n}", n + 1
+        self._taken.add(name.lower())
+        self._node[net] = name
+        if name != net:
+            self.renames[net] = name
+
+    def __call__(self, net: str) -> str:
+        if net not in self._node:
+            self._assign(net)
+        return self._node[net]
 
 
 def _prefix_of(component: dict[str, Any]) -> str:
@@ -106,12 +149,16 @@ def _prefix_of(component: dict[str, Any]) -> str:
     return ""
 
 
+def _values_of(component: dict[str, Any]) -> list[str]:
+    """What the sheet says the value is, the best source first."""
+    found = [str(component.get(key) or "").strip()
+             for key in ("value", "suggested_value", "comment")]
+    # "=Value" is a reference to another parameter that was not resolved.
+    return [v for v in found if v and not v.startswith("=")]
+
+
 def _value_of(component: dict[str, Any]) -> str:
-    for key in ("value", "suggested_value", "comment"):
-        value = str(component.get(key) or "").strip()
-        if value:
-            return value
-    return ""
+    return next(iter(_values_of(component)), "")
 
 
 def _pins_in_order(pins: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -194,7 +241,13 @@ def build_deck(components: list[dict[str, Any]],
             f"on_missing_model='placeholder' to emit a deck that leaves "
             f"them as comments and will not run until they are filled in."))
 
-    renames: dict[str, str] = {}
+    ground_key = ground_net.strip().upper()
+    node_of = _Nodes([net for pins in connectivity.values() for pin in pins or []
+                      for net in [str(pin.get("net") or "").strip()]
+                      if net.upper() != ground_key])
+    renames = node_of.renames
+    value_readings: dict[str, dict[str, str]] = {}
+    value_problems: list[dict[str, str]] = []
     lines: list[str] = []
     emitted: list[str] = []
     skipped: list[dict[str, str]] = []
@@ -220,7 +273,6 @@ def build_deck(components: list[dict[str, Any]],
             n += 1
         include_names[path] = name
         model_files.append({"path": path, "include_as": name})
-    ground_key = ground_net.strip().upper()
 
     for component in sorted(components, key=lambda c: str(c.get("designator", ""))):
         designator = str(component.get("designator", "")).strip()
@@ -229,6 +281,11 @@ def build_deck(components: list[dict[str, Any]],
         if designator in missing:
             lines.append(f"* {designator} needs a manufacturer SPICE model; not emitted")
             skipped.append({"designator": designator, "why": "needs a vendor model"})
+            continue
+
+        if not_fitted(*_values_of(component)):
+            lines.append(f"* {designator} is marked as not fitted")
+            skipped.append({"designator": designator, "why": "marked as not fitted"})
             continue
 
         prefix = _prefix_of(component)
@@ -300,7 +357,7 @@ def build_deck(components: list[dict[str, Any]],
                 ground_seen = True
                 nodes.append("0")
             else:
-                nodes.append(_sanitise_node(net, renames))
+                nodes.append(node_of(net))
         if not nodes:
             skipped.append({"designator": designator,
                             "why": "at least one pin is on no net"})
@@ -319,6 +376,20 @@ def build_deck(components: list[dict[str, Any]],
         if not value:
             skipped.append({"designator": designator, "why": "no value"})
             continue
+        if prefix in "RLC" and not model.get("name"):
+            tries = [(raw, *to_spice(raw, prefix)) for raw in _values_of(component)]
+            read = next((t for t in tries if t[1]), None)
+            if read is None:
+                lines.append(f"* {designator} left out: its value could not be read")
+                value_problems.append({"designator": designator, "value": value,
+                                       "why": tries[0][2]})
+                skipped.append({"designator": designator, "why": tries[0][2]})
+                continue
+            value = read[1]
+            if value != read[0]:
+                value_readings[designator] = {"sheet": read[0], "deck": value}
+        else:
+            value = ascii_only(value)
         if model.get("file"):
             include(str(model["file"]))
 
@@ -371,6 +442,14 @@ def build_deck(components: list[dict[str, Any]],
                                   f"sim_set_pin_map, or pass on_missing_model="
                                   f"'placeholder' to get the rest as a starting point."))
 
+    if value_problems and on_missing_model == "refuse":
+        listed = "; ".join(f"{p['designator']}: {p['why']}" for p in value_problems)
+        return DeckResult(ok=False, skipped=skipped, missing_models=missing,
+                          net_renames=renames, value_problems=value_problems,
+                          reason=(f"values that could not be read: {listed}. Correct them on "
+                                  f"the sheet, or pass on_missing_model='placeholder' to "
+                                  f"leave those parts out as comments."))
+
     if not ground_seen:
         return DeckResult(ok=False, skipped=skipped, missing_models=missing,
                           net_renames=renames, reason=(
@@ -387,4 +466,5 @@ def build_deck(components: list[dict[str, Any]],
                       skipped=skipped, pin_order_assumptions=assumptions,
                       net_renames=renames, missing_models=missing,
                       model_files=model_files, pin_maps=used_maps,
-                      pin_map_problems=map_problems)
+                      pin_map_problems=map_problems, value_readings=value_readings,
+                      value_problems=value_problems)

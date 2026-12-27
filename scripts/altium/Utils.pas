@@ -502,11 +502,15 @@ Begin
     For I := 1 To Length(Tmp) Do
     Begin
         O := Ord(Tmp[I]);
-        If (O >= 128) Or ((O < 32) And (O <> 9) And (O <> 10) And (O <> 13)) Then
-        Begin
-            NeedsCharLoop := True;
-            Break;
-        End;
+        { Two comparisons for an ordinary character. This line runs once   }
+        { per character of every reply, and the script engine evaluates    }
+        { the whole condition each time.                                   }
+        If (O < 32) Or (O >= 128) Then
+            If (O <> 9) And (O <> 10) And (O <> 13) Then
+            Begin
+                NeedsCharLoop := True;
+                Break;
+            End;
     End;
 
     If Not NeedsCharLoop Then
@@ -702,13 +706,45 @@ Begin
     Except Result := ''; End;
 End;
 
+{ Put an OPEN document in front by its full path. True only when it is the }
+{ one in front afterwards; a closed one is never opened here. The front is }
+{ read from the editor's view, which gives a full path where DM_FullPath    }
+{ gives a bare name (a document outside every project).                    }
+Function ShowOpenDocument(Path : String) : Boolean;
+Var
+    ServerDoc : IServerDocument;
+    View : IServerDocumentView;
+    Front : String;
+Begin
+    Result := False;
+    If Path = '' Then Exit;
+    ServerDoc := Nil;
+    Try ServerDoc := Client.GetDocumentByPath(Path); Except ServerDoc := Nil; End;
+    If ServerDoc = Nil Then Exit;
+    Try Client.ShowDocument(ServerDoc); Except End;
+    Front := '';
+    Try
+        View := Client.CurrentView;
+        If View <> Nil Then Front := View.OwnerDocument.FileName;
+    Except Front := ''; End;
+    Result := (Front <> '') And (UpperCase(CanonicalPathValue('path', Front))
+        = UpperCase(CanonicalPathValue('path', Path)));
+End;
+
 Procedure RestoreFocusedDoc(SavedPath : String);
+Var
+    Full : String;
 Begin
     { Nothing to go back to, or never left. Both are the common case, and }
     { re-opening the document that is already focused would cost a        }
     { process call on every read for no reason.                            }
     If SavedPath = '' Then Exit;
     If UpperCase(CurrentFocusedDocPath(0)) = UpperCase(SavedPath) Then Exit;
+    { The document was in front a moment ago, so it is open: shown, not }
+    { opened again, which took as long as the read it follows.          }
+    Full := SavedPath;
+    If Not LooksAbsolutePath(Full) Then Full := ResolveLoadedDocPath(Full);
+    If ShowOpenDocument(Full) Then Exit;
 
     Try
         ResetParameters;

@@ -124,7 +124,11 @@ Begin
             + ',' + JsonStr('last_command', EdPart(Body, Chr(2), 4));
 End;
 
-Function App_GetOpenDocuments(RequestId : String) : String;
+{ Params: extensions (optional) - only documents with one of these file     }
+{ extensions, as '|.pcblib|.schlib|'. The rest are passed over by name,      }
+{ before the path, lookup and escaping each listed document costs; a caller }
+{ that wants the open libraries of an 800-document workspace asks this way. }
+Function App_GetOpenDocuments(Params : String; RequestId : String) : String;
 Var
     Workspace : IWorkspace;
     Project : IProject;
@@ -132,10 +136,11 @@ Var
     ServerDoc : IServerDocument;
     Parts : TStringList;
     I, J : Integer;
-    FileName, FullPath, Kind, LoadedStr, Sep : String;
+    FileName, FullPath, Kind, LoadedStr, Sep, Wanted : String;
     DocModified : Boolean;
 Begin
     EdRefresh(0);
+    Wanted := LowerCase(ExtractJsonValue(Params, 'extensions'));
     Workspace := GetWorkspace;
     // Entries are joined once at the end. Appended one by one to a single
     // string, each entry copied every entry before it, so the cost grew
@@ -155,6 +160,8 @@ Begin
                     If Doc <> Nil Then
                     Begin
                         FileName := Doc.DM_FileName;
+                        If Wanted <> '' Then
+                            If Pos('|' + LowerCase(ExtractFileExt(FileName)) + '|', Wanted) = 0 Then Continue;
                         Kind := Doc.DM_DocumentKind;
 
                         // "loaded" means the document is actually resident in
@@ -2362,7 +2369,7 @@ Begin
         'ping':                Result := App_Ping(RequestId);
         'exit_active_command': Result := App_ExitActiveCommand(RequestId);
         'get_version':         Result := App_GetVersion(RequestId);
-        'get_open_documents':  Result := App_GetOpenDocuments(RequestId);
+        'get_open_documents':  Result := App_GetOpenDocuments(Params, RequestId);
         'get_active_document': Result := App_GetActiveDocument(RequestId);
         'set_active_document': Result := App_SetActiveDocument(Params, RequestId);
         'close_document':      Result := App_CloseDocument(Params, RequestId);

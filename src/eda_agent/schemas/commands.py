@@ -30,6 +30,11 @@ class EmptyParams(BaseModel):
     """Schema for commands that take no parameters."""
 
 
+class OpenDocumentsParams(BaseModel):
+    #: ``|.pcblib|.schlib|``: only documents with one of these extensions.
+    extensions: str = ""
+
+
 class PingResponse(BaseModel):
     pong: bool
     script_version: str
@@ -46,7 +51,7 @@ register_command(
 
 register_command(
     "application.get_open_documents",
-    params_model=EmptyParams,
+    params_model=OpenDocumentsParams,
     description="List all open documents across all open projects.",
 )
 

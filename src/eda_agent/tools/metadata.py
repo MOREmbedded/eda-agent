@@ -122,7 +122,7 @@ _SIMULATOR_TOOLS = frozenset({
     "audit_find_missing_decoupling",
     "audit_find_pin_net_name_mismatches",
     "audit_find_unconnected_ic_pins", "design_lint_report",
-    "eng_compare_live_ipc_footprint", "eng_eco_preview_live",
+    "design_plan_power_tree", "eng_compare_live_ipc_footprint", "eng_eco_preview_live",
     "lib_add_footprint_arc", "lib_add_footprint_pad",
     "lib_add_footprint_pads", "lib_add_footprint_track",
     "lib_add_footprint_tracks", "lib_add_pins",
@@ -192,7 +192,7 @@ _OFFLINE_TOOLS = frozenset({
 })
 
 _ENGINEERING_EXTERNAL = frozenset({
-    "eng_compare_live_ipc_footprint", "eng_ltspice_run", "eng_ltspice_trace",
+    "eng_compare_live_ipc_footprint", "eng_ltspice_run", "eng_ltspice_run_file",
     # Reads the live schematic (readiness + connectivity) before it can
     # emit anything, unlike the rest of the eng_ltspice_* family, which
     # parses text it was handed.
@@ -242,6 +242,7 @@ _DESIGN_BRIDGE = frozenset(
         # degraded result rather than an error, and calling it offline
         # is what sends somebody to rely on that result.
         "design_plan_from_sheet",
+        "design_plan_power_tree",
     }
 )
 
