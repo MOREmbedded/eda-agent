@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """The document list can leave out the members the editor has not loaded.
 
 A workspace of 895 documents took 2.5 to 2.8 s to list, every member
