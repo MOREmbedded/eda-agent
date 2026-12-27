@@ -909,7 +909,10 @@ def register_application_tools(mcp):
 
         A file marked read-only on disk is not written: it is listed in
         ``read_only_not_saved``, and ``saved`` is false when any of them
-        holds edits (``read_only_unsaved``).
+        holds edits (``read_only_unsaved``). An item opened from an Altium
+        365 server is never saved locally, which loses its edits on close:
+        ``server_items_not_saved`` names it, ``saved`` is false, and the
+        user saves it with File > Save to Server. Do not retry.
 
         Returns:
             Dict with ``saved``, ``still_dirty``, ``libraries_left_unedited``,
@@ -1366,7 +1369,9 @@ def register_application_tools(mcp):
         the loop, so detach only when done. With
         EDA_AGENT_ALTIUM_SCRIPT_PROJECT set, the next command starts it
         again. Without it the user must run StartMCPServer (File > Run
-        Script) before any more tools work.
+        Script) before any more tools work. Items opened from an Altium 365
+        server are not saved: ``server_items_not_saved`` names those with
+        edits, which stay open for the user to Save to Server.
 
         Returns:
             attached False always; stopped True only when Altium answered
@@ -1387,7 +1392,8 @@ def register_application_tools(mcp):
             out = {"attached": False, "stopped": True,
                    "message": "Detached from Altium Designer and stopped MCP server"}
             for key in ("edited_saved", "clean_left_alone",
-                        "saving_off", "not_saved", "saving_note"):
+                        "saving_off", "not_saved", "saving_note",
+                        "server_items_not_saved", "server_items_note"):
                 if key in reply:
                     out[key] = reply[key]
             return out

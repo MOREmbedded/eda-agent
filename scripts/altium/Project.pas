@@ -712,6 +712,20 @@ Begin
                         + 'to discard the edits."}');
                     Exit;
                 End;
+                If ServerItemFiles <> '' Then
+                Begin
+                    Result := BuildSuccessResponse(RequestId,
+                        '{"success":false,"closed":false,"project_path":"'
+                        + EscapeJsonString(ProjectPath) + '"'
+                        + ',"saved":false,"discarded":[],"attempts":0'
+                        + ',"closed_instead":[]'
+                        + ',"reason":"Documents with unsaved edits were '
+                        + 'opened from the server (server_items_not_saved), '
+                        + 'so they were not saved locally and nothing was '
+                        + 'closed. The user saves them with File > Save to '
+                        + 'Server first."}');
+                    Exit;
+                End;
                 Unwritten := UnwrittenProjectMembers(Project);
             End
             Else

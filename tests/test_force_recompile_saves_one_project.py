@@ -62,6 +62,8 @@ type
     InitAge : LongInt;
     procedure SetModified(B : Boolean);
     procedure DoFileSave(Kind : String);
+    procedure Focus;
+    property FileName : String read Path;
   end;
   IServerDocument = TServerDoc;
   TDocRef = class
@@ -81,7 +83,7 @@ type
   end;
 
 var
-  SavePassSeen, SkippedLibNames, SaveScope, HeldFiles, WritesFailedAt, ReadOnlyFiles : String;
+  SavePassSeen, SkippedLibNames, SaveScope, HeldFiles, WritesFailedAt, ReadOnlyFiles, ServerItemFiles : String;
   LibsSkippedClean, CleanLeftAlone, SaveAttempts, SavesHeld, WritesFailed, ReadOnlyUnsaved : Integer;
   SavingOff : Boolean;
   Client : TClient;
@@ -104,6 +106,24 @@ begin
   AssignFile(F, Path); Rewrite(F); WriteLn(F, 'saved'); CloseFile(F);
   if KeepsAge then FileSetDate(Path, InitAge);
   Modified := False;
+end;
+
+procedure TServerDoc.Focus;
+begin
+end;
+
+{ File > Save through the editor. It writes nothing here, so a save the
+  server declined stays unwritten. }
+procedure ResetParameters;
+begin
+end;
+
+procedure AddStringParameter(Name, Value : String);
+begin
+end;
+
+procedure RunProcess(Name : String);
+begin
 end;
 
 function TProj.DM_LogicalDocumentCount : Integer;
@@ -134,6 +154,11 @@ end;
 function DocWasEdited(FilePath : String) : Boolean;
 begin
   Result := Edited.IndexOf(UpperCase(FilePath)) >= 0;
+end;
+
+function DocEditedExactly(FilePath : String) : Boolean;
+begin
+  Result := DocWasEdited(FilePath);
 end;
 
 procedure ForgetDocEdited(FilePath : String);
@@ -231,7 +256,8 @@ def _run_save_pass(tmp_path: Path) -> dict[str, dict[str, str]]:
     if not fpc:
         pytest.skip("Free Pascal Compiler (fpc) is not installed or not on PATH")
     routines = [_whole("Main.pas", n) for n in (
-        "NoteWriteFailed", "SaveHeldBack", "ReadOnlyHeld", "SaveOneDocByDocRef", "SaveProjectSheets")]
+        "NoteWriteFailed", "SaveHeldBack", "ReadOnlyHeld", "IsServerItemPath",
+        "ServerItemHeld", "SaveOneDocByDocRef", "SaveProjectSheets")]
     # DelphiScript builds a set with MkSet; Free Pascal writes it literally.
     routines = [r.replace("MkSet(rfReplaceAll)", "[rfReplaceAll]") for r in routines]
     program = "\n".join(["program saves;", "{$mode delphi}{$H+}",

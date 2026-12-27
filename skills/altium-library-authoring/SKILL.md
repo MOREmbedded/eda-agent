@@ -36,8 +36,11 @@ The binding rules for this skill are in [RULES.md](RULES.md), generated from
 | 4. Open, with units, grids, hidden pins | `lib_open_library` (every library in one call) | `sch_set_units`, `obj_set_grid`, `pcb_set_grids` |
 | 5. House markings | `lib_finish_footprint`, `lib_finish_symbol` | texts, arcs and regions one at a time |
 | 6. Check | `lib_verify_item`, then `lib_check_rules` | reading objects back by hand |
+| 7. Before the user saves | `lib_presave_check`: READY or BLOCKED | "all OK" from memory |
 
-Changing an existing item: `altium365_where_used` first, for all items at once.
+Changing an existing item: `altium365_where_used` first, for all items at once, and `lib_presave_baseline`
+right after opening it from the server. Hand over for Save to Server only what `lib_presave_check` calls READY,
+and quote its verdict.
 
 ## Before creating anything in Altium
 - Load the rules first: `lib_get_rules` with the object kind (symbol, footprint, model3d, a365-item). Altium edit tools
@@ -73,7 +76,7 @@ Changing an existing item: `altium365_where_used` first, for all items at once.
   Tools|Document Options cannot be set by a script: click the label, verify by screenshot.
 
 ## Altium PcbLib
-- `.Designator` text: Text type STRING, never Frame. A Frame's Location is its lower-left corner, so it never reads 0,0.
+- `.Designator` text: Text type STRING, never Frame. A Frame's Location is its lower-left corner, so it never reads 0,0. The x, y the tools read are the text's corner: a right one 1 mm high reads -4.998, -0.333 mm. Never move it because of that.
   `lib_add_footprint_text(justification="center", frame_width=...)` makes a Frame: convert it and read it back.
 - Silkscreen check on every footprint created or touched, existing ones included: read TopOverlay and BottomOverlay back;
   no track, arc or region on a pad or inside its mask clearance. Corner triangles and fills left by a wizard or an older

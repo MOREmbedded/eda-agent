@@ -20,7 +20,7 @@ import math
 from typing import Any, Iterable, Optional
 
 from .library_verify import (
-    FAIL, PASS, Rule, Shape, _f, _is_silk, _on_layer, _pad_shape, _params, gap, verify,
+    FAIL, PASS, UNKNOWN, Rule, Shape, _f, _is_silk, _on_layer, _pad_shape, _params, gap, verify,
 )
 
 DESIGNATOR = ".Designator"
@@ -249,13 +249,22 @@ def plan_footprint(target: dict, reference: Optional[dict], rules: list[Rule],
         res = status.get(des_rule.id, {})
         if res.get("status") == PASS:
             steps.append(_step("designator", "ok", res.get("message", "")))
+        elif res.get("status") == UNKNOWN and _designators(target):
+            # Not known to be wrong: one placed by hand is not replaced.
+            steps.append(_step("designator", "manual", "the .Designator there was left alone: "
+                               + res.get("message", "")))
         else:
             p = _params(des_rule)
             style = dict((marks or {}).get("designator") or {})
             layer = str(p.get("layer") or style.get("layer") or "")
             height = _f(p.get("height_mm")) or _f(style.get("height")) or _f(style.get("size"))
-            stroke = _f(p.get("stroke_mm")) or _f(style.get("stroke_width"))
-            font = str(p.get("font") or style.get("font_name") or "")
+            stroke = (_f(p.get("stroke_width_mm")) or _f(p.get("stroke_mm"))
+                      or _f(style.get("stroke_width")))
+            # A stroke text carries a TrueType name too ("Arial"), unused.
+            font = str(p.get("font") or (style.get("font_name") if _f(style.get("text_kind"))
+                                         else "") or "")
+            if font.strip().lower() in ("stroke", "default"):
+                font = ""
             missing = [n for n, v in (("layer", layer), ("height", height)) if not v]
             if missing:
                 steps.append(_step("designator", "manual",

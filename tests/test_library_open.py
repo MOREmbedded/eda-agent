@@ -78,6 +78,8 @@ def test_several_libraries_get_their_options_in_one_call(monkeypatch):
     pcb = altium.options["C:/a/F1.PcbLib"]
     assert pcb["display_unit"] == pcb["snap_unit"] == "mm"
     assert pcb["snap_x"] * 0.0254 == pytest.approx(0.025, abs=1e-12)
+    assert got["libraries"][2]["set"] == {"display_unit": "mm", "snap_unit": "mm",
+                                          "snap_grid_mm": 0.025}
     assert altium.front == "C:/a/F1.PcbLib"
 
 

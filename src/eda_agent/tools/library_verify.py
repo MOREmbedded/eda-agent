@@ -48,6 +48,7 @@ def load_rules(kind: str, workspace: Optional[Path], extra: Optional[list] = Non
 
 
 async def footprint_snapshot(bridge, name: str, library_path: str) -> dict:
+    from ..library_verify import name_layers
     from .rows import _scope_wire, decode_reply, field_types, rows_as_dicts
     prims = await bridge.send_command_async(
         "library.get_footprint_primitives",
@@ -57,16 +58,30 @@ async def footprint_snapshot(bridge, name: str, library_path: str) -> dict:
     types = await field_types(bridge, "pcblib", "text")
     params = {"doc": "pcblib", "kind": "text", "layer": "", "where": "",
               "fields": "text,layer,multiline,justification,x,y,height,stroke_width,font_name,"
-                        "text_kind,rotation",
+                        "text_kind,rotation,font_id,mirrored",
               "offset": "0", "limit": "0",
               "library_path": library_path, **_scope_wire({"footprint": name}, "mm")}
     texts = decode_reply(await bridge.send_command_async("rows.read_rows", params), types, "mm")
-    return {"primitives": prims if isinstance(prims, dict) else {},
+    snap = {"primitives": prims if isinstance(prims, dict) else {},
             "pads": (pads or {}).get("pads") if isinstance(pads, dict) else [],
             "text_rows": rows_as_dicts(texts) if isinstance(texts, dict) else []}
+    return name_layers(snap, await _mech_layers(bridge, library_path))
 
 
-async def symbol_snapshot(bridge, name: str, library_path: str) -> dict:
+async def _mech_layers(bridge, library_path: str) -> list[dict]:
+    """The library's mechanical layers with the names it gives them, []
+    when they cannot be read (a check then says it does not know)."""
+    try:
+        reply = await bridge.send_command_async(
+            "library.get_mech_layers", {"library_path": library_path} if library_path else {})
+    except Exception:  # noqa: BLE001  the checks work without the names
+        return []
+    layers = reply.get("layers") if isinstance(reply, dict) else None
+    return [m for m in layers or [] if isinstance(m, dict)]
+
+
+async def symbol_snapshot(bridge, name: str, library_path: str,
+                          graphics: bool = True) -> dict:
     from .rows import _scope_wire, decode_reply, field_types, rows_as_dicts
     types = await field_types(bridge, "schlib", "pin")
     params = {"doc": "schlib", "kind": "pin", "layer": "", "where": "",
@@ -75,7 +90,36 @@ async def symbol_snapshot(bridge, name: str, library_path: str) -> dict:
               "offset": "0", "limit": "0", "library_path": library_path,
               **_scope_wire({"symbol": name}, "mil")}
     reply = decode_reply(await bridge.send_command_async("rows.read_rows", params), types, "mil")
-    return {"pins": rows_as_dicts(reply) if isinstance(reply, dict) else []}
+    snap: dict[str, Any] = {"pins": rows_as_dicts(reply) if isinstance(reply, dict) else []}
+    if graphics:
+        snap.update(await symbol_graphics(bridge, name, library_path))
+    return snap
+
+
+#: The drawing a symbol overlap check needs, per kind.
+_GRAPHIC_FIELDS = {"rectangles": ("rectangle", "part,mode,x1,y1,x2,y2"),
+                   "texts": ("text", "part,mode,x,y,text")}
+
+
+async def symbol_graphics(bridge, name: str, library_path: str) -> dict:
+    """The rectangles and texts of a symbol (every part), for the overlap
+    check. A kind the bridge could not read is left out, and the check
+    then says it was not read."""
+    from .rows import _scope_wire, decode_reply, field_types, rows_as_dicts
+    out: dict[str, Any] = {}
+    for key, (kind, fields) in _GRAPHIC_FIELDS.items():
+        try:
+            types = await field_types(bridge, "schlib", kind)
+            params = {"doc": "schlib", "kind": kind, "layer": "", "where": "",
+                      "fields": fields, "offset": "0", "limit": "0",
+                      "library_path": library_path, **_scope_wire({"symbol": name}, "mil")}
+            reply = decode_reply(await bridge.send_command_async("rows.read_rows", params),
+                                 types, "mil")
+        except Exception:  # noqa: BLE001  an older script without the kind
+            continue
+        if isinstance(reply, dict) and not reply.get("error"):
+            out[key] = rows_as_dicts(reply)
+    return out
 
 
 def gate_verdicts(report: dict) -> dict[str, str]:
@@ -105,7 +149,9 @@ def register_library_verify_tools(mcp) -> None:
         workspace's own rule of the same id) and carry their values in
         ``params``; a check whose rule the workspace lacks does not run.
         Footprint checks: footprint.designator-string (one
-        .Designator, String not Frame, centred on x_mm/y_mm, on ``layer``),
+        .Designator, String not Frame, centred on x_mm/y_mm, on ``layer``,
+        its Location worked out from the text's corner, which is all
+        Altium's API gives),
         footprint.silk-not-on-pads (real silk-to-copper gap, rotated pads),
         footprint.mm-on-grid, footprint.pin1-assembly-marker (filled
         triangle + circle on the assembly layer), footprint.silk-pin1-dot,
@@ -167,4 +213,4 @@ def register_library_verify_tools(mcp) -> None:
 
 
 __all__ = ["register_library_verify_tools", "load_rules", "gate_verdicts", "footprint_snapshot",
-           "symbol_snapshot"]
+           "symbol_snapshot", "symbol_graphics"]

@@ -226,6 +226,7 @@ def test_no_relaunch_leaves_the_loop_and_says_so(clones):
     out = updates.apply(relaunch=False)
     assert steps == [["install-scripts", "--force"]]
     assert "relaunch --restart" in out["next_step"]
+    assert "already runs the new scripts" not in out["next_step"]
 
 
 @pytest.mark.parametrize("local", ["edit", "commit", "branch"])

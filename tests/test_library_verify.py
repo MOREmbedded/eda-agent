@@ -181,13 +181,15 @@ def test_tool_reads_the_bridge_and_applies_rule_overrides(monkeypatch, tmp_path)
                 return snap["primitives"]
             if command == "library.get_pad_geometry":
                 return {"pads": snap["pads"]}
+            if command == "library.get_mech_layers":
+                return {"layers": [{"layer": "Mechanical19", "name": "Top Designator"}]}
             if command == "rows.list_kinds":
                 return {"kinds": [{"doc": "pcblib", "kind": "text", "fields": [
                     {"name": "text", "type": "s"}, {"name": "layer", "type": "s"},
                     {"name": "multiline", "type": "b"}]}]}
             if command == "rows.read_rows":
                 return {"fields": ["id", "text", "layer", "multiline"],
-                        "rows": [["7", ".Designator", "Top Designator", "true"]]}
+                        "rows": [["7", ".Designator", "Mechanical19", "true"]]}
             raise AssertionError(command)
 
     monkeypatch.setattr(tool, "get_bridge", lambda: Bridge())
@@ -207,7 +209,7 @@ def test_tool_reads_the_bridge_and_applies_rule_overrides(monkeypatch, tmp_path)
                 "params": {"layer": "Top Designator"}}]))
     assert report["ok"] and report["verdict"] == "fail"
     res = next(r for r in report["results"] if r["rule"] == "footprint.designator-string")
-    assert "FRAME" in res["message"]
+    assert "FRAME" in res["message"] and "not on" not in res["message"]
     assert report["verdicts"]["footprint.designator-string"].startswith("fail: ")
     assert report["verdicts"]["footprint.silk-not-on-pads"] == "pass"
     bad = asyncio.run(found["lib_verify_item"]("thing", "x"))

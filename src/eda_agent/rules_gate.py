@@ -299,6 +299,10 @@ def check_results(kind: str, item: str, results: dict[str, str],
         from .library_verify import AUTOMATIC_ONLY
     except ImportError:  # pragma: no cover  the module ships with the gate
         AUTOMATIC_ONLY = frozenset()
+    try:
+        from .library_verify import PRESAVE_ONLY
+    except ImportError:  # pragma: no cover
+        PRESAVE_ONLY = frozenset()
     rules = rules_for(kind, ws)
     machine = {k: str(v).strip() for k, v in (machine or {}).items()}
     typed = {k: v for k, v in (results or {}).items()
@@ -329,9 +333,17 @@ def check_results(kind: str, item: str, results: dict[str, str],
         out["needs_automatic_check"] = needs_check
         out["typed_answers_ignored"] = ignored
         if needs_check:
-            out["next"] = ("run lib_verify_item on the item: "
-                           + ", ".join(needs_check) + " count only from its automatic "
-                           "check, never from a typed answer. " + out["next"])
+            presave = [r for r in needs_check if r in PRESAVE_ONLY]
+            others = [r for r in needs_check if r not in PRESAVE_ONLY]
+            steps = []
+            if others:
+                steps.append("run lib_verify_item on the item: " + ", ".join(others)
+                             + " count only from its automatic check, never from a typed "
+                             "answer.")
+            if presave:
+                steps.append("run lib_presave_check on the item: " + ", ".join(presave)
+                             + " need the server copy and where-used, which only it reads.")
+            out["next"] = " ".join(steps) + " " + out["next"]
     return out
 
 

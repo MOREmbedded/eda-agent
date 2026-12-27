@@ -32,6 +32,19 @@ maturity classification for every tool.
   compiled netlist. UNVERIFIED: the draft against a live Altium project, and
   a written file opened in LTpowerPlanner. See `docs/POWER_TREE.md`.
 
+- **`lib_presave_check`: READY or BLOCKED before Save to Server.** One
+  read-only call runs every automatic house rule, the new overlap checks
+  (`symbol.no-overlaps`, `footprint.no-overlaps`) and compares every pin
+  (pad) with the server copy; a used item may not move a pin, and "used"
+  comes from the where-used index over every Altium 365 project and
+  release, refreshed first. The released symbol revision is downloaded
+  and read without Altium (`read_schlib_pins`, which reads Altium's binary
+  pin records); `lib_presave_baseline` keeps a footprint's pads (or a
+  symbol's pins) as opened from the server. The rules gate takes the new
+  rules only from these checks. UNVERIFIED live: the reader matched 17
+  released symbols pin for pin with Altium's own reads, but the tool has
+  not run against a live Altium session yet.
+
 ### Changed
 
 - **Library reads and edits no longer reopen a library that is open.**
@@ -44,7 +57,19 @@ maturity classification for every tool.
   than once per pin. `application.get_open_documents` takes `extensions`,
   so the calls that look for open libraries skip the other documents by
   name. Escaping a reply costs two comparisons a character, not five.
-  Script 2026.12.24.1. UNVERIFIED live.
+  UNVERIFIED live.
+- **Items opened from an Altium 365 server are never saved locally.** A
+  plain save clears the modified flag of such an item, and Altium then
+  closes it without its Save to Server prompt and drops the edits.
+  `app_detach`, `app_save_all`, `app_save_document`, `app_reload_document`
+  with `save_before_close`, a saving `proj_close` and the library refresh
+  leave it open and modified, and name it in `server_items_not_saved`.
+  Altium's own Save commands are refused through the bridge while one holds
+  edits. The idle stop never saved anything. Script 2026.12.24.2.
+  UNVERIFIED live.
+- **Signal-integrity checks solve each trace cross-section once.** The
+  conductor-loss solve was repeated for every net and every run of the same
+  width on the same layer, seconds each time. The numbers do not change.
 - `app_list_documents` without a filter answers the loaded and unsaved
   documents of a workspace of more than 60, and counts the rest by folder
   in a last row; it was 40,000 tokens a call on a large workspace.
@@ -95,10 +120,42 @@ maturity classification for every tool.
   left-bottom String at 0, 0 passed). The rules gate takes
   `footprint.designator-string` only from that automatic check: a typed
   "pass" is ignored, and an automatic fail can no longer be overridden
-  by an answer. Script 2026.12.23.3. UNVERIFIED live: that Altium
-  reports a String's justification through `MultilineTextAutoPosition`.
+  by an answer. Script 2026.12.23.3.
+- **A right `.Designator` is no longer reported as wrong.** Checked live on
+  AD 26.12: Altium reports a String's justification, but its API gives the
+  text's lower-left corner, not the Location in Properties, so a
+  `.Designator` centred by hand at 0, 0 read -4.998, -0.333 mm and failed.
+  `lib_verify_item` and `lib_add_footprint_text` now work the Location out
+  from that corner (default stroke font; any other font is reported as not
+  known, never as right or wrong). Rules may name a layer the way the
+  library does: "Top Designator" is found on Mechanical19, also for the
+  pin-1 assembly marker, and "Mechanical1" no longer matches Mechanical19.
+- `lib_add_footprint_text` puts a centred text's corner where its centre
+  lands on x, y; it put the corner itself there. Script 2026.12.24.3.
+  UNVERIFIED live.
+- `lib_finish_footprint` leaves a `.Designator` it cannot judge alone
+  instead of replacing it, takes the rule's `stroke_width_mm`, and no longer
+  turns a stroke text into TrueType because the reference carries an unused
+  font name.
+- `lib_open_library` reports the footprint snap grid in mm.
 
 ### Added
+
+- **Copies of unsaved library edits, kept outside Altium**
+  (`eda-agent edit-backup`). An item opened from the server is edited in
+  Altium's memory; its edit cache holds only the copy from the open, so a
+  crash takes every unsaved edit, and a local save is no way out (it
+  clears the modified flag and Altium then deletes the cache folder). The
+  one route to disk without a save is Altium's own Auto Save, which writes
+  a copy and leaves the document modified. A watcher, started with every
+  server when `~/.eda-agent/edit_backup.json` enables it (one per backup
+  folder however many servers run), copies Auto Save's output and the edit
+  cache into a history per file, named by item revision, deduplicated by
+  SHA-256 and pruned past 200 copies and 60 days. `list` finds them,
+  `restore` copies one out to a folder of its own to open beside the item.
+  It copies files only: no document is opened, Altium is never called and
+  nothing is written into Altium's folders. UNVERIFIED live: whether Auto
+  Save writes copies of items opened from the server has not been watched.
 
 - **A Stages tab in the dashboard.** Every tracked project on the road from
   Feasibility through EVT, DVT and PVT to Production: which stage it is in
@@ -118,12 +175,14 @@ maturity classification for every tool.
   (current design, all variants, and every release) into an offline index;
   `altium365_where_used` answers from it for any number of items at once and
   says "not used" only when every project was read. Command:
-  `eda-agent altium365-scan-where-used`. UNVERIFIED live.
+  `eda-agent altium365-scan-where-used`. Checked live on a workspace of
+  53 projects: the first scan took 6 minutes, an answer for five symbols
+  0.02 s, and it agreed with a count made by hand.
 - **A library opened ready to work in.** `lib_open_library` opens symbol and
   footprint libraries and sets units, grids and hidden pins from the
   profile's `document_settings.json` in one call, reads them back, and lists
-  the options no script can set. UNVERIFIED live: the hidden-pins switch
-  (`library.show_hidden_pins`).
+  the options no script can set. Checked live on AD 26.12, hidden pins
+  included.
 - **Plan first, checked.** The rules gate asks for `lib_plan_part` before a
   new library item is drawn and names `part_get_pinout` and the
   `lib_finish_*` recipes for the steps they replace.

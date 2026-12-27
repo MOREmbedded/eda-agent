@@ -699,6 +699,8 @@ GAPS: dict[str, str] = {
     "lib_verify_item": "not ported",
     "lib_finish_footprint": "not ported",
     "lib_finish_symbol": "not ported",
+    "lib_presave_check": "not ported",
+    "lib_presave_baseline": "not ported",
     "lib_audit_footprint_vs_datasheet": "not ported",
     "lib_audit_footprint_vs_package": "not ported",
     "lib_audit_styles": "not ported",

@@ -23,11 +23,17 @@ from eda_agent.tools import library
 PAS = Path(__file__).resolve().parents[1] / "scripts" / "altium"
 
 
+#: Where Altium 26.12 says a 1 mm .Designator is that Properties shows
+#: centred at 0, 0 (read live 2026-12-24, and stored in 33 library files).
+CORNER = {"x": -4.998387, "y": -0.333225}
+
+
 def _snap(**row):
     text_row = {"text": ".Designator", "layer": "Mechanical19", "multiline": False,
-                "justification": 5, **row}
+                "justification": 5, "height": 1.0, "stroke_width": 0.13, "text_kind": 0,
+                "font_id": 1, "rotation": 0, "mirrored": False, **CORNER, **row}
     return {"primitives": {"texts": [{"text": ".Designator", "layer": "Mechanical19",
-                                      "x": 0, "y": 0}]},
+                                      "x": text_row["x"], "y": text_row["y"]}]},
             "text_rows": [text_row]}
 
 
@@ -45,7 +51,7 @@ def test_a_centred_string_passes():
 
 @pytest.mark.parametrize("code,name", [(3, "bottom_left"), (0, "none"), (1, "top_left")])
 def test_a_string_at_0_0_that_is_not_centred_fails(code, name):
-    res = _check(_snap(justification=code))
+    res = _check(_snap(justification=code, x=0, y=0))
     assert res["status"] == "fail"
     assert name in res["message"] and "center" in res["message"]
 
@@ -53,6 +59,65 @@ def test_a_string_at_0_0_that_is_not_centred_fails(code, name):
 def test_an_unread_justification_is_not_a_pass():
     res = _check(_snap(justification=None))
     assert res["status"] == "unknown" and "justification not read" in res["message"]
+
+
+def test_a_centred_string_with_its_corner_on_the_origin_fails():
+    """x, y read 0, 0 and the justification reads centre, yet the text
+    starts at the origin: its Location is half its length away."""
+    res = _check(_snap(x=0, y=0))
+    assert res["status"] == "fail" and "Location (4.998, 0.333) mm" in res["message"]
+
+
+@pytest.mark.parametrize("over,where", [
+    ({}, (0, 0)),
+    ({"x": -4.9974, "y": -0.3592}, (0.001, -0.026)),     # a library file 26 um off
+    ({"height": 0.5, "x": -2.4992, "y": -0.1666}, (0, 0)),
+    ({"rotation": 90, "x": 0.333225, "y": -4.998387}, (0, 0)),
+    ({"justification": 3, "x": 0, "y": 0}, (0, 0)),
+    ({"multiline": True, "x": -5.1284, "y": -0.7964}, (-5.1284, -0.7964)),  # a Frame
+])
+def test_the_location_is_worked_out_from_the_corner(over, where):
+    got, why = lv.designator_location(_snap(**over)["text_rows"][0])
+    assert why == "" and got == pytest.approx(where, abs=1e-4)
+
+
+@pytest.mark.parametrize("over,why", [({"text_kind": 1}, "stroke font"), ({"font_id": 3}, "stroke font"),
+                                      ({"mirrored": "true"}, "mirrored"),
+                                      ({"height": None}, "height")])
+def test_a_location_that_cannot_be_worked_out_is_unknown(over, why):
+    res = _check(_snap(**over))
+    assert res["status"] == "unknown" and why in res["message"]
+
+
+TOP = Rule("footprint.designator-string",
+           params={"layer": "Top Designator", "mech": 19, "tol_mm": 0.001})
+
+
+def test_the_layer_by_the_name_the_library_gives_it():
+    by_name = Rule(TOP.id, params={"layer": "Top Designator"})
+    snap = lv.name_layers(_snap(), [{"layer": "Mechanical19", "name": "Top Designator"}])
+    assert lv.check_designator(by_name, snap)["status"] == "pass"
+    snap = lv.name_layers(_snap(), [{"layer": "Mechanical19", "name": "Bottom Courtyard"}])
+    res = lv.check_designator(by_name, snap)
+    assert res["status"] == "fail" and "Mechanical19 (Bottom Courtyard)" in res["message"]
+    # Names not read: neither on it nor off it.
+    res = lv.check_designator(by_name, _snap())
+    assert res["status"] == "unknown" and "was not read" in res["message"]
+    # The rule's number settles it without a name.
+    assert lv.check_designator(TOP, _snap())["status"] == "pass"
+    assert lv.check_designator(Rule(TOP.id, params={"layer": "Mechanical1"}),
+                               _snap())["status"] == "fail"
+
+
+def test_the_assembly_marker_layer_by_its_name():
+    rule = Rule("footprint.pin1-assembly-marker",
+                params={"layer": "Top Assembly", "triangle_leg_mm": 0.75, "circle_r_mm": 0.5})
+    snap = {"primitives": {
+        "regions": [{"layer": "Mechanical11", "area": 0.28125}],
+        "arcs": [{"layer": "Mechanical11", "r": 0.5, "start": 0, "end": 360}]}}
+    assert lv.check_pin1_assembly(rule, snap)["status"] == "unknown"
+    lv.name_layers(snap, [{"layer": "Mechanical11", "name": "Top Assembly"}])
+    assert lv.check_pin1_assembly(rule, snap)["status"] == "pass"
 
 
 def test_a_workspace_rule_without_justification_still_wants_centre():
@@ -71,6 +136,7 @@ def test_justification_names(name, code):
                                       ("Mechanical 19", "mechanical layer 19", True),
                                       ("Top Designator", "top designator", True),
                                       ("M19", "Mechanical11", False),
+                                      ("Mechanical1", "Mechanical19", False),
                                       ("TopOverlay", "Mechanical19", False)])
 def test_layer_names(a, b, same):
     assert lv.same_layer(a, b) is same
@@ -89,6 +155,18 @@ def test_the_handler_reads_the_justification_back():
     body = text[start:end]
     assert "JustRead := Text.MultilineTextAutoPosition" in body
     assert '"justification_read":' in body
+
+
+def test_the_handler_puts_the_corner_where_the_centre_lands_on_x_y():
+    text = (PAS / "Library.pas").read_text(encoding="utf-8")
+    start = re.search(r"^Function Lib_AddFootprintText\b", text, re.M).start()
+    body = text[start:re.search(r"^Function ", text[start + 10:], re.M).start() + start + 10]
+    single = body[body.index("If SingleLine And (Just > 0)"):]
+    assert "FX := Round(FrameW / 2) - Text.Width;" in single
+    assert "FY := Round(Text.Size / 3);" in single
+    # The frame of a 1 mm .Designator with a 0.13 mm stroke is 10.2568 mm wide.
+    assert 10.2568 / 2 - 0.13 == pytest.approx(-CORNER["x"], abs=1e-4)
+    assert 1 / 3 == pytest.approx(-CORNER["y"], abs=2e-4)
 
 
 def test_the_verify_snapshot_asks_for_the_justification():
@@ -131,7 +209,7 @@ def _tool(monkeypatch, reply, rule_params=None):
 
 
 GOOD = {"success": True, "multiline": False, "justification_read": 5,
-        "x_read_mm": 0, "y_read_mm": 0}
+        "x_read_mm": -2.4992, "y_read_mm": -0.1666}
 
 
 def test_a_bare_designator_call_makes_a_centred_string_on_the_rule_layer(monkeypatch):
@@ -161,7 +239,7 @@ def test_any_other_designator_is_refused_before_altium(monkeypatch, kwargs, why)
 
 def test_the_rule_layer_by_another_name_goes_through(monkeypatch):
     add, bridge = _tool(monkeypatch, GOOD, {"layer": "Mechanical 19"})
-    out = asyncio.run(add(text=".Designator", units="mm", layer="M19"))
+    out = asyncio.run(add(text=".Designator", units="mm", layer="M19", size=0.5))
     assert out.get("ok") is not False and bridge.sent
 
 
@@ -169,11 +247,12 @@ def test_the_rule_layer_by_another_name_goes_through(monkeypatch):
     ({**GOOD, "justification_read": 3}, "bottom_left"),
     ({**GOOD, "multiline": True}, "FRAME"),
     ({**GOOD, "x_read_mm": -0.4}, "Location X"),
+    ({**GOOD, "x_read_mm": 0, "y_read_mm": 0}, "Location X is 2.499"),
     ({k: v for k, v in GOOD.items() if k != "justification_read"}, "not read back"),
 ])
 def test_what_altium_kept_is_read_back(monkeypatch, reply, problem):
     add, _bridge = _tool(monkeypatch, reply, {"layer": "Mechanical19"})
-    out = asyncio.run(add(text=".Designator", units="mm"))
+    out = asyncio.run(add(text=".Designator", units="mm", size=0.5))
     assert out["ok"] is False
     assert any(problem in p for p in out["designator_problems"])
 

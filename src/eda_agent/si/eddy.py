@@ -53,7 +53,8 @@ placed far enough out not to matter.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections import OrderedDict
+from dataclasses import astuple, dataclass
 from typing import Optional, Sequence
 
 import numpy as np
@@ -207,7 +208,34 @@ def _loop_z(m: _Model, f: float, n: int) -> np.ndarray:
     return E.T @ Zc @ E
 
 
+#: The last cross-sections solved. A board check asks for the same trace on
+#: the same layer once per net and once per run, seconds each time.
+_SOLVED: OrderedDict[str, "EddyResult"] = OrderedDict()
+_SOLVED_LIMIT = 256
+
+
 def solve(section: Section, f_max: float = 20e9, points: int = 10,
+          depth_ratio: float = 20.0, cells_per_depth: float = 5.0,
+          f_low: float = 1e3, growth: float = 1.0) -> EddyResult:
+    """:func:`solve_fresh`, or its answer for a section solved before.
+    Treat the arrays as read-only: they are shared."""
+    args = (f_max, points, depth_ratio, cells_per_depth, f_low, growth)
+    key = repr((astuple(section), tuple(float(a) for a in args)))
+    found = _SOLVED.get(key)
+    if found is None:
+        found = solve_fresh(section, *args)
+        for values in (found.freqs, found.Z):
+            values.setflags(write=False)
+        _SOLVED[key] = found
+        while len(_SOLVED) > _SOLVED_LIMIT:
+            try:
+                _SOLVED.popitem(last=False)
+            except KeyError:  # another thread emptied it
+                break
+    return found
+
+
+def solve_fresh(section: Section, f_max: float = 20e9, points: int = 10,
           depth_ratio: float = 20.0, cells_per_depth: float = 5.0,
           f_low: float = 1e3, growth: float = 1.0) -> EddyResult:
     """Loop impedance per metre from ``f_low`` up to the frequency where

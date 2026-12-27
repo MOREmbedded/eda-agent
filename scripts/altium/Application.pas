@@ -599,6 +599,14 @@ Begin
     End;
     If SaveBeforeClose Then
     Begin
+        If ServerItemHeld(ServerDoc, FilePath, True) Then
+        Begin
+            Result := BuildErrorResponse(RequestId, 'SERVER_ITEM',
+                FilePath + ' was opened from the server, so it was not saved '
+                + 'locally and was not reloaded: that can lose its edits. The '
+                + 'user saves it with File > Save to Server.');
+            Exit;
+        End;
         { Saving switched off in the dashboard: skipping the save and then
           reopening from disk would throw the unsaved changes away, so the
           reload is refused instead, which leaves them where they are. }
@@ -1555,7 +1563,7 @@ Function App_SaveDocument(Params : String; RequestId : String) : String;
 Var
     FilePath, Reason : String;
     ServerDoc : IServerDocument;
-    WasModified, Saved, Locked : Boolean;
+    WasModified, Saved, Locked, OnServer : Boolean;
     AgeBefore, AgeAfter : Integer;
 Begin
     FilePath := ExtractJsonValue(Params, 'file_path');
@@ -1580,10 +1588,12 @@ Begin
     { Edits made through the API leave Modified False; the bridge's own   }
     { record of them counts too, as it does when a document is closed.    }
     If DocWasEdited(FilePath) Then WasModified := True;
-    Locked := ReadOnlyHeld(FilePath, WasModified);
+    OnServer := ServerItemHeld(ServerDoc, FilePath, WasModified);
+    Locked := False;
+    If Not OnServer Then Locked := ReadOnlyHeld(FilePath, WasModified);
     AgeBefore := -1;
     Try If FileExists(FilePath) Then AgeBefore := FileAge(FilePath); Except End;
-    If Not Locked Then
+    If (Not Locked) And (Not OnServer) Then
     Begin
         Try ServerDoc.SetModified(True); Except { the file age below decides } End;
         Try ServerDoc.DoFileSave(''); Except { the file age below decides } End;
@@ -1596,7 +1606,12 @@ Begin
     If Saved Then EdForget(FilePath, 'S');
 
     Reason := '';
-    If Locked Then
+    If OnServer Then
+        Reason := 'This item was opened from the server, so no local save was '
+            + 'tried: it would clear the modified flag, and Altium would then '
+            + 'close the tab without its Save to Server prompt and drop the '
+            + 'edits. The user saves it with File > Save to Server.'
+    Else If Locked Then
         Reason := 'The file is marked read-only on disk, so no save was tried. '
             + 'Check it out or clear its read-only attribute, then save again.'
     Else If Not Saved Then
@@ -1620,6 +1635,8 @@ End;
 { Stop the polling loop. Documents a tool edited, or that the editor marks  }
 { modified, are saved first; a clean document is not touched, so detaching  }
 { never rewrites a file nobody changed. app_save_all keeps its full flush.  }
+{ An item opened from the server is not written: it stays open and modified, }
+{ for the user to save there (ServerItemHeld).                              }
 Function App_StopServer(RequestId : String) : String;
 Begin
     SaveScope := 'edited';
@@ -1707,6 +1724,13 @@ Begin
                 + ',"still_dirty":' + IntToStr(StillDirty) + Skipped
                 + ',"reason":"the edited documents are read-only on disk, so '
                 + 'nothing was written: see read_only_not_saved."}')
+        Else If (SaveAttempts = 0) And (ServerItemFiles <> '') Then
+            Result := BuildSuccessResponse(RequestId,
+                '{"saved":false,"documents_seen":' + IntToStr(Seen)
+                + ',"documents_attempted":0,"documents_written":0'
+                + ',"still_dirty":' + IntToStr(StillDirty) + Skipped
+                + ',"reason":"the edited documents were opened from the server, '
+                + 'so nothing was written: see server_items_not_saved."}')
         Else If SaveAttempts = 0 Then
             Result := BuildSuccessResponse(RequestId,
                 '{"saved":true,"documents_seen":' + IntToStr(Seen)
@@ -1730,7 +1754,7 @@ Begin
                 + 'Unwind the active command and retry, or use proj_save."}')
         Else
             Result := BuildSuccessResponse(RequestId,
-                '{"saved":' + BoolToJsonStr(ReadOnlyUnsaved = 0)
+                '{"saved":' + BoolToJsonStr((ReadOnlyUnsaved = 0) And (ServerItemFiles = ''))
                 + ',"documents_seen":' + IntToStr(Seen)
                 + ',"documents_attempted":' + IntToStr(SaveAttempts)
                 + ',"documents_written":' + IntToStr(Written)

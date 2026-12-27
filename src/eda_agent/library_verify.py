@@ -42,13 +42,23 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "symbol.pin-length": {"length_mil": None},
     "symbol.pins-on-grid": {"grid_mil": 100},
     "symbol.pins-match-table": {},
+    "symbol.no-overlaps": {"min_pitch_mil": 100, "tol_mil": 0.5},
+    "symbol.used-pins-unchanged": {"tol_mil": 0.5},
+    "footprint.no-overlaps": {"tol_mm": 0.0005},
+    "footprint.used-pads-unchanged": {"tol_mm": 0.0005},
 }
 
 #: Rules the rules gate takes only from an automatic check: a verdict typed
 #: by the agent ("pass") does not count for them. The .Designator was
 #: handed over left-bottom justified, with the rule "answered", three
 #: times.
-AUTOMATIC_ONLY = frozenset({"footprint.designator-string"})
+AUTOMATIC_ONLY = frozenset({"footprint.designator-string", "symbol.no-overlaps",
+                            "symbol.used-pins-unchanged", "footprint.no-overlaps",
+                            "footprint.used-pads-unchanged"})
+
+#: The checks only lib_presave_check has the data for (the server copy and
+#: the where-used answer); the gate names it when they are missing.
+PRESAVE_ONLY = frozenset({"symbol.used-pins-unchanged", "footprint.used-pads-unchanged"})
 
 #: Text justification names -> Altium's MultilineTextAutoPosition number
 #: (the ``justification`` field of the pcblib text rows).
@@ -80,15 +90,55 @@ def justification_name(code: Any) -> str:
         return f"unknown ({code})"
 
 
+def _mech_number(name: Any) -> Optional[int]:
+    """19 for "Mechanical 19", "M19", "Mechanical Layer 19"; else None."""
+    m = re.fullmatch(r"(?:m|mech|mechanical|mechanicallayer)(\d+)", _layer_key(name))
+    return int(m.group(1)) if m else None
+
+
 def same_layer(a: Any, b: Any) -> bool:
     """Two layer names for the same layer, loosely: case, spaces and
-    "Mechanical 19" / "M19" / "Mechanical Layer 19" spellings folded."""
-    def norm(name: Any) -> str:
-        key = _layer_key(name)
-        m = re.fullmatch(r"(?:m|mech|mechanical|mechanicallayer)(\d+)", key)
-        return f"mechanical{int(m.group(1))}" if m else key
-    na, nb = norm(a), norm(b)
-    return bool(na) and bool(nb) and (na == nb or na in nb or nb in na)
+    "Mechanical 19" / "M19" / "Mechanical Layer 19" spellings folded. Two
+    numbered layers are the same only by number."""
+    na, nb = _mech_number(a), _mech_number(b)
+    if na is not None and nb is not None:
+        return na == nb
+    ka, kb = _layer_key(a), _layer_key(b)
+    return bool(ka) and bool(kb) and (ka == kb or ka in kb or kb in ka)
+
+
+#: How far a centred String ".Designator" in Altium's default stroke font
+#: starts left of and below its Location, per mm of text height. Altium's
+#: API gives that corner as XLocation / YLocation, never the Location the
+#: Properties panel shows. Read live on AD 26.12 and in 33 library files.
+_DESIGNATOR_CORNER = (4.998387, 0.333225)
+
+
+def designator_location(row: dict) -> tuple[Optional[tuple[float, float]], str]:
+    """The Location (mm) the Properties panel shows for a
+    ``.Designator``, worked out from the corner the API gives, and "" ; or
+    (None, why it cannot be worked out)."""
+    x, y = _f(row.get("x")), _f(row.get("y"))
+    if x is None or y is None:
+        return None, "position not read"
+    just = _f(row.get("justification"))
+    # A Frame's Location is its corner; a String's is with none or bottom left.
+    if _bool(row.get("multiline")) or just in (0, 3):
+        return (x, y), ""
+    if just != 5:
+        return None, "no known corner for this justification"
+    height = _f(row.get("height"))
+    if not height:
+        return None, "text height not read"
+    if _f(row.get("text_kind")) or (_f(row.get("font_id")) or 1) != 1:
+        return None, ("its font is not the default stroke font, so the corner Altium gives "
+                      "does not tell where the centre is")
+    if _bool(row.get("mirrored")):
+        return None, "it is mirrored"
+    angle = math.radians(_f(row.get("rotation")) or 0.0)
+    dx, dy = _DESIGNATOR_CORNER[0] * height, _DESIGNATOR_CORNER[1] * height
+    return (x + dx * math.cos(angle) - dy * math.sin(angle),
+            y + dx * math.sin(angle) + dy * math.cos(angle)), ""
 
 
 #: Layer-name hints, case folded with spaces removed.
@@ -135,10 +185,49 @@ def _layer_key(name: Any) -> str:
     return re.sub(r"[\s_\-]+", "", str(name or "")).lower()
 
 
-def _on_layer(obj: dict, layer: str) -> bool:
-    want = _layer_key(layer)
-    have = _layer_key(obj.get("layer"))
-    return bool(want) and (have == want or want in have)
+def _on_layer(obj: dict, layer: str, mech: Any = None) -> bool:
+    """Whether an object is on ``layer``, by the layer's own name
+    ("Mechanical19"), by the name the library gives it (``layer_name``,
+    "Top Designator"), or by the rule's mechanical number ``mech``."""
+    number = _mech_number(obj.get("layer"))
+    if number is not None and mech is not None and number == _f(mech):
+        return True
+    want, wanted_number = _layer_key(layer), _mech_number(layer)
+    if not want:
+        return False
+    if number is not None and number == wanted_number:
+        return True
+    for name in (obj.get("layer"), obj.get("layer_name")):
+        have = _layer_key(name)
+        if have == want or (wanted_number is None and want in have):
+            return True
+    return False
+
+
+def _layer_unnamed(obj: dict, layer: str) -> bool:
+    """A numbered layer whose name in the library was not read, asked for
+    by name: neither on the layer nor off it."""
+    return (_mech_number(obj.get("layer")) is not None and not obj.get("layer_name")
+            and _mech_number(layer) is None)
+
+
+def _layer_label(obj: dict) -> str:
+    layer, name = str(obj.get("layer")), str(obj.get("layer_name") or "")
+    return layer if not name or same_layer(layer, name) else f"{layer} ({name})"
+
+
+def name_layers(snap: dict, mech_layers: Iterable[dict]) -> dict:
+    """Give every object of a snapshot on a mechanical layer the name the
+    library has for that layer (``layer_name``). Rules name layers so."""
+    names = {n: str(m.get("name") or "") for m in mech_layers or []
+             if (n := _mech_number(m.get("layer"))) is not None}
+    prims = snap.get("primitives") or {}
+    lists = [prims.get(k) for k in ("texts", "tracks", "arcs", "regions", "fills")]
+    for objects in [*lists, snap.get("text_rows")]:
+        for obj in objects or []:
+            if not obj.get("layer_name") and names.get(_mech_number(obj.get("layer"))):
+                obj["layer_name"] = names[_mech_number(obj.get("layer"))]
+    return snap
 
 
 def _is_silk(obj: dict) -> bool:
@@ -278,47 +367,50 @@ def _designators(texts: list[dict]) -> list[dict]:
 def check_designator(rule: Rule, snap: dict) -> dict:
     p = _params(rule)
     texts = (snap.get("primitives") or {}).get("texts") or []
+    rows = _designators(snap.get("text_rows") or [])
     found = _designators(texts)
     if not found:
         return _result(rule, FAIL, "no .Designator text")
-    problems = []
-    layer = str(p.get("layer") or "")
-    on_layer = [t for t in found if _on_layer(t, layer)] if layer else found
+    problems, unknown = [], []
+    layer, mech = str(p.get("layer") or ""), p.get("mech")
+    on_layer = [t for t in found if _on_layer(t, layer, mech)] if layer else found
     if layer and not on_layer:
-        problems.append(f".Designator is not on {layer} (found on "
-                        + ", ".join(sorted({str(t.get('layer')) for t in found})) + ")")
+        labels = ", ".join(sorted({_layer_label(t) for t in found}))
+        if any(_layer_unnamed(t, layer) for t in found):
+            unknown.append(f"on {labels}, whose name in this library was not read, so not "
+                           f"known to be {layer}")
+        else:
+            problems.append(f".Designator is not on {layer} (found on {labels})")
     if p.get("only_one") and len(found) > 1:
         problems.append(f"{len(found)} .Designator texts (on "
-                        + ", ".join(str(t.get("layer")) for t in found) + "); exactly one allowed")
+                        + ", ".join(_layer_label(t) for t in found) + "); exactly one allowed")
     target = (on_layer or found)[0]
+    row = next((r for r in rows if not layer or _on_layer(r, layer, mech)),
+               rows[0] if len(rows) == 1 else None)
     box = [_f(target.get(k)) for k in ("x1", "y1", "x2", "y2")]
+    tol = float(p["tol_mm"])
     if None not in box:
-        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-        tol = float(p["tol_mm"])
-        if abs(cx - float(p["x_mm"])) > tol or abs(cy - float(p["y_mm"])) > tol:
-            problems.append(f"text centre at ({cx:.3f}, {cy:.3f}) mm, wanted "
-                            f"({p['x_mm']}, {p['y_mm']}) +- {tol}")
+        where, why_not = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), ""
+        label = "text centre at"
     else:
         # No box (AD 26.12 gives none): the Location the Properties panel
         # shows, which the house rule wants to read exactly x_mm / y_mm.
-        x, y = _f(target.get("x")), _f(target.get("y"))
-        tol = float(p["tol_mm"])
-        if x is not None and y is not None and (
-                abs(x - float(p["x_mm"])) > tol or abs(y - float(p["y_mm"])) > tol):
-            problems.append(f"Location ({x:.3f}, {y:.3f}) mm, wanted "
-                            f"({p['x_mm']}, {p['y_mm']}) +- {tol}")
+        where, why_not = designator_location(
+            {**target, **{k: v for k, v in (row or {}).items() if v is not None}})
+        label = "Location"
+    if where is None:
+        unknown.append("Location not known: " + why_not)
+    elif abs(where[0] - float(p["x_mm"])) > tol or abs(where[1] - float(p["y_mm"])) > tol:
+        problems.append(f"{label} ({where[0]:.3f}, {where[1]:.3f}) mm, wanted "
+                        f"({p['x_mm']}, {p['y_mm']}) +- {tol}")
     multiline = None
     just_read: Optional[int] = None
-    for row in snap.get("text_rows") or []:
-        if str(row.get("text", "")).strip().lower() == ".designator" and \
-                (not layer or _on_layer(row, layer)):
-            multiline = _bool(row.get("multiline"))
-            try:
-                just_read = int(row.get("justification"))
-            except (TypeError, ValueError):
-                just_read = None
-            break
-    unknown = []
+    if row is not None:
+        multiline = _bool(row.get("multiline"))
+        try:
+            just_read = int(row.get("justification"))
+        except (TypeError, ValueError):
+            just_read = None
     kind = str(p.get("text_kind") or "").lower()
     if kind:
         if multiline is None:
@@ -401,12 +493,13 @@ def check_pin1_assembly(rule: Rule, snap: dict) -> dict:
     tol = float(p["tol_mm"])
     leg, radius = float(p["triangle_leg_mm"]), float(p["circle_r_mm"])
     want_area = leg * leg / 2
-    regions = [r for r in prims.get("regions") or [] if _on_layer(r, layer)]
+    mech = p.get("mech")
+    regions = [r for r in prims.get("regions") or [] if _on_layer(r, layer, mech)]
     triangles = [r for r in regions
                  if _f(r.get("area")) is not None and abs(float(r["area"]) - want_area)
                  <= max(tol * leg * 2, 0.02 * want_area)]
     circles = [a for a in prims.get("arcs") or []
-               if _on_layer(a, layer) and _f(a.get("r")) is not None
+               if _on_layer(a, layer, mech) and _f(a.get("r")) is not None
                and abs(float(a["r"]) - radius) <= tol
                and ((_f(a.get("end")) or 360.0) - (_f(a.get("start")) or 0.0)) % 360 == 0]
     problems = []
@@ -415,6 +508,10 @@ def check_pin1_assembly(rule: Rule, snap: dict) -> dict:
                         + (f"; regions there: {[r.get('area') for r in regions]}" if regions else ""))
     if not circles:
         problems.append(f"no circle r {radius} mm on {layer}")
+    if problems and any(_layer_unnamed(o, layer) for k in ("regions", "arcs")
+                        for o in prims.get(k) or []):
+        return _result(rule, UNKNOWN, "the library's layer names were not read, so not known "
+                       f"which layer is {layer}")
     if problems:
         return _result(rule, FAIL, "; ".join(problems))
     return _result(rule, PASS, f"pin-1 triangle and circle r {radius} mm on {layer}")
@@ -530,6 +627,256 @@ def check_pins_match_table(rule: Rule, snap: dict) -> dict:
     return _result(rule, PASS, f"all {len(want)} pins match the table by number and name")
 
 
+# --- overlaps and the server copy (lib_presave_check) ----------------------------
+
+#: Pin orientation 0-3 as a unit step from the body end to the electrical end.
+_PIN_DIR = {0: (1, 0), 1: (0, 1), 2: (-1, 0), 3: (0, -1)}
+
+
+def pin_segment(pin: dict) -> Optional[tuple[Point, Point]]:
+    """(body end, electrical end) of a pin in mil; Altium's Location is the
+    body end. None when a field is missing."""
+    x, y, length = _f(pin.get("x")), _f(pin.get("y")), _f(pin.get("length"))
+    try:
+        dx, dy = _PIN_DIR[int(_f(pin.get("orientation")) or 0) % 4]
+    except (TypeError, ValueError):
+        return None
+    if None in (x, y, length):
+        return None
+    return (x, y), (x + dx * length, y + dy * length)
+
+
+def _part(obj: dict) -> int:
+    try:
+        return int(_f(obj.get("part")) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _mode(obj: dict) -> int:
+    try:
+        return int(_f(obj.get("mode")) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _in_part(objects: list[dict], part: int, mode: int) -> list[dict]:
+    """The objects drawn in one part and display mode: its own and part
+    zero's (Altium shows part zero in every part)."""
+    return [o for o in objects if _part(o) in (part, 0) and _mode(o) == mode]
+
+
+def _pin_label(pin: dict) -> str:
+    name = str(pin.get("name") or "").strip()
+    return f"{pin.get('designator')}" + (f" {name}" if name else "")
+
+
+def check_symbol_overlaps(rule: Rule, snap: dict) -> dict:
+    """No two pins of one part (part zero counts in every part) end at the
+    same point, touch or cross, or sit closer than ``min_pitch_mil`` side
+    by side (their names would overlap); no pin's electrical end is inside
+    a rectangle; no text sits on a pin."""
+    p = _params(rule)
+    tol, pitch = float(p["tol_mil"]), float(p["min_pitch_mil"] or 0)
+    pins = snap.get("pins") or []
+    if not pins:
+        return _result(rule, UNKNOWN, "no pins read")
+    rects = snap.get("rectangles")
+    texts = snap.get("texts")
+    groups = sorted({(_part(o), _mode(o)) for o in pins if _part(o)} or {(0, 0)})
+    hits: list[dict] = []
+    seen: set = set()
+
+    def hit(what: str, part: int, **more: Any) -> None:
+        key = (what, tuple(sorted(str(v) for v in more.values())))
+        if key not in seen:
+            seen.add(key)
+            hits.append({"what": what, "part": part, **more})
+
+    for part, mode in groups:
+        here = _in_part(pins, part, mode)
+        segs = [(pin, pin_segment(pin)) for pin in here]
+        segs = [(pin, s) for pin, s in segs if s]
+        for i, (a, sa) in enumerate(segs):
+            for b, sb in segs[i + 1:]:
+                ends = math.hypot(sa[1][0] - sb[1][0], sa[1][1] - sb[1][1])
+                if ends <= tol:
+                    hit("pins end at the same point", part, pins=[_pin_label(a), _pin_label(b)],
+                        at=list(sa[1]))
+                elif _seg_seg(sa[0], sa[1], sb[0], sb[1]) <= tol:
+                    hit("pins touch or cross", part, pins=[_pin_label(a), _pin_label(b)])
+                elif pitch and int(_f(a.get("orientation")) or 0) % 4 == \
+                        int(_f(b.get("orientation")) or 0) % 4:
+                    horizontal = int(_f(a.get("orientation")) or 0) % 2 == 0
+                    same_side = abs((sa[0][0] - sb[0][0]) if horizontal
+                                    else (sa[0][1] - sb[0][1])) <= tol
+                    apart = abs((sa[0][1] - sb[0][1]) if horizontal else (sa[0][0] - sb[0][0]))
+                    if same_side and apart < pitch - tol:
+                        hit(f"pins closer than {pitch:g} mil side by side", part,
+                            pins=[_pin_label(a), _pin_label(b)], apart_mil=round(apart, 2))
+        for r in _in_part(rects or [], part, mode):
+            x1, y1, x2, y2 = (_f(r.get(k)) for k in ("x1", "y1", "x2", "y2"))
+            if None in (x1, y1, x2, y2):
+                continue
+            lo_x, hi_x, lo_y, hi_y = min(x1, x2), max(x1, x2), min(y1, y2), max(y1, y2)
+            for pin, (_body, end) in segs:
+                if lo_x + tol < end[0] < hi_x - tol and lo_y + tol < end[1] < hi_y - tol:
+                    hit("pin end inside a rectangle", part, pins=[_pin_label(pin)],
+                        rectangle=[x1, y1, x2, y2])
+        for t in _in_part(texts or [], part, mode):
+            tx, ty = _f(t.get("x")), _f(t.get("y"))
+            if tx is None or ty is None:
+                continue
+            for pin, (body, end) in segs:
+                if _pt_seg((tx, ty), body, end) <= max(tol, 10.0):
+                    hit("text on a pin", part, pins=[_pin_label(pin)],
+                        text=str(t.get("text") or "")[:40], at=[tx, ty])
+    not_read = [k for k, v in (("rectangles", rects), ("texts", texts)) if v is None]
+    if hits:
+        return _result(rule, FAIL, f"{len(hits)} overlaps in {len(groups)} part(s)",
+                       hits=hits[:40], not_read=not_read)
+    message = f"no overlaps among {len(pins)} pins in {len(groups)} part(s)"
+    if not_read:
+        return _result(rule, UNKNOWN, message + "; not read: " + ", ".join(not_read))
+    return _result(rule, PASS, message)
+
+
+def _pad_layer_key(pad: dict) -> str:
+    return _layer_key(pad.get("layer") or "multilayer")
+
+
+def _layers_meet(a: dict, b: dict) -> bool:
+    ka, kb = _pad_layer_key(a), _pad_layer_key(b)
+    return ka == kb or "multi" in ka or "multi" in kb
+
+
+def check_footprint_overlaps(rule: Rule, snap: dict) -> dict:
+    """No copper of two different pads overlaps on a layer they share, and
+    no pad is a copy of another one (same name, place and size). Pads of
+    one name may overlap: that is how an odd pad is built."""
+    tol = float(_params(rule)["tol_mm"])
+    pads = snap.get("pads") or []
+    if not pads:
+        return _result(rule, UNKNOWN, "no pad geometry")
+    shaped = [(pad, _pad_shape(pad)) for pad in pads]
+    shaped = [(pad, s) for pad, s in shaped if s]
+    hits = []
+    for i, (a, sa) in enumerate(shaped):
+        for b, sb in shaped[i + 1:]:
+            if not _layers_meet(a, b):
+                continue
+            same_name = str(a.get("name")) == str(b.get("name"))
+            if same_name:
+                keys = ("x_mm", "y_mm", "w_mm", "h_mm", "rotation")
+                if all(abs((_f(a.get(k)) or 0) - (_f(b.get(k)) or 0)) <= tol for k in keys):
+                    hits.append({"what": "pad copied onto itself", "pads": [a.get("name")] * 2,
+                                 "at": [a.get("x_mm"), a.get("y_mm")]})
+                continue
+            g = gap(sa, sb)
+            if g <= tol:  # a polygon pair that overlaps or touches comes back as 0
+                hits.append({"what": "pads overlap or touch",
+                             "pads": [a.get("name"), b.get("name")],
+                             "gap_mm": round(g, 4)})
+    if hits:
+        return _result(rule, FAIL, f"{len(hits)} pad overlaps", hits=hits[:40])
+    return _result(rule, PASS, f"no overlaps among {len(pads)} pads")
+
+
+_PIN_KEYS = ("part", "mode", "x", "y", "orientation", "length", "hidden")
+_PAD_KEYS = ("x_mm", "y_mm", "w_mm", "h_mm", "rotation", "shape", "hole_mm", "layer")
+
+
+def _norm(value: Any) -> Any:
+    flag = _bool(value)
+    if flag is not None:
+        return flag
+    number = _f(value)
+    return number if number is not None else str(value or "").strip().lower()
+
+
+def _by_name(items: list[dict], name_key: str, keys: tuple[str, ...]) -> dict[str, list]:
+    out: dict[str, list] = {}
+    for item in items:
+        out.setdefault(str(item.get(name_key) or "").strip().upper(), []).append(
+            tuple(_norm(item.get(k)) for k in keys))
+    for v in out.values():
+        v.sort(key=lambda t: tuple(str(x) for x in t))
+    return out
+
+
+def _close(a: tuple, b: tuple, tol: float) -> bool:
+    for x, y in zip(a, b):
+        if isinstance(x, float) and isinstance(y, float):
+            if abs(x - y) > tol:
+                return False
+        elif x != y:
+            return False
+    return True
+
+
+def compare_to_server(current: list[dict], server: list[dict], name_key: str,
+                      keys: tuple[str, ...], tol: float) -> dict:
+    """What moved between the server copy and now, by pin or pad name:
+    ``missing`` (on the server, gone now), ``added``, ``changed`` with the
+    old and new values of ``keys``. Names and descriptions may change; the
+    place, length, side, part and hidden state of a used pin may not."""
+    now, before = _by_name(current, name_key, keys), _by_name(server, name_key, keys)
+    changed = []
+    for name in sorted(set(now) & set(before)):
+        a, b = before[name], now[name]
+        if len(a) != len(b) or not all(_close(x, y, tol) for x, y in zip(a, b)):
+            changed.append({"name": name, "server": [dict(zip(keys, t)) for t in a],
+                            "now": [dict(zip(keys, t)) for t in b]})
+    return {"missing": sorted(set(before) - set(now)), "added": sorted(set(now) - set(before)),
+            "changed": changed}
+
+
+def _against_server(rule: Rule, snap: dict, what: str, items: list[dict], name_key: str,
+                    keys: tuple[str, ...], tol: float) -> dict:
+    server = snap.get("server")
+    if not items:
+        return _result(rule, UNKNOWN, f"no {what}s read")
+    if not server or server.get(what + "s") is None:
+        why = (server or {}).get("why") or "no server copy to compare with"
+        return _result(rule, UNKNOWN, f"{why}: run lib_presave_check (it fetches the "
+                       "server copy), or lib_presave_baseline right after opening the item")
+    diff = compare_to_server(items, server[what + "s"], name_key, keys, tol)
+    source = server.get("source", "server copy")
+    if not (diff["missing"] or diff["added"] or diff["changed"]):
+        return _result(rule, PASS, f"all {len(items)} {what}s where they are in {source}")
+    if server.get("fractions") and not (diff["missing"] or diff["added"]):
+        small = all(all(abs((_f(o.get(k)) or 0) - (_f(n.get(k)) or 0)) < 10
+                        for o, n in zip(c["server"], c["now"]) for k in ("x", "y", "length"))
+                    for c in diff["changed"])
+        if small:
+            return _result(rule, UNKNOWN, f"{len(diff['changed'])} {what}s differ by less than "
+                           "10 mil from a server copy whose sub-10-mil remainders are not read",
+                           **diff)
+    usage = snap.get("usage") or {}
+    moved = (f"{len(diff['changed'])} {what}s changed, {len(diff['missing'])} gone, "
+             f"{len(diff['added'])} new against {source}")
+    state = usage.get("state")
+    if state == "unused":
+        return _result(rule, PASS, moved + "; allowed: " + (usage.get("verdict") or
+                                                             "used in no project"), **diff)
+    if state == "used":
+        return _result(rule, FAIL, moved + "; the item is used in "
+                       + ", ".join(usage.get("projects") or ["a project"])
+                       + ": a used item keeps its " + what + "s exactly", **diff)
+    return _result(rule, UNKNOWN, moved + "; whether the item is used is not known ("
+                   + (usage.get("verdict") or "no where-used answer") + ")", **diff)
+
+
+def check_used_pins_unchanged(rule: Rule, snap: dict) -> dict:
+    return _against_server(rule, snap, "pin", snap.get("pins") or [], "designator", _PIN_KEYS,
+                           float(_params(rule)["tol_mil"]))
+
+
+def check_used_pads_unchanged(rule: Rule, snap: dict) -> dict:
+    return _against_server(rule, snap, "pad", snap.get("pads") or [], "name", _PAD_KEYS,
+                           float(_params(rule)["tol_mm"]))
+
+
 CHECKS: dict[str, Callable[[Rule, dict], dict]] = {
     "footprint.designator-string": check_designator,
     "footprint.silk-not-on-pads": check_silk_on_pads,
@@ -542,6 +889,10 @@ CHECKS: dict[str, Callable[[Rule, dict], dict]] = {
     "symbol.pin-length": check_pin_length,
     "symbol.pins-on-grid": check_pins_on_grid,
     "symbol.pins-match-table": check_pins_match_table,
+    "symbol.no-overlaps": check_symbol_overlaps,
+    "symbol.used-pins-unchanged": check_used_pins_unchanged,
+    "footprint.no-overlaps": check_footprint_overlaps,
+    "footprint.used-pads-unchanged": check_used_pads_unchanged,
 }
 
 #: Which kind of item each automatic check reads.
@@ -555,7 +906,8 @@ def default_rules(kind: str) -> list[Rule]:
             if k == kind and rid in ("footprint.designator-string",
                                      "footprint.silk-not-on-pads", "model3d.linked",
                                      "symbol.pin-description", "symbol.pin-color",
-                                     "symbol.pins-on-grid")]
+                                     "symbol.pins-on-grid", "symbol.no-overlaps",
+                                     "footprint.no-overlaps")]
 
 
 def verify(kind: str, snapshot: dict, rules: Iterable[Rule]) -> dict:
@@ -567,6 +919,8 @@ def verify(kind: str, snapshot: dict, rules: Iterable[Rule]) -> dict:
         if rule.applies_to and kind not in rule.applies_to and \
                 not (kind == "footprint" and "model3d" in rule.applies_to):
             continue
+        if rule.id in PRESAVE_ONLY and "server" not in snapshot:
+            continue  # lib_presave_check's own; the rules gate asks for it
         check = CHECKS.get(rule.id)
         if check is None or CHECK_KIND.get(rule.id) != kind:
             if not rule.applies_to or kind in rule.applies_to:
