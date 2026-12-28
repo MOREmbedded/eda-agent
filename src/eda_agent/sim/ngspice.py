@@ -19,7 +19,6 @@ Tv = 10.1, Ti = 110, T = 9.0909, the analytic 10 * 10k / 11k.
 from __future__ import annotations
 
 import cmath
-import glob
 import importlib.util
 import math
 import re
@@ -39,7 +38,8 @@ INSTALL_OFFERS = {
     "ngspice": {
         "source": "https://ngspice.sourceforge.io/download.html",
         "scoop": "scoop install ngspice",
-        "note": "KiCad ships ngspice only as a DLL for its own GUI; the "
+        "brew": "brew install ngspice",
+        "note": "KiCad ships ngspice only as a library for its own GUI; the "
                 "batch simulator is a separate install.",
     },
     "ltspice": {
@@ -58,7 +58,9 @@ INSTALL_OFFERS = {
 
 def find_ngspice() -> Optional[str]:
     """The ngspice console program: the file EDA_AGENT_NGSPICE names, else
-    PATH, else Scoop's shims, else the folders the Windows release is
+    PATH, else Homebrew's and MacPorts' folders on macOS (which a
+    GUI-started process does not have on PATH), else Scoop's shims, else
+    the folders the Windows release is
     usually unzipped to (``C:\\Spice64``, ``Program Files\\Spice64``)."""
     import os
     named = os.environ.get("EDA_AGENT_NGSPICE", "").strip().strip('"')
@@ -74,6 +76,11 @@ def find_ngspice() -> Optional[str]:
             return str(p)
     for name in NGSPICE_NAMES:
         path = shutil.which(name)
+        if path:
+            return path
+    from ..kicad_install import which as _which_with_homebrew
+    for name in NGSPICE_NAMES:
+        path = _which_with_homebrew(name)     # Homebrew/MacPorts on macOS
         if path:
             return path
     shims = Path.home() / "scoop" / "shims"
@@ -175,12 +182,18 @@ def find_usable_ngspice() -> tuple[Optional[str], str]:
     return (None, old) if old else (path, "")
 
 
+def _which_brew() -> Optional[str]:
+    from ..kicad_install import which
+    return which("brew")
+
+
 def simulator_backends() -> dict:
     """Which simulators are here, with versions, and offers for the rest."""
     found = find_ngspice()
     ng, too_old = find_usable_ngspice() if found else (None, "")
     lt = find_ltspice()
-    kicad_dll = sorted(glob.glob(r"C:/Program Files/KiCad/*/bin/ngspice.dll"))
+    from ..kicad_install import bundled_ngspice_libraries
+    kicad_dll = bundled_ngspice_libraries()
     ems_exe = shutil.which("openEMS")
     ems_py = all(importlib.util.find_spec(m) is not None
                  for m in ("openEMS", "CSXCAD"))
@@ -201,6 +214,8 @@ def simulator_backends() -> dict:
             offer = dict(INSTALL_OFFERS[name])
             if name == "ngspice" and not shutil.which("scoop"):
                 offer.pop("scoop", None)
+            if name == "ngspice" and not _which_brew():
+                offer.pop("brew", None)
             offers[name] = offer
     if offers:
         report["install_offers"] = offers

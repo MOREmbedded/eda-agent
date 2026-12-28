@@ -493,8 +493,10 @@ def test_kicad_generic_pcb_export_file_and_dir(monkeypatch, kicad_native_mcp):
 
 def test_kicad_run_spice_no_ngspice(monkeypatch, kicad_native_mcp):
     import eda_agent.tools.kicad as k
-    import shutil
-    monkeypatch.setattr(shutil, "which", lambda name: None)
+    import eda_agent.sim.ngspice as ngs
+    # find_ngspice also looks in Homebrew, Scoop and C:\Spice64, which a
+    # developer's machine may well have: no ngspice anywhere is the case.
+    monkeypatch.setattr(ngs, "find_ngspice", lambda: None)
     r = _call(kicad_native_mcp, "kicad_run_spice")
     assert r["ok"] is False and "ngspice" in r["reason"]
 

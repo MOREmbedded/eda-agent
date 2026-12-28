@@ -109,6 +109,7 @@ nav:
   - Home: index.md
   - Getting started:
       - Install and set up: GETTING_STARTED.md
+      - macOS (KiCad): MACOS.md
       - Profiles: PROFILES.md
       - Known limitations: LIMITATIONS.md
   - Features:

@@ -21,10 +21,6 @@ from typing import Any, Optional
 from . import altium_side, checks, footprints, hierarchy, importer, schematic, variants
 from .tree import find, first, read, write
 
-#: Where KiCad installs on Windows, newest version first.
-_INSTALL_GLOB = r"C:\Program Files\KiCad\*\bin\kicad-cli.exe"
-
-
 #: The names a caller-given kicad-cli may have.
 _CLI_NAMES = ("kicad-cli.exe", "kicad-cli")
 
@@ -43,14 +39,15 @@ def _on_network(path: str) -> bool:
 def kicad_cli_refusal(path: str) -> str:
     """Why a caller-given kicad-cli path may not run; empty when it may.
 
-    The file is run, and kicad.exe and python.exe beside it are run too, so
+    The file is run, and KiCad's own Python beside it is run too, so
     it must be a kicad-cli on a local drive, also after links are followed.
     """
     def refused(each: str) -> str:
         if _on_network(each):
             return "kicad_cli must be on a local drive, not a network path"
         if os.path.basename(each).lower() not in _CLI_NAMES:
-            return f"kicad_cli must be a kicad-cli.exe, not {os.path.basename(each)!r}"
+            return (f"kicad_cli must be a kicad-cli.exe (Windows) or kicad-cli "
+                    f"(macOS, Linux), not {os.path.basename(each)!r}")
         return ""
 
     if not path:
@@ -68,7 +65,8 @@ def kicad_cli_refusal(path: str) -> str:
 def find_kicad_cli(explicit: str = "") -> str:
     """The caller's kicad-cli when it passes ``kicad_cli_refusal``, else the
     file EDA_AGENT_KICAD_CLI names, else PATH, else the newest KiCad
-    installed; empty when there is none."""
+    installed (Program Files on Windows, KiCad.app on macOS, /usr/bin on
+    Linux); empty when there is none."""
     if explicit:
         return "" if kicad_cli_refusal(explicit) else os.path.realpath(explicit)
     named = os.environ.get("EDA_AGENT_KICAD_CLI", "").strip().strip('"')
@@ -78,12 +76,8 @@ def find_kicad_cli(explicit: str = "") -> str:
     on_path = shutil.which("kicad-cli")
     if on_path:
         return on_path
-
-    def version(path: str) -> tuple:
-        m = re.search(r"KiCad\\([\d.]+)\\", path)
-        return tuple(int(x) for x in m.group(1).split(".")) if m else (0,)
-
-    found = sorted(glob.glob(_INSTALL_GLOB), key=version, reverse=True)
+    from ...kicad_install import installed_kicad_clis
+    found = installed_kicad_clis()
     return found[0] if found else ""
 
 
@@ -94,7 +88,9 @@ def _cli(cli: str, *args: str, timeout: float = 600.0) -> subprocess.CompletedPr
 
 
 def _kicad_python(cli: str) -> str:
-    return os.path.join(os.path.dirname(cli), "python.exe")
+    """The Python that imports pcbnew for this kicad-cli's KiCad."""
+    from ...kicad_install import kicad_python
+    return kicad_python(cli)
 
 
 def erc(cli: str, root_sheet: str, out_json: str) -> dict[str, Any]:

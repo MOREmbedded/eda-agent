@@ -127,7 +127,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 | `EDA_AGENT_SIM_JOBS` | `%USERPROFILE%\EDA Agent\jobs` | Where simulation jobs (`sim_job_run`, the dashboard's Simulation page) keep their folders: one per problem, one subfolder per engine. |
 | `EDA_AGENT_ENGINES_DIR` | `%USERPROFILE%\EDA Agent\engines` | Where `eda-agent install-deps` puts what it builds or installs apart from eda-agent: engines in their own Python environment, and programs built with Rust (pcb-toolkit). Install logs go beside it. |
 | `EDA_AGENT_FEATURES_FILE` | `%USERPROFILE%\.eda-agent\features.json` | The choices made on the dashboard's Features page and with `eda-agent features`: switchable features turned off or on (`--off`, `--on`), and saved program locations (`--set-path`), which apply to every later session unless the environment sets the same variable. |
-| `EDA_AGENT_NGSPICE` | `ngspice_con` or `ngspice` on `PATH`, then `C:\Spice64\bin` | The ngspice console program, or the folder it was unzipped to. |
+| `EDA_AGENT_NGSPICE` | `ngspice_con` or `ngspice` on `PATH`, then Homebrew's `/opt/homebrew/bin` or `/usr/local/bin` (macOS), then `C:\Spice64\bin` | The ngspice console program, or the folder it was unzipped to. |
 | `EDA_AGENT_OPENEMS_DIR` | none | The unzipped openEMS folder (Windows build). Added to `PATH` for the solver run, so the bindings find their DLLs. |
 | `EDA_AGENT_OPENEMS_PYTHON` | this Python, then `python` on PATH | A Python that can `import openEMS`, used to run the solver. |
 | `EDA_AGENT_OPENEMS_ENGINE` | openEMS's own default | The engine openEMS solves with: `gpu`, `cpu` (both need a version after 0.37.0), `multithreaded` or `basic`. When openEMS has no such engine, or no usable graphics card, its default runs and the results say so. |
@@ -150,7 +150,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 
 | Variable | Default | What it does |
 |---|---|---|
-| `EDA_AGENT_KICAD_CLI` | `kicad-cli` on `PATH`, then the newest `Program Files\KiCad` | KiCad's `kicad-cli`, used for the Altium to KiCad conversion and the KiCad exports. |
+| `EDA_AGENT_KICAD_CLI` | `kicad-cli` on `PATH`, then the newest `Program Files\KiCad` (Windows), `KiCad.app` in `/Applications` or `~/Applications` (macOS) or `/usr/bin/kicad-cli` (Linux) | KiCad's `kicad-cli`, used for the Altium to KiCad conversion and the KiCad exports. |
 | `EDA_AGENT_EASYEDA_HOST` | 127.0.0.1 | Address the server listens on for the EasyEDA Pro extension. |
 | `EDA_AGENT_EASYEDA_PORT` | 8787 | Port the server listens on for the EasyEDA Pro extension. |
 | `EDA_AGENT_EASYEDA_VERIFIED` | next to the extension build | The file that records which EasyEDA tools were verified live. |

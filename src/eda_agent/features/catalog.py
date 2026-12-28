@@ -301,8 +301,10 @@ DEPENDENCIES: tuple[Dependency, ...] = CORE_DEPENDENCIES + (
                env=("EDA_AGENT_KICAD_CLI",),
                manual="Install KiCad 8 or later from kicad.org. eda-agent "
                       "drives kicad-cli and KiCad's API server, and finds "
-                      "kicad-cli on PATH and in Program Files\\KiCad, or set "
-                      "EDA_AGENT_KICAD_CLI to it."),
+                      "kicad-cli on PATH, in Program Files\\KiCad on Windows, "
+                      "in /Applications/KiCad/KiCad.app on macOS (also from "
+                      "`brew install --cask kicad`) and in /usr/bin on Linux, "
+                      "or set EDA_AGENT_KICAD_CLI to it."),
     Dependency("pytest", "pytest and plugins", PYTHON, "MIT", "https://pytest.org",
                dist="pytest", size_mb=5),
     Dependency("pytest-asyncio", "pytest-asyncio", PYTHON, "Apache-2.0",

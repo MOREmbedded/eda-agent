@@ -95,8 +95,15 @@ def _version_key(path: Path) -> tuple[int, ...]:
 _POSIX_ROOTS = (
     "/usr/share/kicad",
     "/usr/local/share/kicad",
-    "/Applications/KiCad/KiCad.app/Contents/SharedSupport",
 )
+
+
+def _mac_roots() -> list[Path]:
+    """``Contents/SharedSupport`` of every KiCad.app, newest first. The
+    bundle globs live in ``eda_agent.kicad_install`` (blanked there by
+    ``--bare-machine``)."""
+    from eda_agent.kicad_install import mac_app_bundles
+    return [app / "Contents" / "SharedSupport" for app in mac_app_bundles()]
 
 
 def _library_dir(kind: str, env_vars: tuple[str, ...]) -> Optional[Path]:
@@ -120,6 +127,8 @@ def _library_dir(kind: str, env_vars: tuple[str, ...]) -> Optional[Path]:
     found.sort(key=lambda item: item[0], reverse=True)
 
     candidates: list[Path] = [path for _, path in found]
+    # macOS: the libraries ship inside the application bundle.
+    candidates += [root / kind for root in _mac_roots()]
     for root in _POSIX_ROOTS:
         candidates.append(Path(root) / kind)
 

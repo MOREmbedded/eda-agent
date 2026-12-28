@@ -736,8 +736,13 @@ def pytest_configure(config):
     # `pytest --bare-machine` before pushing anything that touches a
     # local provider.
     if config.getoption("--bare-machine"):
+        from eda_agent import kicad_install
         from eda_agent.libimport.providers import altium_local, kicad_local
 
+        kicad_install.WINDOWS_ROOTS = ()
+        kicad_install.MAC_APP_GLOBS = ()
+        kicad_install.LINUX_CLIS = ()
+        kicad_install.MAC_EXTRA_BIN = ()
         kicad_local._WINDOWS_ROOTS = ()
         kicad_local._POSIX_ROOTS = ()
         altium_local._DEFAULT_ROOTS = ()

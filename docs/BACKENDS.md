@@ -23,6 +23,12 @@ claude mcp add -s user kicad -e EDA_AGENT_BACKEND=kicad eda-agent
 claude mcp add -s user easyeda -e EDA_AGENT_BACKEND=easyeda eda-agent
 ```
 
+## KiCad on macOS and Linux
+
+Altium Designer runs only on Windows; the KiCad backend runs on macOS and
+Linux too. Setup, where eda-agent looks for KiCad, and what does not work
+there: [macOS (KiCad)](MACOS.md).
+
 ## EasyEDA connects the other way round
 
 Altium polls a directory for request files, so the server writes and waits. **EasyEDA dials out instead.** Its extension API reaches a WebSocket server (`SYS_WebSocket.register`), so this process listens and the editor connects to it. Nothing here can start EasyEDA or make it connect; until the extension does, every call reports the source as unreachable and says how to start it.

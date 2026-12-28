@@ -1132,16 +1132,19 @@ def register_kicad_tools(mcp) -> None:
         """Run a SPICE simulation on the schematic via a standalone ngspice.
 
         Exports the schematic's SPICE netlist and runs it in ngspice batch
-        mode. Requires ngspice on PATH -- KiCad bundles only ngspice.dll (used
-        by its GUI simulator), not a runnable executable -- so this reports a
-        clear reason when no standalone ngspice is installed."""
+        mode. Requires a standalone ngspice (PATH, EDA_AGENT_NGSPICE, or
+        Homebrew on macOS) -- KiCad bundles ngspice only as a library for its
+        GUI simulator, not a runnable program -- so this reports a clear
+        reason when none is installed."""
         import shutil
         import tempfile
-        ng = shutil.which("ngspice")
+        from ..sim.ngspice import find_ngspice
+        ng = find_ngspice()
         if not ng:
-            return {"ok": False, "reason": "ngspice not found on PATH. Install "
-                    "standalone ngspice to run simulations (KiCad bundles only "
-                    "ngspice.dll, used by its GUI simulator)."}
+            return {"ok": False, "reason": "ngspice not found. Install "
+                    "standalone ngspice to run simulations (KiCad bundles "
+                    "ngspice only as a library for its GUI simulator; on macOS "
+                    "`brew install ngspice`)."}
         try:
             br = get_kicad_bridge()
             cli = br.kicad_cli_path()

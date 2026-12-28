@@ -2,8 +2,9 @@
 # Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
 """The connection to a running KiCad's API server.
 
-KiCad listens on ``<temp>/kicad/api.sock``: a named pipe on Windows, a
-Unix socket elsewhere. The conversation is request and reply. Each side
+KiCad listens on ``<temp>/kicad/api.sock``: a named pipe under the user's
+temp folder on Windows, a Unix socket at ``/tmp/kicad/api.sock`` on macOS
+and Linux. The conversation is request and reply. Each side
 opens with an 8-byte greeting naming its role, then every message goes
 as a frame: one byte 0x01, an 8-byte big-endian length, and the bytes,
 which on a request start with a 4-byte request id that the reply echoes.
@@ -59,8 +60,18 @@ def default_socket_path() -> str:
     given = os.environ.get("KICAD_API_SOCKET", "")
     if given:
         return given[len("ipc://"):] if given.startswith("ipc://") else given
-    base = "/tmp" if sys.platform != "win32" else tempfile.gettempdir()
-    return os.path.join(base, "kicad", "api.sock")
+    if sys.platform == "win32":
+        return os.path.join(tempfile.gettempdir(), "kicad", "api.sock")
+    # macOS and Linux both use /tmp, not $TMPDIR: on macOS $TMPDIR is a
+    # per-user folder under /var/folders that KiCad does not use. The
+    # Flathub KiCad on Linux has its own /tmp inside the sandbox.
+    home = os.environ.get("HOME", "")
+    if home:
+        flatpak = os.path.join(home, ".var", "app", "org.kicad.KiCad", "cache",
+                               "tmp", "kicad", "api.sock")
+        if os.path.exists(flatpak):
+            return flatpak
+    return "/tmp/kicad/api.sock"
 
 
 class _WindowsPipe:
