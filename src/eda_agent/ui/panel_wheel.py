@@ -57,8 +57,12 @@ class _SCROLLINFO(ctypes.Structure):
                 ("nTrackPos", ctypes.c_int)]
 
 
+# WINFUNCTYPE exists only on Windows. The module still imports elsewhere
+# (macOS, Linux) so its pure helpers can be used and tested; start()
+# refuses to run there.
 _HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int,
-                               wintypes.WPARAM, wintypes.LPARAM)
+                               wintypes.WPARAM, wintypes.LPARAM) \
+    if sys.platform == "win32" else None
 
 
 def _api():

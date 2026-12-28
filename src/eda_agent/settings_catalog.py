@@ -298,7 +298,8 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "which apply to every later session unless the environment sets "
            "the same variable."),
     EnvVar("EDA_AGENT_NGSPICE", "Simulation",
-           r"`ngspice_con` or `ngspice` on `PATH`, then `C:\Spice64\bin`",
+           r"`ngspice_con` or `ngspice` on `PATH`, then Homebrew's "
+           r"`/opt/homebrew/bin` or `/usr/local/bin` (macOS), then `C:\Spice64\bin`",
            "The ngspice console program, or the folder it was unzipped to."),
     EnvVar("EDA_AGENT_OPENEMS_DIR", "Simulation", "none",
            "The unzipped openEMS folder (Windows build). Added to `PATH` for "
@@ -346,7 +347,9 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "CadQuery is not installed."),
     # ---- KiCad and EasyEDA ----------------------------------------------
     EnvVar("EDA_AGENT_KICAD_CLI", "KiCad and EasyEDA Pro",
-           r"`kicad-cli` on `PATH`, then the newest `Program Files\KiCad`",
+           r"`kicad-cli` on `PATH`, then the newest `Program Files\KiCad` "
+           "(Windows), `KiCad.app` in `/Applications` or `~/Applications` "
+           "(macOS) or `/usr/bin/kicad-cli` (Linux)",
            "KiCad's `kicad-cli`, used for the Altium to KiCad conversion and "
            "the KiCad exports."),
     EnvVar("EDA_AGENT_EASYEDA_HOST", "KiCad and EasyEDA Pro", "127.0.0.1",

@@ -23,6 +23,35 @@ claude mcp add -s user kicad -e EDA_AGENT_BACKEND=kicad eda-agent
 claude mcp add -s user easyeda -e EDA_AGENT_BACKEND=easyeda eda-agent
 ```
 
+## KiCad on macOS and Linux
+
+Altium Designer runs only on Windows; the KiCad backend runs on macOS and
+Linux too. Install eda-agent from a clone with Python 3.11 or later
+(`python -m pip install -e .`, as in [Getting started](GETTING_STARTED.md)),
+install KiCad 9 or later,
+and register the server with `EDA_AGENT_BACKEND=kicad`. In KiCad, turn on
+Preferences > Plugins > Enable KiCad API and open the board.
+
+What eda-agent looks for on a Mac, newest version first:
+
+| What | Where |
+| --- | --- |
+| `kicad-cli` | `PATH`, then `KiCad.app/Contents/MacOS/kicad-cli` in `/Applications/KiCad`, `/Applications` or `~/Applications` (the official disk image and `brew install --cask kicad` both use `/Applications/KiCad/KiCad.app`) |
+| KiCad's Python (with `pcbnew`) | `KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3` |
+| Shipped symbols, footprints, 3D models | `KiCad.app/Contents/SharedSupport` |
+| API socket | `/tmp/kicad/api.sock` (not `$TMPDIR`); `KICAD_API_SOCKET` overrides it |
+| `ngspice` for `kicad_run_spice` | `PATH`, then `/opt/homebrew/bin` and `/usr/local/bin` (`brew install ngspice`) |
+
+A server started by a Mac app such as Claude Desktop gets a short `PATH`
+without Homebrew's folders, which is why those are searched by name.
+`EDA_AGENT_KICAD_CLI` and `EDA_AGENT_NGSPICE` override every lookup.
+On Linux the same holds with `/usr/bin/kicad-cli`, the system `python3`,
+`/usr/share/kicad`, and the Flathub KiCad's socket under
+`~/.var/app/org.kicad.KiCad`.
+
+The Altium to KiCad conversion (`proj_convert_to_kicad`) still needs
+Altium, so it stays Windows only.
+
 ## EasyEDA connects the other way round
 
 Altium polls a directory for request files, so the server writes and waits. **EasyEDA dials out instead.** Its extension API reaches a WebSocket server (`SYS_WebSocket.register`), so this process listens and the editor connects to it. Nothing here can start EasyEDA or make it connect; until the extension does, every call reports the source as unreachable and says how to start it.

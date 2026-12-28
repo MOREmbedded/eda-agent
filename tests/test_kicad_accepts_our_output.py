@@ -49,9 +49,13 @@ def kicad_cli():
     root = _symbol_dir()
     if root is None:
         pytest.skip("no KiCad installation found")
-    # <install>/share/kicad/symbols -> <install>/bin/kicad-cli.exe
+    # Windows: <install>/share/kicad/symbols -> <install>/bin/kicad-cli.exe
+    # macOS:   KiCad.app/Contents/SharedSupport/symbols
+    #          -> KiCad.app/Contents/MacOS/kicad-cli
+    # Linux:   /usr/share/kicad/symbols -> /usr/bin/kicad-cli
     for candidate in (root.parents[2] / "bin" / "kicad-cli.exe",
-                      root.parents[2] / "bin" / "kicad-cli"):
+                      root.parents[2] / "bin" / "kicad-cli",
+                      root.parents[1] / "MacOS" / "kicad-cli"):
         if candidate.is_file():
             return candidate
     pytest.skip(f"kicad-cli not found near {root}")

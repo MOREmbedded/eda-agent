@@ -263,6 +263,72 @@ jobs:
   # showed up only after someone installed it. Build both artifacts,
   # check the wheel's contents, install it in a clean environment and
   # run the first commands a user runs.
+  # The KiCad backend on macOS, against a real KiCad: the official cask
+  # installs the same KiCad.app the disk image does, so kicad-cli, the
+  # bundled Python and the shipped libraries are found where a Mac user
+  # has them. Altium is Windows only and is not part of this job.
+  kicad-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package with dev extras
+        run: python -m pip install -e ".[dev]"
+
+      - name: The server imports and answers on macOS
+        run: |
+          python -c "import eda_agent.server, eda_agent.tools"
+          eda-agent --version
+
+      - name: Install KiCad
+        run: brew install --cask kicad
+
+      - name: eda-agent finds KiCad where the cask put it
+        run: |
+          python - <<'PY'
+          import subprocess
+          from eda_agent import kicad_install
+          from eda_agent.convert.altium_kicad.pipeline import find_kicad_cli
+          from eda_agent.libimport.providers.kicad_local import _symbol_dir, _footprint_dir
+          print("bundles:", kicad_install.mac_app_bundles())
+          cli = find_kicad_cli()
+          assert cli.endswith("/Contents/MacOS/kicad-cli"), cli
+          print(subprocess.run([cli, "version"], capture_output=True, text=True).stdout)
+          py = kicad_install.kicad_python(cli)
+          print("KiCad python:", py)
+          r = subprocess.run([py, "-c", "import pcbnew; print(pcbnew.Version())"],
+                             capture_output=True, text=True)
+          print(r.stdout, r.stderr)
+          assert r.returncode == 0, "KiCad's Python cannot import pcbnew"
+          assert _symbol_dir() and _footprint_dir(), (_symbol_dir(), _footprint_dir())
+          print("symbols:", _symbol_dir(), "footprints:", _footprint_dir())
+          print("ngspice library:", kicad_install.bundled_ngspice_libraries())
+          PY
+
+      - name: KiCad tests, with KiCad installed
+        run: >
+          python -m pytest tests/ -q -rs -n auto -k "kicad"
+          --durations=15
+
+      # The tests that run kicad-cli over our output skip when no KiCad
+      # is found, so a broken lookup would pass in silence. Here KiCad is
+      # installed: any such skip is a failure.
+      - name: The KiCad-dependent tests did not skip
+        run: |
+          python -m pytest tests/test_kicad_accepts_our_output.py tests/test_kicad_corpus.py tests/test_kicad_install_paths.py -q -rs | tee kicad-live.txt
+          if grep -Eq "no KiCad|not installed|kicad-cli not found" kicad-live.txt; then
+            echo "KiCad is installed but tests skipped as if it were not"
+            exit 1
+          fi
+
   package:
     runs-on: windows-latest
     steps:
