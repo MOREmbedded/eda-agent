@@ -46,8 +46,7 @@ You watch every change happen in Altium.
 
 ## Quick start
 
-You need **Windows**, **Python 3.11+** and **Altium Designer** (AD20 or newer is best).
-On a Mac, eda-agent drives **KiCad** instead: see [macOS (KiCad)](docs/MACOS.md).
+You need **Windows**, **Python 3.11+** and **Altium Designer** (AD20 or newer is best). On a Mac, see [On a Mac (KiCad)](#on-a-mac-kicad).
 
 **1. Install**
 
@@ -91,6 +90,10 @@ Every line should pass. Now ask for something:
 > *"Set every 0402 10k resistor to 1% and 50 V."*
 
 Updates, workspaces and profiles are in [Getting started](docs/GETTING_STARTED.md).
+
+### On a Mac (KiCad)
+
+Altium is Windows only, so on macOS eda-agent drives **KiCad 9+** (`brew install --cask kicad`). In KiCad turn on **Preferences -> Plugins -> Enable KiCad API** and open your board, then run `python3 -m venv .venv && .venv/bin/python -m pip install -e .` and connect with the full path: `claude mcp add -s user kicad -e EDA_AGENT_BACKEND=kicad -- "$PWD/.venv/bin/eda-agent"`. `kicad_ping` checks the link. Claude Desktop, where KiCad is looked for, what stays Windows only and troubleshooting: [macOS (KiCad)](docs/MACOS.md).
 
 ## What it can do
 
