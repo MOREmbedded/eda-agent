@@ -47,6 +47,7 @@ You watch every change happen in Altium.
 ## Quick start
 
 You need **Windows**, **Python 3.11+** and **Altium Designer** (AD20 or newer is best).
+On a Mac, eda-agent drives **KiCad** instead: see [macOS (KiCad)](docs/MACOS.md).
 
 **1. Install**
 
@@ -207,6 +208,7 @@ The same pages, with search, are on the [website](https://morembedded.github.io/
 | [Engineering tools](docs/ENGINEERING_TOOLS.md) | The `eng_*` family, Altium 365, and what is unverified live |
 | [Altium's MCP server](docs/ALTIUM_MCP.md) · [Exports without Altium](docs/ALTIUM_MONKEY.md) | Altium's own server, and altium_monkey |
 | [EDA backends](docs/BACKENDS.md) | Altium, KiCad and EasyEDA Pro |
+| [macOS (KiCad)](docs/MACOS.md) | Install and connect on a Mac, with the KiCad backend |
 | [Hardware CI](docs/HARDWARE_CI.md) | `eda-agent review --offline` as a CI gate |
 
 | Reference | What it covers |
