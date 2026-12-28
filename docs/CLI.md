@@ -130,6 +130,7 @@ Fetched from the manufacturer's own site, unattended, into the design workspace'
 | Command | Purpose |
 |---|---|
 | `eda-agent part-fetch-docs MPN [--workspace DIR] [--manufacturer M] [--kinds datasheet,package,appnote,model3d] [--product-url URL] [--refresh] [--browser auto\|always\|never] [--browser-mode offscreen\|visible\|headless] [--json]` | Download a part's datasheet, package drawing, app notes and STEP model; a real browser reads sites that refuse plain HTTP |
+| `eda-agent ul MPN [--workspace DIR] [--pickup] [--no-open] [--wait S] [--zip FILE] [--downloads DIR] [--json]` | Open the part on Ultra Librarian in your own browser and file the Altium + STEP ZIP you download (UL forbids automated downloads) |
 
 ## Skills and rules
 
