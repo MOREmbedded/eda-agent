@@ -1,6 +1,6 @@
 ---
 name: part-docs
-description: Download a component's official documents (datasheet, package drawing and land pattern, application notes, STEP 3D model) from the manufacturer's own site, unattended, into the design workspace's .eda folder. Apply whenever a datasheet, package drawing, footprint source, app note or 3D model is needed for a part number, before building a symbol, footprint or 3D body, checking a land pattern, or citing a value. Never ask the person to download or click anything.
+description: Download a component's official documents (datasheet, package drawing and land pattern, application notes, STEP 3D model) from the manufacturer's own site, unattended, into the design workspace's .eda folder. Apply whenever a datasheet, package drawing, footprint source, app note or 3D model is needed for a part number, before building a symbol, footprint or 3D body, checking a land pattern, or citing a value. Never ask the person to download or click anything, except the one Ultra Librarian Download click (its terms forbid automated access).
 metadata:
   category: research
   scope: generic
@@ -56,6 +56,7 @@ A second call for the same part is a cache hit and costs nothing. Pass
 <workspace>\.eda\datasheets\<MPN>\package-*.pdf  package drawings
 <workspace>\.eda\datasheets\<MPN>\appnote-*.pdf  application notes
 <workspace>\.eda\models\<MPN>\*.step             STEP models
+<workspace>\.eda\models\<MPN>\ultralibrarian\    the person's Ultra Librarian download
 <workspace>\.eda\datasheets\<MPN>.json           sources, hashes, what was missing
 <workspace>\.eda\browser-profile\                the browser's own profile
 ```
@@ -86,9 +87,21 @@ A second call for the same part is a cache hit and costs nothing. Pass
 - `notes` says a site asked for a person (a captcha, a press-and-hold
   check): that is never answered. Try again later, or use the catalogue
   datasheet URL with `datasheet_fetch`. Do not hand it to the person.
-- No STEP model: most makers publish models only through sign-in
-  portals. Build the body from the package drawing with
-  `lib_create_3d_model` (Altium) instead.
+- No STEP model, and `notes` says Ultra Librarian has one (TI, many
+  others): that is the manufacturer's model, so get it rather than build
+  one. Ultra Librarian's terms forbid automated access, so this is the
+  one place the person clicks:
+  1. `part_ul_open(mpn="LM5085")` (or `eda-agent ul LM5085`) opens the
+     search in the person's own browser. Tell them: open the part, select
+     Altium Designer and STEP, click Download.
+  2. `part_ul_pickup(mpn="LM5085", workspace="<design workspace>",
+     wait_s=300)` finds the ZIP in their Downloads folder, checks it,
+     unpacks it to `<workspace>\.eda\models\<MPN>\ultralibrarian\` and
+     moves the ZIP there. (`eda-agent ul LM5085` does both steps.)
+  3. Use the STEP model. The UL SchLib and PcbLib are a reference to
+     check against the datasheet, never library items as they are.
+- No STEP model anywhere (maker site, Ultra Librarian): build the body
+  from the package drawing with `lib_create_3d_model` (Altium).
 - No separate package drawing: the datasheet's mechanical section is the
   source (TI and Qorvo put it there).
 - Two package drawings (a part offered in two packages): pick the one
@@ -96,7 +109,8 @@ A second call for the same part is a cache hit and costs nothing. Pass
 
 ## Rules
 
-- Never ask the person to download, click, save or sign in.
+- Never ask the person to download, click, save or sign in, except the
+  one Download click on Ultra Librarian described above.
 - Use normal browser fetching only. No captcha solving, no forged
   browser identity, no sign-in on the person's behalf.
 - Nothing on the system drive: documents, temp files and the browser

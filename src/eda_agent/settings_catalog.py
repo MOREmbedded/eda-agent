@@ -246,6 +246,10 @@ ENV_VARS: tuple[EnvVar, ...] = (
            "`<workspace>/.eda/browser-profile`",
            "Profile folder of the browser `part_fetch_docs` opens for sites "
            "that refuse plain HTTP. Never the person's own profile."),
+    EnvVar("EDA_AGENT_DOWNLOADS_DIR", "Parts, libraries and datasheets",
+           "the Windows Downloads folder (`~/Downloads` elsewhere)",
+           "Folder `part_ul_pickup` looks in for the Ultra Librarian ZIP "
+           "the person downloaded."),
     EnvVar("EDA_AGENT_BROWSER", "Parts, libraries and datasheets",
            "Edge, then Chrome or Chromium on PATH",
            "Browser executable `part_fetch_docs` drives."),
