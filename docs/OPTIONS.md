@@ -103,6 +103,7 @@ Set them in your MCP client's server config (an `env` block), or for your Window
 | `EDA_AGENT_RULE_GATE` | on | `off` only in the test suite. The gate refuses library edits until the rules are loaded; people never switch it off. |
 | `EDA_AGENT_SKILLS_DIR` | this checkout's `skills` folder | Folder of the generic skills (`SKILL.md`, `rules.yaml`, `categories.yaml`) that `eda-agent skills` reads. |
 | `EDA_AGENT_BROWSER_PROFILE` | `<workspace>/.eda/browser-profile` | Profile folder of the browser `part_fetch_docs` opens for sites that refuse plain HTTP. Never the person's own profile. |
+| `EDA_AGENT_DOWNLOADS_DIR` | the Windows Downloads folder (`~/Downloads` elsewhere) | Folder `part_ul_pickup` looks in for the Ultra Librarian ZIP the person downloaded. |
 | `EDA_AGENT_BROWSER` | Edge, then Chrome or Chromium on PATH | Browser executable `part_fetch_docs` drives. |
 | `EDA_AGENT_ALTIUM_LIBRARIES` | `%PUBLIC%\Documents\Altium\Library` and the Library and Projects folders under `%USERPROFILE%\Documents\Altium` | Folders the `altium_local` provider searches, separated by `;` on Windows. |
 | `EDA_AGENT_KICAD_SYMBOL_DIR` | `KICAD_SYMBOL_DIR`, then the KiCad install | KiCad symbol libraries for the `kicad_local` provider. |
@@ -885,6 +886,21 @@ Download a part's datasheet, package drawing, app notes and STEP model from its 
 | `--browser` | `auto`, `always`, `never` | When to use a real browser. |
 | `--browser-mode` | `offscreen`, `visible`, `headless` | How the browser window is shown. |
 | `--json` | switch | Print the full result as JSON. |
+
+#### `eda-agent ul`
+
+Open a part on Ultra Librarian in your browser and file the Altium + STEP ZIP you download
+
+| Argument | Takes | What it does |
+|---|---|---|
+| `mpn` | `MPN` | Manufacturer part number, e.g. LM5085 |
+| `--workspace` | `WORKSPACE` | Design workspace (its .eda folder is used). |
+| `--pickup` | switch | Only file a ZIP already downloaded; open nothing. |
+| `--no-open` | switch | Do not open the browser; just wait for the ZIP. |
+| `--wait` | `UL_WAIT` | Seconds to wait for the download (default 300). |
+| `--zip` | `UL_ZIP` | File this ZIP instead of searching Downloads. |
+| `--downloads` | `UL_DOWNLOADS` | Folder to search instead of Downloads. |
+| `--json` | switch | Print the result as JSON. |
 
 ### Skills and rules
 

@@ -543,8 +543,15 @@ def _fetch(run: _Run, mpn: str, manufacturer: str, wanted: tuple,
             f["kind"] == "model3d" for f in files):
         notes.append(
             "a 3D model is offered through " + ", ".join(sorted(portals)) +
-            ", which needs an account there; it was not fetched. Build the "
-            "model from the package drawing instead (lib_create_3d_model)")
+            ", which needs an account there; it was not fetched."
+            + (" Ultra Librarian forbids automated downloads: open it for the "
+               "person with part_ul_open, they click Download, then "
+               "part_ul_pickup files the ZIP. Build the model from the "
+               "package drawing (lib_create_3d_model) only when no "
+               "manufacturer model exists"
+               if "Ultra Librarian" in portals else
+               " Build the model from the package drawing instead "
+               "(lib_create_3d_model)"))
     if run.human_check_hosts:
         notes.append("asked for a person (not answered): " +
                      ", ".join(sorted(run.human_check_hosts)))

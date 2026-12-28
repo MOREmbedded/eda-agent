@@ -7,8 +7,14 @@ defaults:
 rules:
   - id: research.fetch-yourself
     severity: must
-    rule: Fetch datasheets, package drawings and STEP models yourself; never ask the person to download, click, save or sign in.
+    rule: Fetch datasheets, package drawings and STEP models yourself; never ask the person to download, click, save or sign in. The one exception is Ultra Librarian (rule research.ultra-librarian-click).
     since: 2026-11-27
+
+  - id: research.ultra-librarian-click
+    severity: must
+    applies_to: datasheet, model3d
+    rule: Never search or download from Ultra Librarian automatically; its terms forbid robots. When the manufacturer's model is only there, open it for the person with part_ul_open (eda-agent ul MPN), they click Download, and part_ul_pickup files the ZIP. Use its STEP model; UL symbols and footprints are a reference only, checked against the datasheet.
+    since: 2026-12-28
 
   - id: research.no-captcha
     severity: must

@@ -5,5 +5,6 @@ See :mod:`.fetch` for the route a fetch takes and where files are kept.
 """
 
 from .fetch import DEFAULT_KINDS, KINDS, docs_root, fetch_part_docs
+from . import ultralibrarian
 
-__all__ = ["DEFAULT_KINDS", "KINDS", "docs_root", "fetch_part_docs"]
+__all__ = ["DEFAULT_KINDS", "KINDS", "docs_root", "fetch_part_docs", "ultralibrarian"]
