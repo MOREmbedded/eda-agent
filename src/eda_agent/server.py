@@ -1575,7 +1575,7 @@ def command_groups() -> list[tuple[str, tuple[str, ...]]]:
             "std-list", "std-rules", "std-floors",
         )),
         ("Part documents", (
-            "part-fetch-docs",
+            "part-fetch-docs", "ul",
         )),
         ("Skills and rules", (
             "skills",
@@ -2371,6 +2371,31 @@ def build_parser() -> argparse.ArgumentParser:
     docs_p.add_argument("--json", dest="json_out", action="store_true",
                         help="Print the full result as JSON.")
 
+    ul_p = subparsers.add_parser(
+        "ul",
+        help="Open a part on Ultra Librarian in your browser and file the "
+             "Altium + STEP ZIP you download",
+        epilog=("Ultra Librarian's terms forbid automated access, so the "
+                "download is your click. This opens the search in your own "
+                "browser, waits for the ZIP in Downloads, checks it and "
+                "unpacks it to <workspace>/.eda/models/<MPN>/ultralibrarian/."),
+    )
+    ul_p.add_argument("mpn", help="Manufacturer part number, e.g. LM5085")
+    ul_p.add_argument("--workspace", default="",
+                      help="Design workspace (its .eda folder is used).")
+    ul_p.add_argument("--pickup", action="store_true",
+                      help="Only file a ZIP already downloaded; open nothing.")
+    ul_p.add_argument("--no-open", dest="no_open", action="store_true",
+                      help="Do not open the browser; just wait for the ZIP.")
+    ul_p.add_argument("--wait", dest="ul_wait", type=float, default=300.0,
+                      help="Seconds to wait for the download (default 300).")
+    ul_p.add_argument("--zip", dest="ul_zip", default="",
+                      help="File this ZIP instead of searching Downloads.")
+    ul_p.add_argument("--downloads", dest="ul_downloads", default="",
+                      help="Folder to search instead of Downloads.")
+    ul_p.add_argument("--json", dest="json_out", action="store_true",
+                      help="Print the result as JSON.")
+
     std_list_p = subparsers.add_parser(
         "std-list",
         help="The IPC standards catalogue: current revisions and scope",
@@ -2999,6 +3024,11 @@ def main() -> int:
             kinds=args.kinds, product_url=args.product_url, refresh=args.refresh,
             browser=args.browser, browser_mode=args.browser_mode,
             as_json=args.json_out)
+    if args.command == "ul":
+        return cli.cmd_part_ul(
+            args.mpn, workspace=args.workspace, pickup=args.pickup,
+            no_open=args.no_open, wait_s=args.ul_wait, zip_path=args.ul_zip,
+            downloads=args.ul_downloads, as_json=args.json_out)
     if args.command == "std-list":
         return cli.cmd_std_list(domain=args.domain, priority=args.priority,
                                 as_json=args.json_out)

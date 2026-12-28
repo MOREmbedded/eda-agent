@@ -562,3 +562,55 @@ def register_parts_tools(mcp):
             fetch_part_docs, mpn, manufacturer, workspace=workspace or None,
             kinds=kinds, product_url=product_url, refresh=refresh,
             browser=browser)
+
+    @mcp.tool()
+    async def part_ul_open(mpn: str) -> dict[str, Any]:
+        """Open the Ultra Librarian search for a part in the person's own
+        browser, so they can download its Altium library and STEP model.
+
+        Ultra Librarian's terms forbid automated access, so eda-agent never
+        searches or downloads there itself: this only opens the page, the
+        way typing the address would. Tell the person to click Download
+        (Altium Designer + STEP), then call ``part_ul_pickup``.
+
+        Args:
+            mpn: manufacturer part number.
+
+        Returns:
+            ``{ok, url, next}``.
+        """
+        from ..partdocs.ultralibrarian import open_search
+
+        return await asyncio.to_thread(open_search, mpn)
+
+    @mcp.tool()
+    async def part_ul_pickup(mpn: str, workspace: str = "",
+                             wait_s: float = 0.0, zip_path: str = "",
+                             downloads: str = "") -> dict[str, Any]:
+        """File the person's Ultra Librarian download for a part.
+
+        Finds the newest ZIP in their Downloads folder whose name or
+        contents name the part, checks it (STEP files by their
+        ISO-10303-21 header, safe member paths, size cap), unpacks the
+        STEP model, SchLib, PcbLib and LibPkg into
+        ``<workspace>/.eda/models/<MPN>/ultralibrarian/`` and moves the
+        ZIP there. UL symbols and footprints are a reference only; the
+        STEP model is the file to use.
+
+        Args:
+            mpn: manufacturer part number.
+            workspace: the design workspace (its ``.eda`` is used).
+            wait_s: seconds to wait for the download to appear (0: look once).
+            zip_path: a ZIP to file, instead of searching Downloads.
+            downloads: the folder to search, instead of Downloads
+                (``EDA_AGENT_DOWNLOADS_DIR``).
+
+        Returns:
+            ``{ok, mpn, folder, zip, step: [paths], files: [{kind, path,
+            member, size, sha256}], skipped, reason?}``.
+        """
+        from ..partdocs.ultralibrarian import pick_up
+
+        return await asyncio.to_thread(
+            pick_up, mpn, workspace or None, zip_path=zip_path or None,
+            downloads=downloads or None, wait_s=wait_s)

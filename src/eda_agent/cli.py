@@ -2350,6 +2350,46 @@ def cmd_part_fetch_docs(mpn: str, *, manufacturer: str = "", workspace: str = ""
     return 0 if result.get("ok") else 1
 
 
+def cmd_part_ul(mpn: str, *, workspace: str = "", pickup: bool = False,
+               no_open: bool = False, wait_s: float = 300.0,
+               zip_path: str = "", downloads: str = "",
+               as_json: bool = False) -> int:
+    """Ultra Librarian: open the part's search in the person's browser,
+    wait for their download and file it under the workspace's .eda."""
+    import json as _json
+    import time as _time
+
+    from .partdocs import ultralibrarian as ul
+
+    started = _time.time() - 5
+    opened = None
+    if not pickup and not zip_path and not no_open:
+        opened = ul.open_search(mpn)
+        if not as_json:
+            print(f"opened {opened['url']}" if opened.get("ok")
+                  else f"open this page: {opened['url']}")
+            print("Click Download with Altium Designer and STEP selected. "
+                  f"Waiting up to {wait_s:.0f} s for the ZIP...")
+            sys.stdout.flush()
+    result = ul.pick_up(mpn, workspace or None, zip_path=zip_path or None,
+                        downloads=downloads or None,
+                        since=None if (pickup or zip_path) else started,
+                        wait_s=0.0 if zip_path else wait_s)
+    if opened is not None:
+        result["opened"] = opened
+    if as_json:
+        print(_json.dumps(result, indent=2))
+        return 0 if result.get("ok") else 1
+    if not result.get("ok"):
+        print(result.get("reason", "nothing was filed"), file=sys.stderr)
+        return 1
+    print(f"{mpn}: filed into {result['folder']}")
+    for f in result.get("files") or []:
+        print(f"  {f['kind']:7} {f['path']}")
+    print(f"  zip     {result['zip']}")
+    return 0
+
+
 def cmd_laminates(*, as_json: bool = False) -> int:
     """Print the bundled laminate electrical properties."""
     import json as _json
