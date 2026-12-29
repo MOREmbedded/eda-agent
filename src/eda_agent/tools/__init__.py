@@ -79,6 +79,7 @@ from .library_presave import register_library_presave_tools
 from .library_open import register_library_open_tools
 from .offline_export import register_offline_export_tools
 from .library_patterns import register_library_pattern_tools
+from .cmplib import register_cmplib_tools
 from .documents import register_document_tools
 from .altium_mcp import register_altium_mcp_tools
 from .requests import register_mode_prompts, register_request_prompts
@@ -272,6 +273,7 @@ def register_all_tools(mcp):
     register_library_open_tools(mcp)
     register_offline_export_tools(mcp)
     register_library_pattern_tools(mcp)
+    register_cmplib_tools(mcp)
     register_altium_mcp_tools(mcp)
     register_document_tools(mcp)
 
@@ -518,6 +520,7 @@ __all__ = [
     "register_library_open_tools",
     "register_offline_export_tools",
     "register_library_pattern_tools",
+    "register_cmplib_tools",
     "register_altium_mcp_tools",
     "register_document_tools",
     "register_request_prompts",
